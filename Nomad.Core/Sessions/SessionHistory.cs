@@ -29,7 +29,13 @@ public sealed record HistoryUserMessage(string Text) : HistoryItem
 
 public sealed record HistoryImage(string MediaType, string Base64);
 
-public sealed record HistoryAssistantText(string MessageId, string Text) : HistoryItem;
+public sealed record HistoryAssistantText(string MessageId, string Text) : HistoryItem
+{
+    /// <summary>
+    /// When it was written, where the transcript says.
+    /// </summary>
+    public DateTime? TimestampUtc { get; init; }
+}
 
 public sealed record HistoryThinking(string Text) : HistoryItem;
 
@@ -216,7 +222,7 @@ public sealed class SessionHistory
                 items.Add(new HistoryNotice(summary, IsTaskNotification: true));
                 return;
             case "attachment" when QueuedPrompt(record.Attachment) is { } queued:
-                items.Add(queued with { TimestampUtc = DateTime.TryParse(record.Timestamp, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal, out var queuedAt) ? queuedAt : null });
+                items.Add(queued with { TimestampUtc = TimestampOf(record) });
                 return;
             case "attachment" when WorktreeMove(record.Attachment) is { } move:
                 items.Add(new HistoryNotice(move));
@@ -359,10 +365,17 @@ public sealed class SessionHistory
                 Images = images,
                 Uuid = record.Uuid,
                 ParentUuid = record.ParentUuid ?? record.LogicalParentUuid,
-                TimestampUtc = DateTime.TryParse(record.Timestamp, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal, out var at) ? at : null,
+                TimestampUtc = TimestampOf(record),
             });
         }
     }
+
+    /// <summary>
+    /// When the record was written, in UTC; null when it doesn't say.
+    /// </summary>
+    private static DateTime? TimestampOf(TranscriptRecord record) =>
+        DateTime.TryParse(record.Timestamp, System.Globalization.CultureInfo.InvariantCulture,
+            System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal, out var at) ? at : null;
 
     private static void AddAssistantItems(TranscriptRecord record, List<HistoryItem> items)
     {
@@ -372,12 +385,13 @@ public sealed class SessionHistory
         }
 
         var messageId = record.Message.Id ?? record.Uuid ?? "";
+        var writtenUtc = TimestampOf(record);
         foreach (var block in blocks)
         {
             switch (block.Type)
             {
                 case "text" when !string.IsNullOrEmpty(block.Text):
-                    items.Add(new HistoryAssistantText(messageId, block.Text));
+                    items.Add(new HistoryAssistantText(messageId, block.Text) { TimestampUtc = writtenUtc });
                     break;
                 case "thinking" when !string.IsNullOrWhiteSpace(block.Thinking):
                     items.Add(new HistoryThinking(block.Thinking));

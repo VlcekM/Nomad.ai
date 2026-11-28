@@ -19,6 +19,7 @@ public static class CodexHistory
         {
             var turnId = CodexJson.Str(turn, "id") ?? "";
             var started = CodexClient.Time(CodexJson.Long(turn, "startedAt"));
+            var finished = CodexClient.Time(CodexJson.Long(turn, "completedAt"));
             foreach (var item in CodexJson.Arr(turn, "items"))
             {
                 var id = CodexJson.Str(item, "id") ?? "";
@@ -37,7 +38,7 @@ public static class CodexHistory
                     }
 
                     case "agentMessage" or "plan" when CodexJson.Str(item, "text") is { Length: > 0 } text:
-                        items.Add(new HistoryAssistantText(id, text));
+                        items.Add(new HistoryAssistantText(id, text) { TimestampUtc = finished });
                         break;
 
                     case "reasoning":

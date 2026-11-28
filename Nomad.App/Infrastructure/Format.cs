@@ -79,6 +79,27 @@ public static class Format
         return local.ToString("d MMM yyyy HH:mm", CultureInfo.InvariantCulture);
     }
 
+    /// <summary>
+    /// A message's time as chats show it: "14:32" today, "yesterday 14:32", "26 Nov 14:32" this year, else "26 Nov 2025 14:32" (local time).
+    /// </summary>
+    public static string Clock(DateTime utc)
+    {
+        var local = utc.ToLocalTime();
+        var today = DateTime.Now.Date;
+        var time = local.ToString("HH:mm", CultureInfo.InvariantCulture);
+        if (local.Date == today) return time;
+
+        if (local.Date == today.AddDays(-1)) return "yesterday " + time;
+
+        var date = local.Year == today.Year ? "d MMM " : "d MMM yyyy ";
+        return local.ToString(date, CultureInfo.InvariantCulture) + time;
+    }
+
+    /// <summary>
+    /// The whole date and time, for a tooltip: "Saturday 28 Nov 2026, 14:32" (local time).
+    /// </summary>
+    public static string FullTime(DateTime utc) => utc.ToLocalTime().ToString("dddd d MMM yyyy, HH:mm", CultureInfo.InvariantCulture);
+
     /// <summary>"just now", "5 minutes ago", "3 hours ago", then the date.</summary>
     public static string Ago(DateTime utc)
     {

@@ -3732,7 +3732,7 @@ public sealed partial class SessionViewModel : ObservableObject
                         break;
                     case HistoryAssistantText a:
                         CloseGroup();
-                        Items.Add(new AssistantTextItem(a.MessageId, -1, a.Text, streaming: false));
+                        Items.Add(new AssistantTextItem(a.MessageId, -1, a.Text, streaming: false) { WrittenUtc = a.TimestampUtc });
                         break;
                     case HistoryHookContext h:
                         AddHookContext(h.Text);
@@ -4277,12 +4277,17 @@ public sealed partial class SessionViewModel : ObservableObject
             ? Task.Run(() => SessionStore.ParentOf(file, uuid))
             : Task.FromResult<string?>(null);
 
-    /// <summary>Refreshes the "5 minutes ago" of every prompt.</summary>
+    /// <summary>Refreshes the time of every prompt and reply ("14:32" becomes "yesterday 14:32").</summary>
     public void TickClock()
     {
         foreach (var message in Items.OfType<UserMessageItem>())
         {
             message.Tick();
+        }
+
+        foreach (var reply in Items.OfType<AssistantTextItem>().Where(r => r.EndsResponse))
+        {
+            reply.Tick();
         }
     }
 
@@ -4732,7 +4737,7 @@ public sealed partial class SessionViewModel : ObservableObject
         else
         {
             CloseGroup();
-            item = new AssistantTextItem(messageId, index, "", streaming: true);
+            item = new AssistantTextItem(messageId, index, "", streaming: true) { WrittenUtc = DateTime.UtcNow };
             Items.Add(item);
         }
 

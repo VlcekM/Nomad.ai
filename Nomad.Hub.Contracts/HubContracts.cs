@@ -202,6 +202,8 @@ public sealed record ChatPage(string State, int Queued, int Total, IReadOnlyList
 /// <paramref name="Files"/>: the files the agent sent the user (Claude's SendUserFile, or Nomad's send_file for other agents), in a
 /// <c>notice</c> whose <paramref name="Text"/> names them for a phone that can't show them; a phone that can shows them under
 /// their caption instead, each fetched through <see cref="HubNames.ChatFileGet"/> by the entry's index, its place in the list and its name.
+/// <paramref name="TimeUtc"/>: when a prompt was sent, or a turn's reply written (its last text only); null for the rest, and from an
+/// older PC.
 /// </remarks>
 public sealed record ChatEntry(
     int Index,
@@ -212,7 +214,8 @@ public sealed record ChatEntry(
     IReadOnlyList<ChatStep>? Steps = null,
     ChatSentFiles? Files = null,
     IReadOnlyList<string>? Images = null,
-    IReadOnlyList<string>? AttachedFiles = null);
+    IReadOnlyList<string>? AttachedFiles = null,
+    DateTime? TimeUtc = null);
 
 /// <summary>Files a chat sent the user, under the caption it gave them (empty for none).</summary>
 public sealed record ChatSentFiles(string Caption, IReadOnlyList<ChatSentFile> Files);

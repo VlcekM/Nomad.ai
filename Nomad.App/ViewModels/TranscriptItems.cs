@@ -66,9 +66,16 @@ public sealed partial class UserMessageItem(string text, string? uuid, DateTime 
 
     public string SeenToolTip => IsSeen ? "Seen by Claude Code" : "Sent";
 
-    /// <summary>"just now", "5 minutes ago"; refreshed by the session's clock.</summary>
+    /// <summary>
+    /// "14:32", "yesterday 14:32"; refreshed by the session's clock.
+    /// </summary>
     [ObservableProperty]
-    public partial string TimeText { get; set; } = Format.Ago(sentUtc);
+    public partial string TimeText { get; set; } = Format.Clock(sentUtc);
+
+    /// <summary>
+    /// The whole date and time, for the time's tooltip.
+    /// </summary>
+    public string FullTimeText => Format.FullTime(SentUtc);
 
     public bool CanBranch => Uuid is not null;
 
@@ -84,7 +91,7 @@ public sealed partial class UserMessageItem(string text, string? uuid, DateTime 
 
     public bool HasText => Text.Length > 0;
 
-    public void Tick() => TimeText = Format.Ago(SentUtc);
+    public void Tick() => TimeText = Format.Clock(SentUtc);
 
     /// <summary>What the user's hooks added to the prompt before the agent read it (UserPromptSubmit context).</summary>
     [ObservableProperty]
@@ -183,6 +190,33 @@ public sealed partial class AssistantTextItem : TranscriptItem
     /// <summary>The last text of a finished turn: the response, with Copy and Fork buttons below it.</summary>
     [ObservableProperty]
     public partial bool EndsResponse { get; set; }
+
+    /// <summary>
+    /// When it was written; null when its transcript doesn't say.
+    /// </summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(TimeText), nameof(FullTimeText), nameof(HasTime))]
+    public partial DateTime? WrittenUtc { get; set; }
+
+    /// <summary>
+    /// "14:32", "yesterday 14:32", or empty without a time.
+    /// </summary>
+    public string TimeText => WrittenUtc is { } at ? Format.Clock(at) : "";
+
+    /// <summary>
+    /// The whole date and time, for the time's tooltip.
+    /// </summary>
+    public string FullTimeText => WrittenUtc is { } at ? Format.FullTime(at) : "";
+
+    /// <summary>
+    /// The transcript says when it was written.
+    /// </summary>
+    public bool HasTime => WrittenUtc is not null;
+
+    /// <summary>
+    /// Brings "yesterday" and the date up to date (the session's clock).
+    /// </summary>
+    public void Tick() => OnPropertyChanged(nameof(TimeText));
 }
 
 /// <summary>

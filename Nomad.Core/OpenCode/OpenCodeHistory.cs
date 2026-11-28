@@ -69,7 +69,7 @@ public static class OpenCodeHistory
                 switch (OpenCodeJson.Str(part, "type"))
                 {
                     case "text" when OpenCodeJson.Str(part, "text") is { Length: > 0 } t:
-                        items.Add(new HistoryAssistantText(id, t));
+                        items.Add(new HistoryAssistantText(id, t) { TimestampUtc = WrittenUtc(info) });
                         break;
                     case "reasoning" when OpenCodeJson.Str(part, "text") is { Length: > 0 } t:
                         items.Add(new HistoryThinking(t));
@@ -104,6 +104,18 @@ public static class OpenCodeHistory
     }
 
     private static readonly JsonElement Empty = JsonDocument.Parse("[]").RootElement.Clone();
+
+    /// <summary>
+    /// When an assistant message was finished (else begun), from its info's times in Unix milliseconds; null when it has neither.
+    /// </summary>
+    private static DateTime? WrittenUtc(JsonElement info)
+    {
+        var time = OpenCodeJson.Obj(info, "time");
+        var ms = OpenCodeJson.Long(time, "completed") ?? OpenCodeJson.Long(time, "created");
+        return ms is > 0
+            ? DateTimeOffset.FromUnixTimeMilliseconds(ms.Value).UtcDateTime
+            : null;
+    }
 
     private static bool IsTrue(JsonElement e, string name) => e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.True;
 

@@ -304,6 +304,8 @@
                       <Button Theme="{StaticResource PhoneLineButton}" Command="{Binding ShowMoreCommand}" IsVisible="{Binding IsClipped}" Margin="0,-4,0,-8">
                         <TextBlock Text="Show more" />
                       </Button>
+                      <!-- When it was sent, under the bubble's right edge. -->
+                      <TextBlock Classes="muted small" Text="{Binding TimeText}" IsVisible="{Binding HasTime}" HorizontalAlignment="Right" Margin="0,0,4,0" />
                     </StackPanel>
                   </DataTemplate>
                 </v:EntryTemplateSelector.User>
@@ -320,6 +322,8 @@
                       <Button Theme="{StaticResource PhoneLineButton}" Command="{Binding ShowMoreCommand}" IsVisible="{Binding IsClipped}" Margin="0,-4,0,-8">
                         <TextBlock Text="Show more" />
                       </Button>
+                      <!-- A turn's reply: when it was written. -->
+                      <TextBlock Classes="muted small" Text="{Binding TimeText}" IsVisible="{Binding HasTime}" Margin="0,4,0,0" />
                     </StackPanel>
                   </DataTemplate>
                 </v:EntryTemplateSelector.Assistant>

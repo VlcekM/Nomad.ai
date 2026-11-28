@@ -68,7 +68,8 @@ public sealed partial class EntryViewModel : ObservableObject, IDisposable
     private EntryViewModel(ChatEntry entry, bool local) : this(entry) => IsLocal = local;
 
     /// <summary>An entry made on the phone from the live stream; the next page replaces it.</summary>
-    public static EntryViewModel Local(int index, string kind, string text) => new(new ChatEntry(index, kind, text), local: true);
+    public static EntryViewModel Local(int index, string kind, string text) =>
+        new(new ChatEntry(index, kind, text, TimeUtc: kind == "user" ? DateTime.UtcNow : null), local: true);
 
     public ChatEntry Entry { get; private set; }
 
@@ -156,6 +157,16 @@ public sealed partial class EntryViewModel : ObservableObject, IDisposable
 
     public string FromText => "from " + Entry.From;
 
+    /// <summary>
+    /// When a prompt was sent or a turn's reply written: "14:32", "yesterday 14:32"; empty for the rest.
+    /// </summary>
+    public string TimeText => Entry.TimeUtc is { } at ? Nomad.App.Infrastructure.Format.Clock(at) : "";
+
+    /// <summary>
+    /// The PC sent a time with it.
+    /// </summary>
+    public bool HasTime => Entry.TimeUtc is not null;
+
     /// <summary>Thumbnails of images attached to a user prompt.</summary>
     public IReadOnlyList<Bitmap> Images { get; private set; } = [];
 
@@ -241,6 +252,8 @@ public sealed partial class EntryViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(From));
         OnPropertyChanged(nameof(HasFrom));
         OnPropertyChanged(nameof(FromText));
+        OnPropertyChanged(nameof(TimeText));
+        OnPropertyChanged(nameof(HasTime));
         if (cardChanged)
         {
             OnPropertyChanged(nameof(CardText));

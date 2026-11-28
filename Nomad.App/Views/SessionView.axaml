@@ -633,7 +633,7 @@
   <UserControl.DataTemplates>
 
     <DataTemplate DataType="{x:Type vm:UserMessageItem}" x:DataType="vm:UserMessageItem">
-      <!-- Bubble, then a row that fades in on hover: seen mark, time, Copy, Rewind, Fork. -->
+      <!-- Bubble, then a row under it: Copy, Rewind and Fork fading in on hover, then the seen mark and time. -->
       <Grid Classes="usermsg" ColumnDefinitions="*,3*" RowDefinitions="Auto,Auto" Margin="0,22,0,0" Background="Transparent">
         <Border Classes="bubble"
                 Classes.fromchat="{Binding IsFromChat}"
@@ -730,27 +730,30 @@
             </Panel>
           </StackPanel>
         </Border>
+        <!-- Under the bubble: the buttons, fading in on hover, then where it came from, its seen mark and its time, always shown. -->
         <StackPanel Grid.Row="1" Grid.Column="1"
-                    Classes="msgactions"
                     Orientation="Horizontal"
                     HorizontalAlignment="Right"
                     Spacing="2"
                     Margin="0,4,0,0">
+          <StackPanel Classes="msgactions" Orientation="Horizontal" Spacing="2" Margin="0,0,4,0">
+            <Button Theme="{StaticResource IconButton}" Width="24" Height="24" Click="OnCopyMessageClick" ToolTip.Tip="Copy">
+              <c:Icon Size="13" Data="{StaticResource IconCopy}" />
+            </Button>
+            <Button Theme="{StaticResource IconButton}" Width="24" Height="24" Click="OnRewindClick" IsEnabled="{Binding CanBranch}" ToolTip.Tip="Rewind to here (edit and resend this message)">
+              <c:Icon Size="13" Data="{StaticResource IconRewind}" />
+            </Button>
+            <Button Theme="{StaticResource IconButton}" Width="24" Height="24" Click="OnForkClick" IsEnabled="{Binding CanBranch}" ToolTip.Tip="Fork a new session after this turn">
+              <c:Icon Size="13" Data="{StaticResource IconFork}" />
+            </Button>
+          </StackPanel>
           <c:Icon Size="12" Data="{StaticResource IconPhone}" Classes="tick" IsVisible="{Binding IsRemote}" VerticalAlignment="Center" Margin="0,0,2,0" ToolTip.Tip="Sent from Remote Control" />
           <Panel Width="16" Height="14" VerticalAlignment="Center" ToolTip.Tip="{Binding SeenToolTip}">
             <c:Icon Size="12" Data="{StaticResource IconCheck}" HorizontalAlignment="Left" Classes.seen="{Binding IsSeen}" Classes="tick" />
             <c:Icon Size="12" Data="{StaticResource IconCheck}" HorizontalAlignment="Left" Margin="4,0,0,0" IsVisible="{Binding IsSeen}" Classes="tick seen" />
           </Panel>
-          <TextBlock Text="{Binding TimeText}" Classes="muted" FontSize="{DynamicResource UiFontSizeSmall}" VerticalAlignment="Center" Margin="2,0,6,0" />
-          <Button Theme="{StaticResource IconButton}" Width="24" Height="24" Click="OnCopyMessageClick" ToolTip.Tip="Copy">
-            <c:Icon Size="13" Data="{StaticResource IconCopy}" />
-          </Button>
-          <Button Theme="{StaticResource IconButton}" Width="24" Height="24" Click="OnRewindClick" IsEnabled="{Binding CanBranch}" ToolTip.Tip="Rewind to here (edit and resend this message)">
-            <c:Icon Size="13" Data="{StaticResource IconRewind}" />
-          </Button>
-          <Button Theme="{StaticResource IconButton}" Width="24" Height="24" Click="OnForkClick" IsEnabled="{Binding CanBranch}" ToolTip.Tip="Fork a new session after this turn">
-            <c:Icon Size="13" Data="{StaticResource IconFork}" />
-          </Button>
+          <TextBlock Text="{Binding TimeText}" Classes="muted" FontSize="{DynamicResource UiFontSizeSmall}" VerticalAlignment="Center" Margin="2,0,2,0"
+                     ToolTip.Tip="{Binding FullTimeText}" />
         </StackPanel>
       </Grid>
     </DataTemplate>
@@ -876,16 +879,21 @@
     </DataTemplate>
 
     <DataTemplate DataType="{x:Type vm:AssistantTextItem}" x:DataType="vm:AssistantTextItem">
-      <!-- The turn's last text gets Copy and Fork buttons below it, fading in on hover. -->
+      <!-- The turn's last text gets its time below it, and Copy and Fork buttons fading in on hover. -->
       <Grid Classes="response" RowDefinitions="Auto,Auto" Background="Transparent">
         <md:MarkdownView Markdown="{Binding Text}" IsStreaming="{Binding IsStreaming}" />
-        <StackPanel Grid.Row="1" Classes="msgactions" Orientation="Horizontal" Margin="-5,2,0,0" IsVisible="{Binding EndsResponse}">
-          <Button Theme="{StaticResource IconButton}" Width="24" Height="24" Click="OnCopyResponseClick" ToolTip.Tip="Copy">
-            <c:Icon Size="13" Data="{StaticResource IconCopy}" />
-          </Button>
-          <Button Theme="{StaticResource IconButton}" Width="24" Height="24" Click="OnForkClick" ToolTip.Tip="Fork a new session after this turn">
-            <c:Icon Size="13" Data="{StaticResource IconFork}" />
-          </Button>
+        <!-- The reply's time, always shown, then its buttons. -->
+        <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,2,0,0" IsVisible="{Binding EndsResponse}">
+          <TextBlock Text="{Binding TimeText}" IsVisible="{Binding HasTime}" Classes="muted" FontSize="{DynamicResource UiFontSizeSmall}"
+                     VerticalAlignment="Center" Margin="0,0,6,0" ToolTip.Tip="{Binding FullTimeText}" />
+          <StackPanel Classes="msgactions" Orientation="Horizontal" Margin="-5,0,0,0">
+            <Button Theme="{StaticResource IconButton}" Width="24" Height="24" Click="OnCopyResponseClick" ToolTip.Tip="Copy">
+              <c:Icon Size="13" Data="{StaticResource IconCopy}" />
+            </Button>
+            <Button Theme="{StaticResource IconButton}" Width="24" Height="24" Click="OnForkClick" ToolTip.Tip="Fork a new session after this turn">
+              <c:Icon Size="13" Data="{StaticResource IconFork}" />
+            </Button>
+          </StackPanel>
         </StackPanel>
       </Grid>
     </DataTemplate>
