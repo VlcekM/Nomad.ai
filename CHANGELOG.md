@@ -3,6 +3,15 @@
 Released with tags `v<version>` by `.github/workflows/release.yml`, which needs a non-empty `## v<version>` section here.
 Newest first: the newest heading is also the version of local builds (`Directory.Build.props`).
 
+## v3.2.0
+
+- Prompts and replies now show the time they were sent (14:32, yesterday 14:32), always visible, on the PC and in Nomad Mobile.
+- Cards for chats Claude suggests now appear below the turn's reply instead of in the middle of the turn.
+- Files dropped from Linux file managers now attach to the message (Avalonia 12.2).
+- On Plasma Wayland, opening a link now brings the browser to the front.
+- Nomad Mobile: a long question card now scrolls inside itself, so the chat above it can still be scrolled.
+- Nomad Mobile: each PC's chats are split into Alive and Idle as on the desktop, and a chat whose process has ended shows under Idle.
+
 ## v3.1.1
 
 - Fixed the side panel's cards (running commands, subagents and the others) staying hidden for the rest of the session after the window had been in the tray or minimized.
