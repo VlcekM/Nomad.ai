@@ -938,6 +938,7 @@ public partial class MainWindow : Window
     private (string? Text, Typeface Typeface, double FontSize)? _titleMeasure;
     private double _titleTextWidth;
     private double? _viewSwitchLeft;
+    private double _lastTitleWindowWidth = double.NaN;
 
     /// <summary>Keep the switch centered, moving only far enough to clear the title and Git status.</summary>
     private void UpdateTitleArea()
@@ -967,17 +968,22 @@ public partial class MainWindow : Window
             var naturalWidth = TitleNavigation.DesiredSize.Width + TitleContent.Margin.Left + TitleContent.Margin.Right
                 + titleWidth + TitleChipsWidth()
                 + (TitleContent.ColumnDefinitions.Count - 1) * TitleContent.ColumnSpacing;
-            var centered = Math.Floor((WindowContent.Bounds.Width - ViewSwitch.Bounds.Width) / 2);
+            var windowWidth = WindowContent.Bounds.Width;
+            var resizing = !double.IsNaN(_lastTitleWindowWidth) && Math.Abs(windowWidth - _lastTitleWindowWidth) > 0.5;
+            _lastTitleWindowWidth = windowWidth;
+            var centered = Math.Floor((windowWidth - ViewSwitch.Bounds.Width) / 2);
             var rightmost = Math.Floor(buttonsAt.X - ViewSwitch.Bounds.Width - 12);
             var clearOfTitle = Math.Ceiling(titleAt.X + naturalWidth + 12);
             var left = Math.Max(0, Math.Min(rightmost, Math.Max(centered, clearOfTitle)));
             var first = _viewSwitchLeft is null;
+            var immediate = first || resizing;
             if (_viewSwitchLeft != left)
             {
                 _viewSwitchLeft = left;
-                // A newly shown switch starts in place; later moves retarget the running transition.
+                // A newly shown switch or a window resize moves immediately (avoiding a transition loop on every resize frame);
+                // title or chip changes at a steady window size still glide smoothly.
                 var transitions = ViewSwitch.Transitions;
-                if (first)
+                if (immediate)
                 {
                     ViewSwitch.Transitions = null;
                 }
@@ -987,7 +993,7 @@ public partial class MainWindow : Window
             }
 
             // Follow the animated position so the title and its metadata never run under the moving switch.
-            var currentLeft = first ? left : ViewSwitch.Bounds.X;
+            var currentLeft = immediate ? left : ViewSwitch.Bounds.X;
             max = Math.Max(0, Math.Floor(currentLeft - titleAt.X) - 12);
         }
         else if (!ViewSwitch.IsVisible)

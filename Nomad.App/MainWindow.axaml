@@ -109,8 +109,15 @@
       <Setter Property="Background" Value="{DynamicResource AccentSubtleBrush}" />
       <Setter Property="Foreground" Value="{DynamicResource AccentBrush}" />
     </Style>
+    <!-- Floating Linux windows have no native frame (WindowDecorations=None), so draw a rounded clip and 1 px border. -->
+    <Style Selector="Window.linux-rounded Border#WindowFrame">
+      <Setter Property="CornerRadius" Value="10" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
+    </Style>
   </Window.Styles>
 
+  <Border Name="WindowFrame" Background="{DynamicResource BgMainBrush}" ClipToBounds="True">
   <Panel Name="WindowContent">
     <Grid ColumnDefinitions="Auto,*">
 
@@ -557,7 +564,7 @@
                     </c:EdgeFade>
                     <Border Classes="agentlogo" Classes.shown="{Binding ShowLogoTop}" Background="Transparent"
                             ToolTip.Tip="{Binding BackendName}">
-                      <c:AgentLogo Size="15" Backend="{Binding Backend}" Opacity="0.5" />
+                      <c:AgentLogo Size="15" Backend="{Binding Backend}" FillOpacity="0.5" />
                     </Border>
                   </c:TrailPanel>
                   <!-- Rename (double-click, F2 or the context menu): the title turns editable in place, no frame;
@@ -1647,4 +1654,5 @@
       </Border>
     </Canvas>
   </Panel>
+  </Border>
 </Window>

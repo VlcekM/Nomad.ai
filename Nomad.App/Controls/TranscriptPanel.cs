@@ -46,6 +46,9 @@ public sealed class TranscriptPanel : VirtualizingPanel
     // Time to spend building items beyond the view per layout pass.
     private static readonly TimeSpan BuildBudget = TimeSpan.FromMilliseconds(4);
 
+    // Pause background measuring while the panel's width is actively changing (window resize drag).
+    private static readonly TimeSpan ResizeSettle = TimeSpan.FromMilliseconds(150);
+
     // Containers kept whole for items out of the built range; past this many, the farthest from the view goes.
     private const int ParkLimit = 32;
 
@@ -77,6 +80,7 @@ public sealed class TranscriptPanel : VirtualizingPanel
     private bool _isInLayout;
     private bool _aheadPosted;
     private bool _continuePosted;
+    private DispatcherTimer? _resizeTimer;
     private bool _scrollingUp;
     private Control? _realizing;
     private int _realizingIndex = -1;
@@ -113,12 +117,15 @@ public sealed class TranscriptPanel : VirtualizingPanel
         {
             SyncHeights(items);
             var width = availableSize.Width;
+            var rewrapping = false;
             if (!AreClose(width, _width))
             {
                 // Another width wraps the text differently: the heights so far stay as guesses.
                 if (!double.IsNaN(_width))
                 {
+                    rewrapping = true;
                     ForgetAll();
+                    DeferMeasureAhead();
                 }
 
                 _width = width;
@@ -175,11 +182,12 @@ public sealed class TranscriptPanel : VirtualizingPanel
             }
             while (u < viewBottom && index < items.Count);
 
-            // Budget starts after the mandatory viewport pass, and always allows at least one new buffer item so
-            // ContinueSoon can never spin building zero items per frame when visible items alone take > BuildBudget.
+            // Budget starts after the mandatory viewport pass. During a width change, already-built offscreen buffer
+            // items must re-wrap their text too, so gate them by BuildBudget instead of re-measuring 3 full viewports
+            // synchronously on every resize pixel; otherwise allow at least one new buffer item so ContinueSoon always progresses.
             var clock = Stopwatch.StartNew();
             var builtExtra = false;
-            bool Cheap(int at) => IsBuilt(at, old, oldFirst) || !builtExtra || clock.Elapsed < BuildBudget;
+            bool Cheap(int at) => (!rewrapping && IsBuilt(at, old, oldFirst)) || (!rewrapping && !builtExtra) || clock.Elapsed < BuildBudget;
 
             // ...then beyond it on either side, the way the view is going first.
             void ExtendDown()
@@ -321,6 +329,7 @@ public sealed class TranscriptPanel : VirtualizingPanel
     {
         base.OnDetachedFromVisualTree(e);
         _anchorProvider = null;
+        _resizeTimer?.Stop();
     }
 
     protected override void OnItemsChanged(IReadOnlyList<object?> items, NotifyCollectionChangedEventArgs e)
@@ -617,9 +626,27 @@ public sealed class TranscriptPanel : VirtualizingPanel
         return (i >= 0 && i < old.Count && old[i] is not null) || (Items[index] is { } item && _parked.ContainsKey(item));
     }
 
+    private void DeferMeasureAhead()
+    {
+        if (_resizeTimer is null)
+        {
+            _resizeTimer = new DispatcherTimer(ResizeSettle, DispatcherPriority.Background, (_, _) =>
+            {
+                _resizeTimer!.Stop();
+                MeasureAheadSoon();
+            });
+        }
+        else
+        {
+            _resizeTimer.Stop();
+        }
+
+        _resizeTimer.Start();
+    }
+
     private void MeasureAheadSoon()
     {
-        if (!_aheadPosted)
+        if (!_aheadPosted && _resizeTimer?.IsEnabled != true)
         {
             _aheadPosted = true;
             Dispatcher.UIThread.Post(MeasureAhead, DispatcherPriority.Background);
@@ -633,8 +660,8 @@ public sealed class TranscriptPanel : VirtualizingPanel
     {
         _aheadPosted = false;
         var items = Items;
-        if (VisualRoot is null || !IsEffectivelyVisible || ItemContainerGenerator is null || items.Count != _heights.Count || double.IsNaN(_width)
-            || _elements.Count == 0)
+        if (_resizeTimer?.IsEnabled == true || VisualRoot is null || !IsEffectivelyVisible || ItemContainerGenerator is null
+            || items.Count != _heights.Count || double.IsNaN(_width) || _elements.Count == 0)
         {
             return;
         }

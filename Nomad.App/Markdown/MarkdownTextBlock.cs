@@ -4,6 +4,8 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Documents;
 using Avalonia.Media;
+using Avalonia.Media.TextFormatting;
+using Avalonia.Styling;
 
 namespace Nomad.App.Markdown;
 
@@ -17,6 +19,14 @@ public sealed class MarkdownTextBlock : SelectableTextBlock
 
     /// <summary>The thin space either side of a code pill: drawn as a gap, left out of copied text.</summary>
     public const string PillGap = " ";
+
+    private ThemeVariant? _resolvedTheme;
+    private double _resolvedCodeSize;
+    private IBrush? _background;
+    private Pen? _border;
+    private double _pillHeight;
+    private TextLayout? _cachedLayout;
+    private List<Rect>? _cachedPills;
 
     public MarkdownTextBlock()
     {
@@ -40,19 +50,39 @@ public sealed class MarkdownTextBlock : SelectableTextBlock
     {
         if (Inlines is { } inlines && CodeRanges.TryGetValue(inlines, out var ranges) && ranges.Count > 0)
         {
-            var style = MarkdownStyle.Current;
-            var background = Brush("BgRaisedBrush", "#1F1F1F");
-            var border = new Pen(Brush("InlineCodeBorderBrush", "#393939"), 1);
-            var pillHeight = Math.Round(style.CodeSize + 6);
-            foreach (var (start, length) in ranges)
+            var theme = ActualThemeVariant;
+            var codeSize = MarkdownStyle.Current.CodeSize;
+            if (_background is null || _resolvedTheme != theme || _resolvedCodeSize != codeSize)
             {
-                // One rect per line the range covers (a long code span can wrap).
-                foreach (var rect in TextLayout.HitTestTextRange(start, length))
+                _background = Brush("BgRaisedBrush", "#1F1F1F");
+                _border = new Pen(Brush("InlineCodeBorderBrush", "#393939"), 1);
+                _pillHeight = Math.Round(codeSize + 6);
+                _resolvedTheme = theme;
+                _resolvedCodeSize = codeSize;
+                _cachedLayout = null;
+            }
+
+            var layout = TextLayout;
+            if (!ReferenceEquals(layout, _cachedLayout) || _cachedPills is null)
+            {
+                _cachedPills ??= [];
+                _cachedPills.Clear();
+                foreach (var (start, length) in ranges)
                 {
-                    var y = rect.Y + ((rect.Height - pillHeight) / 2) + 1;
-                    var pill = new Rect(rect.X - 3, y, rect.Width + 6, pillHeight).Translate(origin);
-                    context.DrawRectangle(background, border, new RoundedRect(pill.Deflate(0.5), 4));
+                    // One rect per line the range covers (a long code span can wrap).
+                    foreach (var rect in layout.HitTestTextRange(start, length))
+                    {
+                        var y = rect.Y + ((rect.Height - _pillHeight) / 2) + 1;
+                        _cachedPills.Add(new Rect(rect.X - 3, y, rect.Width + 6, _pillHeight).Deflate(0.5));
+                    }
                 }
+
+                _cachedLayout = layout;
+            }
+
+            foreach (var pill in _cachedPills)
+            {
+                context.DrawRectangle(_background, _border, new RoundedRect(pill.Translate(origin), 4));
             }
         }
 

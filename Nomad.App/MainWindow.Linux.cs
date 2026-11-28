@@ -16,6 +16,8 @@ public partial class MainWindow
     {
         ExtendClientAreaToDecorationsHint = false;
         WindowDecorations = WindowDecorations.None;
+        TransparencyLevelHint = [WindowTransparencyLevel.Transparent, WindowTransparencyLevel.None];
+        Background = Brushes.Transparent;
 
         var grips = new Grid { RowDefinitions = new("7,*,7"), ColumnDefinitions = new("7,*,7") };
         AddResizeGrip(grips, 0, 0, WindowEdge.NorthWest, StandardCursorType.TopLeftCorner);
@@ -28,11 +30,18 @@ public partial class MainWindow
         AddResizeGrip(grips, 2, 2, WindowEdge.SouthEast, StandardCursorType.BottomRightCorner);
 
         WindowContent.Children.Add(grips);
-        grips.IsVisible = CanResize && WindowState == WindowState.Normal;
+        void SyncChrome()
+        {
+            var floating = WindowState == WindowState.Normal;
+            grips.IsVisible = CanResize && floating;
+            Classes.Set("linux-rounded", floating);
+        }
+
+        SyncChrome();
         PropertyChanged += (_, e) =>
         {
             if (e.Property == WindowStateProperty || e.Property == CanResizeProperty)
-                grips.IsVisible = CanResize && WindowState == WindowState.Normal;
+                SyncChrome();
         };
     }
 
