@@ -3134,6 +3134,7 @@ public sealed partial class SessionViewModel : ObservableObject
         };
         text = AttachedFiles.AddTo(text, files.Select(f => f.Path!));
         _unseen = message;
+        ShowHeldSuggestions(); // Any still held belong to a turn before this prompt.
         Items.Add(message);
         IsTurnRunning = true;
         State = AgentState.Running;
@@ -3679,6 +3680,7 @@ public sealed partial class SessionViewModel : ObservableObject
         }
 
         Items.Clear();
+        _heldSuggestions.Clear();
         _historyCount = 0;
         AppendHistory(history, summary.LastActivityUtc);
     }
@@ -3701,6 +3703,8 @@ public sealed partial class SessionViewModel : ObservableObject
     {
         if (history.Items.Count <= _historyCount)
         {
+            if (!IsPhoneSession) ShowHeldSuggestions(); // The phone's turn is over: nothing came after its cards.
+
             return;
         }
 
@@ -3713,6 +3717,9 @@ public sealed partial class SessionViewModel : ObservableObject
                 switch (item)
                 {
                     case HistoryUserMessage u:
+                        // A prompt sent into the running turn is no turn's end: the turn's cards wait for it.
+                        if (!u.IsQueued) ShowHeldSuggestions();
+
                         CloseGroup();
                         var (promptText, promptFiles) = AttachedFiles.Split(u.Text);
                         Items.Add(new UserMessageItem(promptText, u.Uuid, u.TimestampUtc ?? fallbackTimeUtc, seen: true)
@@ -3776,6 +3783,10 @@ public sealed partial class SessionViewModel : ObservableObject
 
         CloseGroup();
         MarkResponseEnds();
+
+        // The phone may still be running the last turn: its cards wait for the next prompt.
+        if (!IsPhoneSession) ShowHeldSuggestions();
+
         ContentChanged?.Invoke();
     }
 
@@ -4236,6 +4247,7 @@ public sealed partial class SessionViewModel : ObservableObject
             Items.RemoveAt(Items.Count - 1);
         }
 
+        _heldSuggestions.Clear();
         _openGroup = null;
         _unseen = null;
         ComposerText = message.Text;
@@ -4888,9 +4900,7 @@ public sealed partial class SessionViewModel : ObservableObject
         }
         else if (call.Name == NewChatToolName && !isError && NewChatItem.From(call.Input, toolUseId, StartSuggestedChat) is { } suggestion)
         {
-            CloseGroup();
-            suggestion.StartedSessionId = _main.Settings.SuggestedChats.GetValueOrDefault(toolUseId);
-            Items.Add(suggestion);
+            HoldSuggestion(suggestion);
         }
         else if (call.Name == "Workflow" && !isError && WorkflowLaunch.Parse(text) is { } launch)
         {
@@ -4900,6 +4910,38 @@ public sealed partial class SessionViewModel : ObservableObject
         {
             _ = FollowMoveAsync();
         }
+    }
+
+    #region Suggested chats
+
+    /// <summary>
+    /// Cards for the chats Claude suggested during the running turn: they show below its reply once it ends, not in the middle of it.
+    /// </summary>
+    private readonly List<NewChatItem> _heldSuggestions = [];
+
+    /// <summary>
+    /// Keeps a suggestion's card for the end of its turn.
+    /// </summary>
+    private void HoldSuggestion(NewChatItem suggestion)
+    {
+        suggestion.StartedSessionId = _main.Settings.SuggestedChats.GetValueOrDefault(suggestion.ToolUseId);
+        _heldSuggestions.Add(suggestion);
+    }
+
+    /// <summary>
+    /// Adds the cards held for a turn that has ended, below everything it showed.
+    /// </summary>
+    private void ShowHeldSuggestions()
+    {
+        if (_heldSuggestions.Count == 0) return;
+
+        CloseGroup();
+        foreach (var suggestion in _heldSuggestions)
+        {
+            Items.Add(suggestion);
+        }
+
+        _heldSuggestions.Clear();
     }
 
     /// <summary>
@@ -4919,6 +4961,8 @@ public sealed partial class SessionViewModel : ObservableObject
         suggestion.StartedSessionId = null;
         suggestion.Started = _main.StartForkedSession(this, suggestion.Prompt, suggestion.ToolUseId);
     }
+
+    #endregion
 
     /// <summary>
     /// Adds <paramref name="text"/> to what is typed and brings the chat's composer up to send it.
@@ -5155,6 +5199,7 @@ public sealed partial class SessionViewModel : ObservableObject
 
         PendingPermission = null;
         MarkResponseEnds();
+        ShowHeldSuggestions();
 
         if (result.Interrupted && _pendingFolderMove is null)
         {

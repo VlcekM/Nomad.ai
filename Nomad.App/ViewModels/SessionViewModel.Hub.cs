@@ -367,6 +367,7 @@ public sealed partial class SessionViewModel
                 _calls.Clear();
                 _blocks.Clear();
                 _historyCount = 0;
+                _heldSuggestions.Clear();
                 _openGroup = null;
                 _unseen = null;
             }
