@@ -3,6 +3,11 @@
 Released with tags `v<version>` by `.github/workflows/release.yml`, which needs a non-empty `## v<version>` section here.
 Newest first: the newest heading is also the version of local builds (`Directory.Build.props`).
 
+## v3.2.2
+
+- Desktop: faster window resize layout by budgeting offscreen transcript re-wrapping, debouncing background height measurement during active resize, and caching inline-code pill layout.
+- Linux: floating windows now have rounded corners and a subtle border when not maximized.
+
 ## v3.2.1
 
 - Nomad Mobile: improved scrolling performance in both the transcript and the chats list by virtualizing rows, removing offscreen layer masks on chat rows, and optimizing Markdown text rendering.
