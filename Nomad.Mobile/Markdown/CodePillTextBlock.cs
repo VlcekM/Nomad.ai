@@ -3,6 +3,8 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Documents;
 using Avalonia.Media;
+using Avalonia.Media.TextFormatting;
+using Avalonia.Styling;
 
 namespace Nomad.Mobile.Markdown;
 
@@ -21,6 +23,9 @@ public sealed class CodePillTextBlock : TextBlock
     private Pen? _border;
     private double _pillHeight;
     private bool _resourcesResolved;
+    private ThemeVariant? _resolvedTheme;
+    private TextLayout? _cachedLayout;
+    private List<Rect>? _cachedPills;
 
     protected override Type StyleKeyOverride => typeof(TextBlock);
 
@@ -32,7 +37,10 @@ public sealed class CodePillTextBlock : TextBlock
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnAttachedToVisualTree(e);
-        _resourcesResolved = false;
+        if (_resolvedTheme != ActualThemeVariant)
+        {
+            _resourcesResolved = false;
+        }
     }
 
     public static void AddCodeRange(InlineCollection inlines, int start, int length) =>
@@ -48,18 +56,32 @@ public sealed class CodePillTextBlock : TextBlock
                 _border = new Pen(Brush("InlineCodeBorderBrush", "#2E2E30"), 1);
                 var codeSize = this.TryFindResource("CodeFontSize", out var size) && size is double d ? d : 13;
                 _pillHeight = Math.Round(codeSize + 6);
+                _resolvedTheme = ActualThemeVariant;
                 _resourcesResolved = true;
+                _cachedLayout = null;
             }
 
-            foreach (var (start, length) in ranges)
+            var layout = TextLayout;
+            if (!ReferenceEquals(layout, _cachedLayout) || _cachedPills is null)
             {
-                // One rect per line the range covers (a long code span can wrap).
-                foreach (var rect in TextLayout.HitTestTextRange(start, length))
+                _cachedPills ??= [];
+                _cachedPills.Clear();
+                foreach (var (start, length) in ranges)
                 {
-                    var y = rect.Y + ((rect.Height - _pillHeight) / 2) + 1;
-                    var pill = new Rect(rect.X - 3, y, rect.Width + 6, _pillHeight).Translate(origin);
-                    context.DrawRectangle(_background, _border, new RoundedRect(pill.Deflate(0.5), 4));
+                    // One rect per line the range covers (a long code span can wrap).
+                    foreach (var rect in layout.HitTestTextRange(start, length))
+                    {
+                        var y = rect.Y + ((rect.Height - _pillHeight) / 2) + 1;
+                        _cachedPills.Add(new Rect(rect.X - 3, y, rect.Width + 6, _pillHeight).Deflate(0.5));
+                    }
                 }
+
+                _cachedLayout = layout;
+            }
+
+            foreach (var pill in _cachedPills)
+            {
+                context.DrawRectangle(_background, _border, new RoundedRect(pill.Translate(origin), 4));
             }
         }
 

@@ -18,6 +18,9 @@ public sealed partial class ChatsViewModel(MainViewModel main) : ObservableObjec
 
     public ObservableCollection<PcGroupViewModel> Groups { get; } = [];
 
+    /// <summary>Flattened headers and chat rows for the virtualized chats list.</summary>
+    public ObservableCollection<object> Rows { get; } = [];
+
     /// <summary>The board changed (Settings lists the PCs).</summary>
     public event Action? BoardChanged;
 
@@ -124,6 +127,7 @@ public sealed partial class ChatsViewModel(MainViewModel main) : ObservableObjec
         _seen.Clear();
         _devices.Clear();
         Groups.Clear();
+        Rows.Clear();
         Status = "Connecting to the hub…";
     }
 
@@ -159,6 +163,31 @@ public sealed partial class ChatsViewModel(MainViewModel main) : ObservableObjec
             .OrderBy(d => d.DeviceName, StringComparer.CurrentCultureIgnoreCase)
             .ToList();
         Sync(Groups, ordered, g => g.DeviceId, d => d.DeviceId, d => new PcGroupViewModel(d.DeviceId), (g, d) => g.Update(d));
+        List<object> flat = [];
+        foreach (var group in Groups)
+        {
+            flat.Add(group.HeaderRow);
+            if (group.ShowsAliveHeading)
+            {
+                flat.Add(group.AliveHeadingRow);
+            }
+
+            foreach (var chat in group.Chats)
+            {
+                flat.Add(chat);
+            }
+
+            if (group.HasIdle)
+            {
+                flat.Add(group.IdleHeadingRow);
+                foreach (var chat in group.Idle)
+                {
+                    flat.Add(chat);
+                }
+            }
+        }
+
+        Sync(Rows, flat, static r => r, static r => r, static r => r, static (_, _) => { });
         Status = _devices.Count == 0
             ? main.IsConnected
                 ? "No chats are shared right now. On a PC, open Nomad's Settings › Hub and turn on Stream live sessions; its open chats show here."
@@ -215,9 +244,23 @@ public sealed partial class ChatsViewModel(MainViewModel main) : ObservableObjec
 }
 
 /// <summary>A PC and its open chats, in the order they show.</summary>
-public sealed partial class PcGroupViewModel(Guid deviceId) : ObservableObject
+public sealed partial class PcGroupViewModel : ObservableObject
 {
-    public Guid DeviceId { get; } = deviceId;
+    public PcGroupViewModel(Guid deviceId)
+    {
+        DeviceId = deviceId;
+        HeaderRow = new PcHeaderRow(this);
+        AliveHeadingRow = new AliveHeadingRow(this);
+        IdleHeadingRow = new IdleHeadingRow(this);
+    }
+
+    public Guid DeviceId { get; }
+
+    public PcHeaderRow HeaderRow { get; }
+
+    public AliveHeadingRow AliveHeadingRow { get; }
+
+    public IdleHeadingRow IdleHeadingRow { get; }
 
     // Where each chat first appeared: its place for good, so the list never reorders under a finger. New chats go last.
     private readonly Dictionary<(string Backend, string SessionId), int> _place = [];
@@ -293,6 +336,24 @@ public sealed partial class PcGroupViewModel(Guid deviceId) : ObservableObject
         AliveCount = Chats.Count;
         HasIdle = Idle.Count > 0;
     }
+}
+
+/// <summary>A PC heading row in the flattened chats list.</summary>
+public sealed class PcHeaderRow(PcGroupViewModel group)
+{
+    public PcGroupViewModel Group { get; } = group;
+}
+
+/// <summary>An "Alive" section heading row in the flattened chats list.</summary>
+public sealed class AliveHeadingRow(PcGroupViewModel group)
+{
+    public PcGroupViewModel Group { get; } = group;
+}
+
+/// <summary>An "Idle" section heading row in the flattened chats list.</summary>
+public sealed class IdleHeadingRow(PcGroupViewModel group)
+{
+    public PcGroupViewModel Group { get; } = group;
 }
 
 /// <summary>One chat on the board.</summary>

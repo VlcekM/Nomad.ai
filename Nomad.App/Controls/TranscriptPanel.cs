@@ -11,6 +11,14 @@ using Avalonia.VisualTree;
 namespace Nomad.App.Controls;
 
 /// <summary>
+/// Optional key for <see cref="TranscriptPanel"/> height averages when distinct row templates share one view-model type.
+/// </summary>
+public interface ITranscriptHeightKind
+{
+    object HeightKind { get; }
+}
+
+/// <summary>
 /// A vertical virtualizing stack for the transcript. Avalonia's <c>VirtualizingStackPanel</c> guesses every item it
 /// has not built as the average of those it has, so in a chat of one-line tool rows and pages-long answers the
 /// scrollbar grew and shrank, and the view jumped, with every item scrolled past. This one keeps a height for every
@@ -51,8 +59,8 @@ public sealed class TranscriptPanel : VirtualizingPanel
     private readonly List<double> _heights = [];
     private readonly List<bool> _known = [];
 
-    // Real heights by item type, for guessing.
-    private readonly Dictionary<Type, (double Sum, int Count)> _byType = [];
+    // Real heights by item kind, for guessing.
+    private readonly Dictionary<object, (double Sum, int Count)> _byType = [];
     private double _sum;
     private int _count;
 
@@ -433,15 +441,18 @@ public sealed class TranscriptPanel : VirtualizingPanel
         return ScrollIntoView(toIndex);
     }
 
+    private static object KindOf(object item) => item is ITranscriptHeightKind keyed ? keyed.HeightKind : item.GetType();
+
     private double Guess(object? item) =>
-        item is not null && _byType.TryGetValue(item.GetType(), out var kind) && kind.Count > 0
+        item is not null && _byType.TryGetValue(KindOf(item), out var kind) && kind.Count > 0
             ? kind.Sum / kind.Count
             : _count > 0 ? _sum / _count : FirstGuess;
 
     private void Remember(IReadOnlyList<object?> items, int index, double height)
     {
         var item = items[index];
-        var kind = item is null ? default : _byType.GetValueOrDefault(item.GetType());
+        var key = item is null ? null : KindOf(item);
+        var kind = key is null ? default : _byType.GetValueOrDefault(key);
         if (_known[index])
         {
             _sum -= _heights[index];
@@ -453,9 +464,9 @@ public sealed class TranscriptPanel : VirtualizingPanel
         _known[index] = true;
         _sum += height;
         _count++;
-        if (item is not null)
+        if (key is not null)
         {
-            _byType[item.GetType()] = (kind.Sum + height, kind.Count + 1);
+            _byType[key] = (kind.Sum + height, kind.Count + 1);
         }
     }
 
@@ -468,9 +479,9 @@ public sealed class TranscriptPanel : VirtualizingPanel
 
         _sum -= _heights[index];
         _count--;
-        if (item is not null && _byType.TryGetValue(item.GetType(), out var kind))
+        if (item is not null && KindOf(item) is { } key && _byType.TryGetValue(key, out var kind))
         {
-            _byType[item.GetType()] = (kind.Sum - _heights[index], kind.Count - 1);
+            _byType[key] = (kind.Sum - _heights[index], kind.Count - 1);
         }
     }
 

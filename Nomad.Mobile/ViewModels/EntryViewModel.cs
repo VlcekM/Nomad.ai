@@ -1,13 +1,15 @@
 using Avalonia.Media.Imaging;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Nomad.App.Controls;
 using Nomad.Hub.Contracts;
 
 namespace Nomad.Mobile.ViewModels;
 
 /// <summary>One transcript entry. Long text is clipped, with Show more.</summary>
-public sealed partial class EntryViewModel : ObservableObject, IDisposable
+public sealed partial class EntryViewModel : ObservableObject, IDisposable, ITranscriptHeightKind
 {
+    object ITranscriptHeightKind.HeightKind => Kind;
     /// <summary>Text longer than this shows clipped until Show more.</summary>
     public const int ClipAt = 1500;
 

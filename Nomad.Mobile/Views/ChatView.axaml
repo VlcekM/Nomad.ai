@@ -45,6 +45,10 @@
       <Setter Property="BorderBrush" Value="{DynamicResource BorderCardBrush}" />
       <Setter Property="Padding" Value="12,10,12,8" />
     </Style>
+    <!-- Gap between virtualized transcript entries (TranscriptPanel has no Spacing; the list's negative top margin cancels the first). -->
+    <Style Selector="ItemsControl#Transcript > ContentPresenter">
+      <Setter Property="Margin" Value="0,10,0,0" />
+    </Style>
   </UserControl.Styles>
 
   <Panel>
@@ -235,14 +239,14 @@
 
     <!-- The transcript, newest at the bottom; the turn streaming now grows its last entry. -->
     <Grid>
-      <ScrollViewer x:Name="Scroller">
+      <ScrollViewer x:Name="Scroller" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
         <StackPanel Margin="16,4,16,12" Spacing="10">
           <Button Theme="{StaticResource PhoneLineButton}" Command="{Binding LoadOlderCommand}" IsVisible="{Binding HasOlder}" HorizontalAlignment="Center">
             <TextBlock Text="Show earlier messages" />
           </Button>
-          <ItemsControl ItemsSource="{Binding Entries}">
+          <ItemsControl x:Name="Transcript" ItemsSource="{Binding Entries}" Margin="0,-10,0,0">
             <ItemsControl.ItemsPanel>
-              <ItemsPanelTemplate><StackPanel Spacing="10" /></ItemsPanelTemplate>
+              <ItemsPanelTemplate><c:TranscriptPanel /></ItemsPanelTemplate>
             </ItemsControl.ItemsPanel>
             <ItemsControl.ItemTemplate>
               <v:EntryTemplateSelector>

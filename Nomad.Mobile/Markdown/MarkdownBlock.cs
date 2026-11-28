@@ -4,6 +4,7 @@ using Avalonia.Controls.Documents;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Styling;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Markdig;
@@ -36,6 +37,7 @@ public sealed class MarkdownBlock : ContentControl
 
     // Cached theme resources (invalidated on theme change or visual tree attachment).
     private bool _resourcesResolved;
+    private ThemeVariant? _resolvedTheme;
     private double _bodySize = 15;
     private double _lineHeight = 21;
     private double _codeSize = 13;
@@ -73,7 +75,11 @@ public sealed class MarkdownBlock : ContentControl
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnAttachedToVisualTree(e);
-        _resourcesResolved = false;
+        if (_resolvedTheme != ActualThemeVariant)
+        {
+            _resourcesResolved = false;
+        }
+
         if (_shown is null && !string.IsNullOrEmpty(Markdown))
         {
             RenderNow();
@@ -153,6 +159,7 @@ public sealed class MarkdownBlock : ContentControl
         _bgCode = Brush("BgCodeBrush");
         _inlineCode = Brush("InlineCodeBrush");
         _linkBrush = Brush("LinkBrush");
+        _resolvedTheme = ActualThemeVariant;
         _resourcesResolved = true;
     }
 
@@ -445,6 +452,25 @@ public sealed class MarkdownBlock : ContentControl
 
     private TextBlock Text(ContainerInline? inlines, double size, double lineHeight, FontWeight? weight, bool quoted)
     {
+        // Fast path: plain text without code pills, links or emphasis skips InlineCollection and per-run AvaloniaObjects.
+        if (inlines is not null && TryExtractPlainText(inlines, out var plain))
+        {
+            var plainBlock = new TextBlock
+            {
+                Text = plain,
+                TextWrapping = TextWrapping.Wrap,
+                FontSize = size,
+                LineHeight = lineHeight,
+                Foreground = quoted ? _textSecondary : _textPrimary,
+            };
+            if (weight is { } pw)
+            {
+                plainBlock.FontWeight = pw;
+            }
+
+            return plainBlock;
+        }
+
         // A background, so a tap anywhere on it (a link) reaches it.
         var block = new CodePillTextBlock
         {
@@ -468,19 +494,68 @@ public sealed class MarkdownBlock : ContentControl
         return block;
     }
 
+    private static bool TryExtractPlainText(ContainerInline container, out string text)
+    {
+        string? single = null;
+        System.Text.StringBuilder? sb = null;
+        for (MdInline? inline = container.FirstChild; inline is not null; inline = inline.NextSibling)
+        {
+            string part;
+            switch (inline)
+            {
+                case LiteralInline literal:
+                    part = literal.Content.ToString();
+                    break;
+                case HtmlEntityInline entity:
+                    part = entity.Transcoded.ToString();
+                    break;
+                case LineBreakInline { IsHard: false }:
+                    part = " ";
+                    break;
+                default:
+                    text = "";
+                    return false;
+            }
+
+            if (single is null && sb is null)
+            {
+                single = part;
+            }
+            else
+            {
+                sb ??= new System.Text.StringBuilder(single);
+                sb.Append(part);
+            }
+        }
+
+        text = sb is not null ? sb.ToString() : single ?? "";
+        return true;
+    }
+
     private void AddInlines(InlineCollection target, ContainerInline container, Func<Run, Run>? style, ref int offset)
     {
+        System.Text.StringBuilder? plainBatch = null;
+        static void FlushPlain(InlineCollection target, Func<Run, Run>? style, System.Text.StringBuilder? batch, ref int offset)
+        {
+            if (batch is { Length: > 0 })
+            {
+                var batched = batch.ToString();
+                target.Add(Styled(new Run(batched), style));
+                offset += batched.Length;
+                batch.Clear();
+            }
+        }
+
         for (MdInline? inline = container.FirstChild; inline is not null; inline = inline.NextSibling)
         {
             switch (inline)
             {
                 case LiteralInline literal:
-                    var litText = literal.Content.ToString();
-                    target.Add(Styled(new Run(litText), style));
-                    offset += litText.Length;
+                    (plainBatch ??= new System.Text.StringBuilder()).Append(literal.Content.AsSpan());
                     break;
 
                 case CodeInline code when code.Content.Length > 0:
+                    FlushPlain(target, style, plainBatch, ref offset);
                     // As the desktop's: a pill on the raised ground, a thin space either side of it.
                     target.Add(new Run(CodePillTextBlock.PillGap));
                     offset += CodePillTextBlock.PillGap.Length;
@@ -492,11 +567,13 @@ public sealed class MarkdownBlock : ContentControl
                     break;
 
                 case LineBreakInline:
+                    FlushPlain(target, style, plainBatch, ref offset);
                     target.Add(new LineBreak());
                     offset += Environment.NewLine.Length;
                     break;
 
                 case EmphasisInline emphasis:
+                    FlushPlain(target, style, plainBatch, ref offset);
                     var bold = emphasis.DelimiterCount >= 2 && emphasis.DelimiterChar is '*' or '_';
                     var strike = emphasis.DelimiterChar == '~';
                     Func<Run, Run> inner = run =>
@@ -511,12 +588,14 @@ public sealed class MarkdownBlock : ContentControl
                     break;
 
                 case LinkInline { IsImage: true } image:
+                    FlushPlain(target, style, plainBatch, ref offset);
                     var imgText = "[image" + (image.FirstChild is LiteralInline alt ? ": " + alt.Content : "") + "]";
                     target.Add(Styled(new Run(imgText) { Foreground = _textMuted }, style));
                     offset += imgText.Length;
                     break;
 
                 case LinkInline link:
+                    FlushPlain(target, style, plainBatch, ref offset);
                     Func<Run, Run> linked = run =>
                     {
                         run = style?.Invoke(run) ?? run;
@@ -543,6 +622,7 @@ public sealed class MarkdownBlock : ContentControl
                     break;
 
                 case AutolinkInline auto:
+                    FlushPlain(target, style, plainBatch, ref offset);
                     var autoRun = Styled(new Run(auto.Url) { Foreground = _linkBrush, TextDecorations = TextDecorations.Underline }, style);
                     RegisterLink(autoRun, auto.IsEmail && !auto.Url.StartsWith("mailto:", StringComparison.OrdinalIgnoreCase) ? "mailto:" + auto.Url : auto.Url);
                     target.Add(autoRun);
@@ -550,21 +630,21 @@ public sealed class MarkdownBlock : ContentControl
                     break;
 
                 case HtmlInline html:
-                    target.Add(Styled(new Run(html.Tag), style));
-                    offset += html.Tag.Length;
+                    (plainBatch ??= new System.Text.StringBuilder()).Append(html.Tag);
                     break;
 
                 case HtmlEntityInline entity:
-                    var entText = entity.Transcoded.ToString();
-                    target.Add(Styled(new Run(entText), style));
-                    offset += entText.Length;
+                    (plainBatch ??= new System.Text.StringBuilder()).Append(entity.Transcoded.AsSpan());
                     break;
 
                 case ContainerInline nested:
+                    FlushPlain(target, style, plainBatch, ref offset);
                     AddInlines(target, nested, style, ref offset);
                     break;
             }
         }
+
+        FlushPlain(target, style, plainBatch, ref offset);
     }
 
     /// <summary>A tap on a link's text opens it: web and mail links only (a file path on the PC means nothing on the phone).</summary>

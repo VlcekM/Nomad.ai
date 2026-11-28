@@ -15,6 +15,7 @@ public partial class ChatView : UserControl
     // A chat just opened follows its first page to the end; after that only while the reader is near the end.
     private bool _firstPage = true;
     private bool _scrollPending;
+    private bool _seekingEnd;
 
     /// <summary>
     /// How much of the transcript stays in view above a card, however long the card is.
@@ -30,6 +31,7 @@ public partial class ChatView : UserControl
     {
         InitializeComponent();
         ComposerBar.SizeChanged += (_, _) => CapCardHeight();
+        Scroller.ScrollChanged += OnScrollChanged;
     }
 
     /// <summary>
@@ -62,34 +64,83 @@ public partial class ChatView : UserControl
         _chat = DataContext as ChatViewModel;
         _firstPage = true;
         _scrollPending = false;
+        _seekingEnd = false;
         if (_chat is not null)
         {
             _chat.EntriesAppended += OnEntriesAppended;
+            if (_chat.Entries.Count > 0)
+            {
+                _firstPage = false;
+                ScrollToEndSoon();
+            }
         }
 
         base.OnDataContextChanged(e);
     }
 
+    private bool AtBottom() => Scroller.Offset.Y >= Scroller.Extent.Height - Scroller.Viewport.Height - 2;
+
+    private void OnScrollChanged(object? sender, ScrollChangedEventArgs e)
+    {
+        if (!_seekingEnd)
+        {
+            return;
+        }
+
+        if (AtBottom())
+        {
+            _seekingEnd = false;
+            return;
+        }
+
+        // If the user scrolled away while extent didn't change, stop chasing the end.
+        if (Math.Abs(e.OffsetDelta.Y) > 0.5 && e.ExtentDelta.Y == 0)
+        {
+            _seekingEnd = false;
+            return;
+        }
+
+        // Virtualized items realized near the end can shift the extent: keep chasing until really at the bottom.
+        ScrollToEndSoon();
+    }
+
     /// <summary>New entries at the end: follow them, unless the user has scrolled up to read.</summary>
     private void OnEntriesAppended()
+    {
+        var scroller = Scroller;
+        var nearEnd = scroller.Offset.Y >= scroller.Extent.Height - scroller.Viewport.Height - 120;
+        if (nearEnd || _firstPage)
+        {
+            _firstPage = false;
+            ScrollToEndSoon();
+        }
+    }
+
+    private void ScrollToEndSoon()
     {
         if (_scrollPending)
         {
             return;
         }
 
-        var scroller = Scroller;
-        var nearEnd = scroller.Offset.Y >= scroller.Extent.Height - scroller.Viewport.Height - 120;
-        if (nearEnd || _firstPage)
+        _scrollPending = true;
+        Dispatcher.UIThread.Post(() =>
         {
-            _firstPage = false;
-            _scrollPending = true;
-            Dispatcher.UIThread.Post(() =>
+            _scrollPending = false;
+            if (!AtBottom())
             {
-                _scrollPending = false;
-                scroller.ScrollToEnd();
-            }, DispatcherPriority.Background);
-        }
+                _seekingEnd = true;
+                Scroller.ScrollToEnd();
+                if (AtBottom())
+                {
+                    _seekingEnd = false;
+                }
+            }
+            else
+            {
+                _seekingEnd = false;
+            }
+        }, DispatcherPriority.Loaded);
     }
 
     /// <summary>The + beside the message box: the phone's own file picker, any number of files; they attach to the message.</summary>
