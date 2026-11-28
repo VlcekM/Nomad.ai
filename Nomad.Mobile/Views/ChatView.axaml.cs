@@ -16,7 +16,41 @@ public partial class ChatView : UserControl
     private bool _firstPage = true;
     private bool _scrollPending;
 
-    public ChatView() => InitializeComponent();
+    /// <summary>
+    /// How much of the transcript stays in view above a card, however long the card is.
+    /// </summary>
+    private const double TranscriptKept = 140;
+
+    /// <summary>
+    /// The least a card is given, even on a screen too short to keep that much transcript (the keyboard up on a small phone).
+    /// </summary>
+    private const double CardLeast = 180;
+
+    public ChatView()
+    {
+        InitializeComponent();
+        ComposerBar.SizeChanged += (_, _) => CapCardHeight();
+    }
+
+    /// <summary>
+    /// The screen changed size (turned, the keyboard opened or closed): the card's cap with it.
+    /// </summary>
+    protected override void OnSizeChanged(SizeChangedEventArgs e)
+    {
+        base.OnSizeChanged(e);
+        CapCardHeight();
+    }
+
+    /// <summary>
+    /// Caps the card waiting on an answer to what the top bar, the composer and a strip of transcript leave: a long question scrolls
+    /// inside it instead of pushing the transcript off the screen.
+    /// </summary>
+    private void CapCardHeight()
+    {
+        var composer = ComposerBar.Bounds.Height + ComposerBar.Margin.Top + ComposerBar.Margin.Bottom;
+        var left = Bounds.Height - TopBar.Bounds.Height - composer - TranscriptKept;
+        CardHost.MaxHeight = Math.Max(CardLeast, left);
+    }
 
     protected override void OnDataContextChanged(EventArgs e)
     {

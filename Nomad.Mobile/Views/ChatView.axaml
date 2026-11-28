@@ -50,7 +50,7 @@
   <Panel>
   <DockPanel>
     <!-- The top bar: back, the chat's title with where it runs under it, and its state's mark. -->
-    <Grid DockPanel.Dock="Top" ColumnDefinitions="Auto,*,Auto,Auto" Height="56" Margin="4,0,6,0">
+    <Grid x:Name="TopBar" DockPanel.Dock="Top" ColumnDefinitions="Auto,*,Auto,Auto" Height="56" Margin="4,0,6,0">
       <Button Theme="{StaticResource PhoneIconButton}" Command="{Binding BackCommand}" AutomationProperties.Name="Back to chats" ToolTip.Tip="Chats">
         <c:Icon Size="18" Data="{StaticResource IconArrowLeft}" />
       </Button>
@@ -74,7 +74,7 @@
     </Grid>
 
     <!-- The composer (the desktop's composer bar): stays above the keyboard (the activity resizes for it). -->
-    <StackPanel DockPanel.Dock="Bottom" Margin="12,4,12,8" Spacing="6">
+    <StackPanel x:Name="ComposerBar" DockPanel.Dock="Bottom" Margin="12,4,12,8" Spacing="6">
       <TextBlock Text="{Binding Status}" IsVisible="{Binding Status, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
                  Classes="muted small" Classes.problem="{Binding StatusIsProblem}" TextWrapping="Wrap" Margin="4,0" />
       <Border Classes="composer">
@@ -163,66 +163,71 @@
       </Button>
     </StackPanel>
 
-    <!-- A card waiting on an answer sits just above the composer: the desktop's permission or question card. It folds in and out. -->
-    <ContentControl DockPanel.Dock="Bottom" Content="{Binding Card}" IsVisible="False"
+    <!-- A card waiting on an answer sits just above the composer: the desktop's permission or question card. It folds in and out.
+         Its height is capped so the transcript keeps room (CapCardHeight): a long one scrolls, its buttons staying in view under it. -->
+    <ContentControl x:Name="CardHost" DockPanel.Dock="Bottom" Content="{Binding Card}" IsVisible="False"
                     c:Fold.IsOpen="{Binding Card, Converter={x:Static ObjectConverters.IsNotNull}}">
       <ContentControl.ContentTemplate>
         <DataTemplate DataType="vm:CardViewModel">
           <Border Classes="card" Classes.question="{Binding IsQuestion}" Margin="12,6,12,2">
-            <StackPanel Spacing="10">
-              <TextBlock Text="{Binding Title}" FontWeight="Medium" TextWrapping="Wrap" IsVisible="{Binding IsPermission}" />
-              <Border Background="{DynamicResource BgCodeBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1"
-                      CornerRadius="6" Padding="10,7" IsVisible="{Binding HasDetail}">
-                <TextBlock Classes="mono" Text="{Binding Detail}" TextWrapping="Wrap" MaxLines="8" TextTrimming="CharacterEllipsis" />
-              </Border>
-              <TextBlock Classes="muted small" Text="{Binding Description}" IsVisible="{Binding HasDescription}" TextWrapping="Wrap" />
+            <Grid RowDefinitions="*,Auto">
+              <ScrollViewer HorizontalScrollBarVisibility="Disabled">
+                <StackPanel Spacing="10">
+                  <TextBlock Text="{Binding Title}" FontWeight="Medium" TextWrapping="Wrap" IsVisible="{Binding IsPermission}" />
+                  <Border Background="{DynamicResource BgCodeBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1"
+                          CornerRadius="6" Padding="10,7" IsVisible="{Binding HasDetail}">
+                    <TextBlock Classes="mono" Text="{Binding Detail}" TextWrapping="Wrap" MaxLines="8" TextTrimming="CharacterEllipsis" />
+                  </Border>
+                  <TextBlock Classes="muted small" Text="{Binding Description}" IsVisible="{Binding HasDescription}" TextWrapping="Wrap" />
 
-              <!-- A question card: each question with its options, and a box for an answer of one's own. -->
-              <ItemsControl ItemsSource="{Binding Questions}" IsVisible="{Binding IsQuestion}">
-                <ItemsControl.ItemsPanel>
-                  <ItemsPanelTemplate><StackPanel Spacing="16" /></ItemsPanelTemplate>
-                </ItemsControl.ItemsPanel>
-                <ItemsControl.ItemTemplate>
-                  <DataTemplate DataType="vm:QuestionViewModel">
-                    <StackPanel Spacing="4">
-                      <TextBlock Text="{Binding Question}" FontWeight="SemiBold" LineHeight="20" TextWrapping="Wrap" Margin="0,0,0,2" />
-                      <TextBlock Text="Choose any that apply" IsVisible="{Binding MultiSelect}" Classes="muted small" />
-                      <ItemsControl ItemsSource="{Binding Options}" Margin="-6,0">
-                        <ItemsControl.ItemTemplate>
-                          <DataTemplate DataType="vm:OptionViewModel">
-                            <ToggleButton Theme="{StaticResource OptionToggle}" IsChecked="{Binding IsSelected}">
-                              <Grid ColumnDefinitions="*,Auto">
-                                <StackPanel Spacing="1" VerticalAlignment="Center">
-                                  <TextBlock Text="{Binding Label}" TextWrapping="Wrap" />
-                                  <TextBlock Classes="muted small" Text="{Binding Description}" IsVisible="{Binding HasDescription}" TextWrapping="Wrap" />
-                                </StackPanel>
-                                <c:Icon Grid.Column="1" Data="{StaticResource IconCheck}" IsVisible="{Binding IsSelected}" Size="14"
-                                        VerticalAlignment="Top" Margin="10,3,0,0" />
-                              </Grid>
-                            </ToggleButton>
-                          </DataTemplate>
-                        </ItemsControl.ItemTemplate>
-                      </ItemsControl>
-                      <Border Classes="field" Margin="0,4,0,0" Background="{DynamicResource BgInputBrush}" BorderBrush="{DynamicResource BorderBrush}">
-                        <TextBox Text="{Binding Other}" PlaceholderText="Other answer…" FontSize="{DynamicResource UiFontSize}"
-                                 TextInputOptions.AutoCapitalization="True" TextInputOptions.ShowSuggestions="True" />
-                      </Border>
-                    </StackPanel>
-                  </DataTemplate>
-                </ItemsControl.ItemTemplate>
-              </ItemsControl>
+                  <!-- A question card: each question with its options, and a box for an answer of one's own. -->
+                  <ItemsControl ItemsSource="{Binding Questions}" IsVisible="{Binding IsQuestion}">
+                    <ItemsControl.ItemsPanel>
+                      <ItemsPanelTemplate><StackPanel Spacing="16" /></ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate DataType="vm:QuestionViewModel">
+                        <StackPanel Spacing="4">
+                          <TextBlock Text="{Binding Question}" FontWeight="SemiBold" LineHeight="20" TextWrapping="Wrap" Margin="0,0,0,2" />
+                          <TextBlock Text="Choose any that apply" IsVisible="{Binding MultiSelect}" Classes="muted small" />
+                          <ItemsControl ItemsSource="{Binding Options}" Margin="-6,0">
+                            <ItemsControl.ItemTemplate>
+                              <DataTemplate DataType="vm:OptionViewModel">
+                                <ToggleButton Theme="{StaticResource OptionToggle}" IsChecked="{Binding IsSelected}">
+                                  <Grid ColumnDefinitions="*,Auto">
+                                    <StackPanel Spacing="1" VerticalAlignment="Center">
+                                      <TextBlock Text="{Binding Label}" TextWrapping="Wrap" />
+                                      <TextBlock Classes="muted small" Text="{Binding Description}" IsVisible="{Binding HasDescription}" TextWrapping="Wrap" />
+                                    </StackPanel>
+                                    <c:Icon Grid.Column="1" Data="{StaticResource IconCheck}" IsVisible="{Binding IsSelected}" Size="14"
+                                            VerticalAlignment="Top" Margin="10,3,0,0" />
+                                  </Grid>
+                                </ToggleButton>
+                              </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                          </ItemsControl>
+                          <Border Classes="field" Margin="0,4,0,0" Background="{DynamicResource BgInputBrush}" BorderBrush="{DynamicResource BorderBrush}">
+                            <TextBox Text="{Binding Other}" PlaceholderText="Other answer…" FontSize="{DynamicResource UiFontSize}"
+                                     TextInputOptions.AutoCapitalization="True" TextInputOptions.ShowSuggestions="True" />
+                          </Border>
+                        </StackPanel>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                </StackPanel>
+              </ScrollViewer>
 
               <!-- The answers, on the right: Deny, Allow for this session, Allow (Skip, Submit for a question). -->
-              <WrapPanel IsVisible="{Binding IsPermission}" HorizontalAlignment="Right" ItemSpacing="6" Margin="0,-4,0,-6">
+              <WrapPanel Grid.Row="1" IsVisible="{Binding IsPermission}" HorizontalAlignment="Right" ItemSpacing="6" Margin="0,6,0,-6">
                 <Button Theme="{StaticResource PhoneGhostButton}" Classes="danger" Content="{Binding DenyText}" Command="{Binding DenyCommand}" />
                 <Button Theme="{StaticResource PhoneSecondaryButton}" Content="Allow for this session" Command="{Binding AllowForSessionCommand}" IsVisible="{Binding CanAllowForSession}" />
                 <Button Theme="{StaticResource PhonePrimaryButton}" Content="{Binding AllowText}" Command="{Binding AllowCommand}" />
               </WrapPanel>
-              <WrapPanel IsVisible="{Binding IsQuestion}" HorizontalAlignment="Right" ItemSpacing="6" Margin="0,-4,0,-2">
+              <WrapPanel Grid.Row="1" IsVisible="{Binding IsQuestion}" HorizontalAlignment="Right" ItemSpacing="6" Margin="0,6,0,-2">
                 <Button Theme="{StaticResource PhoneGhostButton}" Content="{Binding DenyText}" Command="{Binding DenyCommand}" />
                 <Button Theme="{StaticResource PhoneInvertedButton}" Content="Submit" Command="{Binding SubmitCommand}" />
               </WrapPanel>
-            </StackPanel>
+            </Grid>
           </Border>
         </DataTemplate>
       </ContentControl.ContentTemplate>

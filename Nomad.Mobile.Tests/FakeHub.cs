@@ -271,6 +271,20 @@ public static class Samples
         ], 7),
     ];
 
+    /// <summary>
+    /// The chat with a question card taller than the screen: three questions with long options.
+    /// </summary>
+    public static ChatPage PageWithLongQuestion()
+    {
+        var page = Page();
+        ChatOption Option(string label) => new(label, "A longer description of what this choice does, so that it wraps over a couple of lines.");
+        ChatQuestion Question(string text) => new("Pick", text, false, [Option("First way"), Option("Second way"), Option("Third way"), Option("Fourth way")]);
+        var card = new ChatCard("q-2", true, null, null, null, false, null, null, null,
+            [Question("Which parser should the fix go in?"), Question("How should the test be named?"), Question("Should the docs change too?")]);
+        List<ChatEntry> entries = [.. page.Entries, new(5, "question", "", Card: card)];
+        return page with { State = "waiting", Total = entries.Count, Entries = entries };
+    }
+
     public static ChatPage Page(bool withCard = false, bool question = false, string state = "idle")
     {
         var now = DateTime.UtcNow;

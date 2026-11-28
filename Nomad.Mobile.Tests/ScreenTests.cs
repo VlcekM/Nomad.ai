@@ -375,6 +375,57 @@ public sealed class ScreenTests
 
     [AvaloniaTheory]
     [MemberData(nameof(Themes))]
+    public async Task Chat_screen_with_a_question_taller_than_the_screen(string themeName)
+    {
+        var theme = Theme(themeName);
+        var (main, hub) = await SignedInAsync();
+        hub.Pages["d3"] = Samples.PageWithLongQuestion();
+        main.OpenChatRow(main.Chats.Groups.SelectMany(g => g.Chats).Single(c => c.SessionId == "d3"));
+        var chat = (ChatViewModel)main.Page;
+        await chat.AttachAsync();
+        var window = Show(chat, main, theme);
+        Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+
+        // The transcript keeps room to scroll, and Submit stays on the screen under the card's own scrolling questions.
+        var transcript = Find<ScrollViewer>(window, s => s.Name == "Scroller");
+        Assert.True(transcript.Viewport.Height >= 100, $"The transcript has {transcript.Viewport.Height} px left.");
+        var submit = Find<Button>(window, b => b.Content as string == "Submit");
+        var bottom = submit.TranslatePoint(new Point(0, submit.Bounds.Height), window)!.Value.Y;
+        Assert.True(bottom <= Height, $"Submit ends at {bottom}, below the screen.");
+        var questions = Find<ScrollViewer>(window, s => s.Name != "Scroller" && s.FindAncestorOfType<ContentControl>()?.Name == "CardHost");
+        Assert.True(questions.Extent.Height > questions.Viewport.Height, "The card's questions don't scroll.");
+        Save(window, "5b-question-long", theme);
+    }
+
+    [AvaloniaFact]
+    public async Task Under_a_tall_question_card_both_the_card_and_the_transcript_scroll()
+    {
+        var (main, hub) = await SignedInAsync();
+        hub.Pages["d3"] = Samples.PageWithLongQuestion();
+        main.OpenChatRow(main.Chats.Groups.SelectMany(g => g.Chats).Single(c => c.SessionId == "d3"));
+        var chat = (ChatViewModel)main.Page;
+        await chat.AttachAsync();
+        var window = Show(chat, main, ThemeVariant.Dark);
+        Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+        var transcript = Find<ScrollViewer>(window, s => s.Name == "Scroller");
+        var questions = Find<ScrollViewer>(window, s => s.Name != "Scroller" && s.FindAncestorOfType<ContentControl>()?.Name == "CardHost");
+
+        // A wheel over the card's questions scrolls them down; over the strip of transcript left above it, the transcript.
+        window.MouseWheel(MiddleOf(questions, window), new Vector(0, -3));
+        Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+        Assert.True(questions.Offset.Y > 0, "The card's questions didn't scroll.");
+        var before = transcript.Offset.Y;
+        window.MouseWheel(MiddleOf(transcript, window), new Vector(0, before > 0 ? 3 : -3));
+        Avalonia.Threading.Dispatcher.UIThread.RunJobs();
+        Assert.NotEqual(before, transcript.Offset.Y);
+        window.Close();
+    }
+
+    private static Point MiddleOf(Control control, Visual root) =>
+        control.TranslatePoint(new Point(control.Bounds.Width / 2, control.Bounds.Height / 2), root)!.Value;
+
+    [AvaloniaTheory]
+    [MemberData(nameof(Themes))]
     public async Task Settings_screen(string themeName)
     {
         var theme = Theme(themeName);
