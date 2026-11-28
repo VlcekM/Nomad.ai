@@ -91,9 +91,17 @@
                     <TextBlock Classes="section" Text="{Binding Name}" FontWeight="Medium" />
                     <TextBlock Grid.Column="1" Classes="section" Text="{Binding Summary}" />
                   </Grid>
+                  <!-- The PC's Alive list, as the desktop's: its open chats, headed once it has Idle ones to set them apart from. -->
+                  <StackPanel Orientation="Horizontal" Spacing="6" Margin="18,8,18,2" IsVisible="False" c:Fold.IsOpen="{Binding ShowsAliveHeading}">
+                    <TextBlock Classes="section" Text="Alive" FontWeight="Medium" VerticalAlignment="Center" />
+                    <TextBlock Classes="section" Text="{Binding AliveCount}" VerticalAlignment="Center" />
+                  </StackPanel>
                   <ItemsControl ItemsSource="{Binding Chats}" ItemTemplate="{StaticResource ChatRow}" />
-                  <!-- The PC's Idle list: chats not open there. Opening one opens it on the PC, as clicking its row does. -->
-                  <TextBlock Classes="section" Text="Idle" IsVisible="{Binding HasIdle}" Margin="18,12,18,4" />
+                  <!-- The PC's Idle list: chats without a process there, as the desktop's. Opening one opens it on the PC, as clicking its row does. -->
+                  <StackPanel Orientation="Horizontal" Spacing="6" Margin="18,18,18,2" IsVisible="{Binding HasIdle}">
+                    <TextBlock Classes="section" Text="Idle" FontWeight="Medium" VerticalAlignment="Center" />
+                    <c:Icon Size="12" Data="{StaticResource IconSleep}" Stroke="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
+                  </StackPanel>
                   <ItemsControl ItemsSource="{Binding Idle}" ItemTemplate="{StaticResource ChatRow}" IsVisible="{Binding HasIdle}" />
                 </StackPanel>
               </DataTemplate>

@@ -137,9 +137,11 @@ public sealed partial class ChatsViewModel(MainViewModel main) : ObservableObjec
     [RelayCommand]
     private void NewChat() => main.OpenNewChat();
 
-    /// <summary>A chat's row, when it is on the board.</summary>
+    /// <summary>A chat's row, when it is on the board (under Alive or Idle).</summary>
     public ChatRowViewModel? Find(Guid device, string backend, string sessionId) =>
-        Groups.FirstOrDefault(g => g.DeviceId == device)?.Chats.FirstOrDefault(c => c.Backend == backend && c.SessionId == sessionId);
+        Groups.FirstOrDefault(g => g.DeviceId == device) is { } group
+            ? group.Chats.Concat(group.Idle).FirstOrDefault(c => c.Backend == backend && c.SessionId == sessionId)
+            : null;
 
     /// <summary>The order chats show in: waiting on you, then working, then the rest, newest activity first within each.</summary>
     public static int Rank(string state) => state switch
@@ -228,16 +230,42 @@ public sealed partial class PcGroupViewModel(Guid deviceId) : ObservableObject
 
     public ObservableCollection<ChatRowViewModel> Chats { get; } = [];
 
-    /// <summary>The PC's Idle list: chats not open there, newest first (the PC sends them pinned first, then by time).</summary>
+    /// <summary>
+    /// The PC's Idle list: chats open there without a process, then those not open (the PC sends them pinned first, then by time).
+    /// </summary>
     public ObservableCollection<ChatRowViewModel> Idle { get; } = [];
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowsAliveHeading))]
     public partial bool HasIdle { get; set; }
+
+    /// <summary>
+    /// How many chats run on the PC (its Alive list).
+    /// </summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowsAliveHeading))]
+    public partial int AliveCount { get; set; }
+
+    /// <summary>
+    /// The open chats are headed Alive when Idle ones follow them; alone they need no heading.
+    /// </summary>
+    public bool ShowsAliveHeading => HasIdle && AliveCount > 0;
+
+    /// <summary>
+    /// The chats open on the PC, with a process (Alive) or not (the first of Idle).
+    /// </summary>
+    public IEnumerable<ChatRowViewModel> OpenRows => Chats.Concat(Idle.Where(c => c.State != "closed"));
+
+    /// <summary>
+    /// The desktop's Alive: the chat's process runs (a stopped chat, open there but without one, is Idle).
+    /// </summary>
+    private static bool IsAlive(BoardChat chat) => chat.State is not ("stopped" or "closed");
 
     public void Update(BoardDevice device)
     {
         Name = device.DeviceName;
         var open = device.Chats.Where(c => c.State != "closed").ToList();
+        var alive = open.Where(IsAlive).ToList();
         var waiting = open.Count(c => c.State == "waiting");
         Summary = waiting > 0 ? $"{waiting} waiting on you" : open.Count switch
         {
@@ -246,17 +274,23 @@ public sealed partial class PcGroupViewModel(Guid deviceId) : ObservableObject
             var n => $"{n} open chats",
         };
         // The first time a PC is seen its chats come in board order (waiting, working, newest); after that each keeps its place.
-        foreach (var chat in open.OrderBy(c => ChatsViewModel.Rank(c.State)).ThenByDescending(c => c.LastActivityUtc))
+        foreach (var chat in alive.OrderBy(c => ChatsViewModel.Rank(c.State)).ThenByDescending(c => c.LastActivityUtc))
         {
             _place.TryAdd((chat.Backend, chat.SessionId), _place.Count);
         }
 
-        var ordered = open.OrderBy(c => _place[(c.Backend, c.SessionId)]).ToList();
+        var ordered = alive.OrderBy(c => _place[(c.Backend, c.SessionId)]).ToList();
         ChatsViewModel.Sync(Chats, ordered, r => (r.Backend, r.SessionId), c => (c.Backend, c.SessionId), c => new ChatRowViewModel(device.DeviceId, c.Backend, c.SessionId),
             (r, c) => r.Update(device.DeviceName, c));
-        List<BoardChat> closed = [.. device.Chats.Where(c => c.State == "closed")];
+        // Idle, as on the desktop: chats open there whose process has ended (newest first), then those not open at all.
+        List<BoardChat> closed =
+        [
+            .. open.Where(c => !IsAlive(c)).OrderByDescending(c => c.LastActivityUtc),
+            .. device.Chats.Where(c => c.State == "closed"),
+        ];
         ChatsViewModel.Sync(Idle, closed, r => (r.Backend, r.SessionId), c => (c.Backend, c.SessionId), c => new ChatRowViewModel(device.DeviceId, c.Backend, c.SessionId),
             (r, c) => r.Update(device.DeviceName, c));
+        AliveCount = Chats.Count;
         HasIdle = Idle.Count > 0;
     }
 }

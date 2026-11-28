@@ -43,7 +43,7 @@ public sealed class ViewModelTests
         Assert.Null(main.Chats.Status);
         // PCs by name; within one, at first sight: waiting, working, then by last activity.
         Assert.Equal(["Desk PC", "Laptop"], main.Chats.Groups.Select(g => g.Name));
-        Assert.Equal(["d3", "d2", "d1", "d4"], main.Chats.Groups[0].Chats.Select(c => c.SessionId));
+        Assert.Equal(["d3", "d2", "d1"], main.Chats.Groups[0].Chats.Select(c => c.SessionId));
         Assert.Equal("1 waiting on you", main.Chats.Groups[0].Summary);
         var waiting = main.Chats.Groups[0].Chats[0];
         Assert.Equal("Waiting: allow Bash", waiting.StateText);
@@ -57,25 +57,36 @@ public sealed class ViewModelTests
         var (main, hub, _) = await SignedInAsync();
         var desk = main.Chats.Groups.Single(g => g.Name == "Desk PC");
 
-        // Chats not open on the PC go under Idle, in the PC's order, and don't count as open.
-        Assert.Equal(["d3", "d2", "d1", "d4"], desk.Chats.Select(c => c.SessionId));
-        Assert.Equal(["d5", "d6"], desk.Idle.Select(c => c.SessionId));
+        // As on the desktop, Idle holds the chats without a process: one open on the PC whose process ended, then those not open
+        // there, in the PC's order. Alive is headed only because Idle follows it.
+        Assert.Equal(["d3", "d2", "d1"], desk.Chats.Select(c => c.SessionId));
+        Assert.Equal(["d4", "d5", "d6"], desk.Idle.Select(c => c.SessionId));
         Assert.True(desk.HasIdle);
-        Assert.Equal("Not open", desk.Idle[0].StateText);
-        Assert.Equal("yesterday", desk.Idle[0].LastLine); // When it was last used, as the desktop's Idle list says.
-        Assert.False(main.Chats.Groups.Single(g => g.Name == "Laptop").HasIdle);
+        Assert.Equal(3, desk.AliveCount);
+        Assert.True(desk.ShowsAliveHeading);
+        Assert.Equal("Stopped", desk.Idle[0].StateText);
+        Assert.Equal("Not open", desk.Idle[1].StateText);
+        Assert.Equal("yesterday", desk.Idle[1].LastLine); // When it was last used, as the desktop's Idle list says.
+        var laptop = main.Chats.Groups.Single(g => g.Name == "Laptop");
+        Assert.False(laptop.HasIdle);
+        Assert.False(laptop.ShowsAliveHeading);
 
         // Tapped, it opens as any chat does: its history is asked of the PC, which opens it there.
-        var row = desk.Idle[0];
+        var row = desk.Idle[1];
         main.OpenChatRow(row);
         var chat = Assert.IsType<ChatViewModel>(main.Page);
         await chat.AttachAsync();
         Assert.Contains("History d5 newest", hub.Calls);
 
-        // Once the PC has it open, it moves up to the open chats.
+        // Open on the PC but with no process until its next prompt, it stays Idle there, and so here; running, it moves up to Alive.
         hub.RaiseBoard(new BoardDevice(Samples.Desk, "Desk PC",
             [Samples.Chat("d1", "Fix the parser bug", "idle", 2), Samples.Chat("d5", "Plan the phone app", "stopped", 1500),
              Samples.Chat("d6", "Tidy the docs", "closed", 3000, last: "")], 30));
+        Assert.Equal(["d1"], desk.Chats.Select(c => c.SessionId));
+        Assert.Equal(["d5", "d6"], desk.Idle.Select(c => c.SessionId));
+        hub.RaiseBoard(new BoardDevice(Samples.Desk, "Desk PC",
+            [Samples.Chat("d1", "Fix the parser bug", "idle", 2), Samples.Chat("d5", "Plan the phone app", "working", 0),
+             Samples.Chat("d6", "Tidy the docs", "closed", 3000, last: "")], 31));
         Assert.Equal(["d1", "d5"], desk.Chats.Select(c => c.SessionId));
         Assert.Equal(["d6"], desk.Idle.Select(c => c.SessionId));
     }
