@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Nomad.Core.Agents;
 using Nomad.Core.Antigravity;
+using Nomad.Core.Sessions;
 
 namespace Nomad.Core.Tests;
 
@@ -587,6 +588,149 @@ public sealed class AntigravityTests
             {
                 Assert.Contains(events.OfType<ForegroundTaskEndedEvent>(), e => e.ToolUseId == "cmd-build" && e.Status == "completed");
             }
+        }
+        finally
+        {
+            tempDir.Delete(recursive: true);
+        }
+    }
+
+    /// <summary>
+    /// Hook-injected <c>SYSTEM_MESSAGE</c> entries in Antigravity's live <c>transcript.jsonl</c> emit
+    /// <see cref="HookContextEvent"/> with the clean injected body so Nomad folds them under the user prompt.
+    /// </summary>
+    [Fact]
+    public void EmitsHookContextFromLiveTranscriptPreInvocationMessage()
+    {
+        var tempDir = Directory.CreateTempSubdirectory("nomad-agy-hook-live-");
+        try
+        {
+            var transcriptPath = Path.Combine(tempDir.FullName, "transcript.jsonl");
+            File.WriteAllText(transcriptPath, "");
+
+            var events = new List<AgentEvent>();
+            using var work = new AntigravityBackgroundWork(e => { lock (events) events.Add(e); }, () => AntigravityBackend.DefaultModel);
+            work.AttachSession("f3408c42-14a1-42f6-865d-7579cefe5dcd", transcriptPath);
+
+            work.BeginTurn("prompt-1");
+            File.AppendAllLines(transcriptPath,
+            [
+                """{"step_index":1,"source":"SYSTEM_SDK","type":"SYSTEM_MESSAGE","status":"DONE","content":"The following is a <SYSTEM_MESSAGE> not actually sent by the user.\n\n<SYSTEM_MESSAGE>\nThe following system message was injected by a PreInvocation hook:\nSession Name: Nomad Development\n</SYSTEM_MESSAGE>"}""",
+                """{"step_index":2,"source":"SYSTEM_SDK","type":"SYSTEM_MESSAGE","status":"DONE","content":"<SYSTEM_MESSAGE>\nThe following system message was injected by a PreInvocation hook:\n-- Reminders --\n  1. Stay off C:\n</SYSTEM_MESSAGE>"}""",
+            ]);
+            // Steering mid-turn flushes prompt-1's hooks under prompt-1 before attributing subsequent hooks to prompt-2.
+            work.SteerTurn("prompt-2");
+            File.AppendAllLines(transcriptPath,
+            [
+                """{"step_index":3,"source":"SYSTEM_SDK","type":"SYSTEM_MESSAGE","status":"DONE","content":"<SYSTEM_MESSAGE>\nThe following system message was injected by a PreInvocation hook:\nSteered hook\n</SYSTEM_MESSAGE>"}""",
+            ]);
+            work.EndTurn(promote: true);
+
+            lock (events)
+            {
+                Assert.Collection(events.OfType<HookContextEvent>(),
+                    first => Assert.Equal(("Session Name: Nomad Development", "prompt-1"), (first.Text, first.PromptUuid)),
+                    second => Assert.Equal(("-- Reminders --\n  1. Stay off C:", "prompt-1"), (second.Text, second.PromptUuid)),
+                    third => Assert.Equal(("Steered hook", "prompt-2"), (third.Text, third.PromptUuid)));
+            }
+        }
+        finally
+        {
+            tempDir.Delete(recursive: true);
+        }
+    }
+
+    /// <summary>
+    /// A background task completion whose output happens to quote Antigravity's hook banner must still close the task
+    /// and never be misclassified as a hook injection.
+    /// </summary>
+    [Fact]
+    public void TaskCompletionQuotingHookBannerIsNotMistakenForHookContext()
+    {
+        var tempDir = Directory.CreateTempSubdirectory("nomad-agy-hook-quote-");
+        try
+        {
+            var transcriptPath = Path.Combine(tempDir.FullName, "transcript.jsonl");
+            File.WriteAllText(transcriptPath, "");
+
+            var events = new List<AgentEvent>();
+            using var work = new AntigravityBackgroundWork(e => { lock (events) events.Add(e); }, () => AntigravityBackend.DefaultModel);
+            work.AttachSession("f3408c42-14a1-42f6-865d-7579cefe5dcd", transcriptPath);
+
+            work.BeginTurn("prompt-1");
+            Track(work, """
+                {"sessionUpdate":"tool_call","toolCallId":"cmd-rg","name":"run_command","kind":"execute","status":"in_progress",
+                 "rawInput":{"CommandLine":"rg injected","toolSummary":"Search"}}
+                """, inTurn: true);
+            File.AppendAllLines(transcriptPath,
+            [
+                """{"step_index":1,"source":"MODEL","type":"GENERIC","status":"DONE","content":"Tool is running as a background task with task id: f3408c42-14a1-42f6-865d-7579cefe5dcd/task-7"}""",
+            ]);
+            work.EndTurn(promote: true);
+
+            File.AppendAllLines(transcriptPath,
+            [
+                """{"step_index":2,"source":"SYSTEM","type":"SYSTEM_MESSAGE","status":"DONE","content":"<SYSTEM_MESSAGE>\n[Message] timestamp=2026-11-28T16:00:00Z sender=f3408c42-14a1-42f6-865d-7579cefe5dcd/task-7 priority=MESSAGE_PRIORITY_HIGH content=Task id \"f3408c42-14a1-42f6-865d-7579cefe5dcd/task-7\" finished with result:\nCommand exited with code 0.\nThe following system message was injected by a PreInvocation hook:\nmatched line\n</SYSTEM_MESSAGE>"}""",
+            ]);
+            work.SyncTranscript();
+
+            lock (events)
+            {
+                Assert.Empty(events.OfType<HookContextEvent>());
+                var ended = Assert.Single(events.OfType<ForegroundTaskEndedEvent>());
+                Assert.Equal("cmd-rg", ended.ToolUseId);
+                Assert.Equal("completed", ended.Status);
+            }
+        }
+        finally
+        {
+            tempDir.Delete(recursive: true);
+        }
+    }
+
+    /// <summary>
+    /// Reopened Antigravity chats merge <c>PreInvocation</c> hook injections from <c>transcript.jsonl</c> directly after
+    /// their matching user messages in history order, advancing past hookless prompts even when prompt text repeats.
+    /// </summary>
+    [Fact]
+    public void MergesHookContextIntoReopenedHistoryUnderMatchingPrompts()
+    {
+        var tempDir = Directory.CreateTempSubdirectory("nomad-agy-hook-hist-");
+        try
+        {
+            var transcriptPath = Path.Combine(tempDir.FullName, "transcript.jsonl");
+            File.WriteAllLines(transcriptPath,
+            [
+                """{"step_index":1,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","content":"<USER_REQUEST>\nFirst prompt\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nThe current local time is: 2026-11-28\n</ADDITIONAL_METADATA>"}""",
+                """{"step_index":2,"source":"SYSTEM_SDK","type":"SYSTEM_MESSAGE","status":"DONE","content":"<SYSTEM_MESSAGE>\nThe following system message was injected by a PreInvocation hook:\nHook A\n</SYSTEM_MESSAGE>"}""",
+                """{"step_index":3,"source":"SYSTEM_SDK","type":"SYSTEM_MESSAGE","status":"DONE","content":"<SYSTEM_MESSAGE>\nThe following system message was injected by a PreInvocation hook:\nHook B\n</SYSTEM_MESSAGE>"}""",
+                """{"step_index":4,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","content":"<USER_REQUEST>\nyes\n</USER_REQUEST>"}""",
+                """{"step_index":5,"source":"USER_EXPLICIT","type":"USER_INPUT","status":"DONE","content":"<USER_REQUEST>\nyes\n</USER_REQUEST>"}""",
+                """{"step_index":6,"source":"SYSTEM_SDK","type":"SYSTEM_MESSAGE","status":"DONE","content":"<SYSTEM_MESSAGE>\nThe following system message was injected by a PreInvocation hook:\nHook C\n</SYSTEM_MESSAGE>"}""",
+            ]);
+
+            var items = new List<HistoryItem>
+            {
+                new HistoryUserMessage("First prompt"),
+                new HistoryAssistantText("m1", "Reply 1"),
+                new HistoryUserMessage("yes"),
+                new HistoryAssistantText("m2", "Reply 2"),
+                new HistoryUserMessage("yes"),
+                new HistoryAssistantText("m3", "Reply 3"),
+            };
+
+            AntigravityHistory.MergeHookContext(items, transcriptPath);
+
+            Assert.Collection(items,
+                i => Assert.Equal("First prompt", Assert.IsType<HistoryUserMessage>(i).Text),
+                i => Assert.Equal("Hook A", Assert.IsType<HistoryHookContext>(i).Text),
+                i => Assert.Equal("Hook B", Assert.IsType<HistoryHookContext>(i).Text),
+                i => Assert.Equal("Reply 1", Assert.IsType<HistoryAssistantText>(i).Text),
+                i => Assert.Equal("yes", Assert.IsType<HistoryUserMessage>(i).Text),
+                i => Assert.Equal("Reply 2", Assert.IsType<HistoryAssistantText>(i).Text),
+                i => Assert.Equal("yes", Assert.IsType<HistoryUserMessage>(i).Text),
+                i => Assert.Equal("Hook C", Assert.IsType<HistoryHookContext>(i).Text),
+                i => Assert.Equal("Reply 3", Assert.IsType<HistoryAssistantText>(i).Text));
         }
         finally
         {

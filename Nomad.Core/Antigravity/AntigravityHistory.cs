@@ -33,6 +33,7 @@ public static class AntigravityHistory
 
         FlushUser();
         turn.FinishBlock();
+        MergeHookContext(items, AntigravityBackgroundWork.TranscriptPathFor(id));
         return new SessionHistory
         {
             SessionId = id,
@@ -90,5 +91,98 @@ public static class AntigravityHistory
             _ => null,
         };
         if (item is not null) items.Add(item);
+    }
+
+    /// <summary>
+    /// Inserts <see cref="HistoryHookContext"/> entries read from Antigravity's <c>transcript.jsonl</c> right after each
+    /// matching user message, so reopened chats show the same folded hook context as live turns.
+    /// </summary>
+    internal static void MergeHookContext(List<HistoryItem> items, string? transcriptPath)
+    {
+        if (string.IsNullOrWhiteSpace(transcriptPath) || !File.Exists(transcriptPath)) return;
+
+        var buckets = new List<(string UserText, List<string> Hooks)>();
+        List<string>? pendingBeforeFirstUser = null;
+
+        try
+        {
+            using var stream = new FileStream(transcriptPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var reader = new StreamReader(stream, Encoding.UTF8);
+            while (reader.ReadLine() is { } rawLine)
+            {
+                var line = rawLine.Trim();
+                if (line.Length == 0) continue;
+
+                try
+                {
+                    using var doc = JsonDocument.Parse(line);
+                    var step = doc.RootElement;
+                    var type = CodexJson.Str(step, "type");
+                    var source = CodexJson.Str(step, "source");
+                    var content = CodexJson.Str(step, "content");
+                    if (string.IsNullOrEmpty(content)) continue;
+
+                    if (type == "USER_INPUT" && source == "USER_EXPLICIT")
+                    {
+                        var hooks = pendingBeforeFirstUser ?? [];
+                        pendingBeforeFirstUser = null;
+                        buckets.Add((ExtractUserRequest(content), hooks));
+                    }
+                    else if ((type == "SYSTEM_MESSAGE" || source == "SYSTEM")
+                        && AntigravityBackgroundWork.TryExtractHookContext(content, out var hookText))
+                    {
+                        if (buckets.Count > 0)
+                            buckets[^1].Hooks.Add(hookText);
+                        else
+                            (pendingBeforeFirstUser ??= []).Add(hookText);
+                    }
+                }
+                catch (JsonException)
+                {
+                }
+            }
+        }
+        catch (IOException)
+        {
+            return;
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return;
+        }
+
+        var searchFrom = 0;
+        foreach (var (userText, hooks) in buckets)
+        {
+            var matchIndex = -1;
+            for (var i = searchFrom; i < items.Count; i++)
+            {
+                if (items[i] is HistoryUserMessage user && string.Equals(user.Text.Trim(), userText, StringComparison.Ordinal))
+                {
+                    matchIndex = i;
+                    break;
+                }
+            }
+
+            if (matchIndex < 0) continue;
+
+            for (var h = 0; h < hooks.Count; h++)
+            {
+                items.Insert(matchIndex + 1 + h, new HistoryHookContext(hooks[h]));
+            }
+
+            searchFrom = matchIndex + 1 + hooks.Count;
+        }
+    }
+
+    private static string ExtractUserRequest(string content)
+    {
+        const string open = "<USER_REQUEST>";
+        const string close = "</USER_REQUEST>";
+        var start = content.IndexOf(open, StringComparison.Ordinal);
+        if (start < 0) return content.Trim();
+
+        var end = content.IndexOf(close, start + open.Length, StringComparison.Ordinal);
+        return (end >= 0 ? content[(start + open.Length)..end] : content[(start + open.Length)..]).Trim();
     }
 }
