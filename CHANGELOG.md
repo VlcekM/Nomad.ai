@@ -3,6 +3,10 @@
 Released with tags `v<version>` by `.github/workflows/release.yml`, which needs a non-empty `## v<version>` section here.
 Newest first: the newest heading is also the version of local builds (`Directory.Build.props`).
 
+## v3.2.1
+
+- Nomad Mobile: improved scrolling performance in both the transcript and the chats list by virtualizing rows, removing offscreen layer masks on chat rows, and optimizing Markdown text rendering.
+
 ## v3.2.0
 
 - Prompts and replies now show the time they were sent (14:32, yesterday 14:32), always visible, on the PC and in Nomad Mobile.
