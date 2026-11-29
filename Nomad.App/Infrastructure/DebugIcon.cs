@@ -18,7 +18,7 @@ public static class DebugIcon
     {
         try
         {
-            using var stream = AssetLoader.Open(new Uri("avares://Nomad.ai/Assets/nomad.ico"));
+            using var stream = AssetLoader.Open(new Uri("avares://Nomad.ai/Assets/nomad.png"));
             var bitmap = WriteableBitmap.Decode(stream);
             using (var frame = bitmap.Lock())
             {
@@ -39,14 +39,8 @@ public static class DebugIcon
                             continue;
                         }
 
-                        // How dark the pixel is (the tent black, the ground white): that much of it turns gold.
-                        var lum = (row[i] + row[i + 1] + row[i + 2]) / 3.0;
-                        var white = premultiplied ? a : 255;
-                        var dark = 1 - Math.Clamp(lum / white, 0, 1);
-                        var t = (x + y) / (double)(width + height);
-                        var r = (byte)Math.Round(white - (white - Mix(Light.R, Deep.R, t) * white / 255.0) * dark);
-                        var g = (byte)Math.Round(white - (white - Mix(Light.G, Deep.G, t) * white / 255.0) * dark);
-                        var b = (byte)Math.Round(white - (white - Mix(Light.B, Deep.B, t) * white / 255.0) * dark);
+                        var (r, g, b) = bgra ? (row[i + 2], row[i + 1], row[i]) : (row[i], row[i + 1], row[i + 2]);
+                        TintPixel(ref r, ref g, ref b, a, premultiplied, x, y, width, height);
                         (row[i], row[i + 1], row[i + 2]) = bgra ? (b, g, r) : (r, g, b);
                     }
 
@@ -60,6 +54,20 @@ public static class DebugIcon
         {
             return null; // the black tent is still a working icon
         }
+    }
+
+    internal static void TintPixel(ref byte r, ref byte g, ref byte b, byte a, bool premultiplied, int x, int y, int width, int height)
+    {
+        if (a == 0) return;
+
+        // How dark the pixel is (the tent black, the ground white): that much of it turns gold.
+        var lum = (r + g + b) / 3.0;
+        var white = premultiplied ? a : 255;
+        var dark = 1 - Math.Clamp(lum / white, 0, 1);
+        var t = (x + y) / (double)(width + height);
+        r = (byte)Math.Round(white - (white - Mix(Light.R, Deep.R, t) * white / 255.0) * dark);
+        g = (byte)Math.Round(white - (white - Mix(Light.G, Deep.G, t) * white / 255.0) * dark);
+        b = (byte)Math.Round(white - (white - Mix(Light.B, Deep.B, t) * white / 255.0) * dark);
     }
 
     private static byte Mix(byte from, byte to, double t) => (byte)Math.Round(from + (to - from) * t);

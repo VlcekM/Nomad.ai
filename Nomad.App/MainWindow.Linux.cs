@@ -38,6 +38,7 @@ public partial class MainWindow
         }
 
         SyncChrome();
+        Opened += (_, _) => Infrastructure.LinuxWindowIcon.Apply(this, Program.IsDebugRun);
         PropertyChanged += (_, e) =>
         {
             if (e.Property == WindowStateProperty || e.Property == CanResizeProperty)
