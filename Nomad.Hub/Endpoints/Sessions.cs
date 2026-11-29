@@ -65,70 +65,19 @@ public static class Sessions
                 return Results.BadRequest($"Unknown backend '{backend}'.");
             }
 
-            var missing = commit.Files.Where(f => blobs.LengthOf(f.Hash) != f.Length).Select(f => f.Hash).Distinct().ToList();
-            if (missing.Count > 0)
+            if (MissingBlobs(commit, blobs) is { Count: > 0 } missing)
             {
                 return Results.UnprocessableEntity(new CommitRejection("missing-blobs", null, missing));
             }
 
             var device = http.User.DeviceId();
-            var outcome = await changes.WriteAsync(db, async nextSeq =>
-            {
-                var s = await FindOrCreateAsync(db, backend, sessionId);
-                var now = DateTime.UtcNow;
-                string? refusal =
-                    s.Deleted ? "deleted"
-                    : s.Version != commit.BaseVersion ? "version"
-                    : s.LeaseDevice is { } holder && holder != device && s.LeaseExpiresUtc > now ? "leased"
-                    : null;
-                if (refusal is not null)
-                {
-                    return (Session: s, Refusal: refusal);
-                }
-
-                if (!string.IsNullOrWhiteSpace(commit.ProjectKey))
-                {
-                    var project = await db.Projects.SingleOrDefaultAsync(p => p.Key == commit.ProjectKey, ct);
-                    if (project is null)
-                    {
-                        project = new Project { Id = Guid.NewGuid(), Key = commit.ProjectKey, Name = commit.ProjectName ?? commit.ProjectKey, CreatedUtc = now };
-                        db.Projects.Add(project);
-                    }
-
-                    s.ProjectId = project.Id;
-                    if (!string.IsNullOrWhiteSpace(commit.WorkingDirectory))
-                    {
-                        var folder = await db.ProjectFolders.FindAsync([project.Id, device], ct);
-                        if (folder is null)
-                        {
-                            db.ProjectFolders.Add(new ProjectFolder { ProjectId = project.Id, DeviceId = device, Path = commit.WorkingDirectory });
-                        }
-                    }
-                }
-
-                s.Version++;
-                db.SessionVersions.Add(new SessionVersion
-                {
-                    SessionPk = s.Id,
-                    Version = s.Version,
-                    Device = device,
-                    CreatedUtc = now,
-                    Files = commit.Files.Select(f => new SessionFile { Path = f.Path, Hash = f.Hash, Length = f.Length }).ToList(),
-                });
-                s.Title = commit.Title;
-                s.WorkingDirectory = commit.WorkingDirectory;
-                s.GitBranch = commit.GitBranch;
-                s.LastActivityUtc = commit.LastActivityUtc;
-                s.Size = commit.Files.Sum(f => f.Length);
-                s.UpdatedBy = device;
-                s.UpdatedUtc = now;
-                s.Seq = await nextSeq();
-                return (Session: s, Refusal: (string?)null);
-            }, ct);
+            var outcome = await changes.WriteAsync(db, nextSeq => CommitAsync(db, device, backend, sessionId, commit, nextSeq, ct), ct);
 
             var dto = (await ToDtosAsync(db, [outcome.Session], ct))[0];
             return outcome.Refusal is null ? Results.Ok(dto) : Results.Conflict(new CommitRejection(outcome.Refusal, dto, []));
         });
+
+        api.MapPost("/sessions/commit", CommitBatchAsync);
 
         session.MapDelete("", async (string backend, string sessionId, HubDb db, ChangeLog changes, CancellationToken ct) =>
         {
@@ -244,4 +193,133 @@ public static class Sessions
             return Results.Ok(new ChangesDto(seq, await ToDtosAsync(db, sessions, ct), states));
         });
     }
+
+    #region Commits
+
+    /// <summary>
+    /// The most commits one batch may carry.
+    /// </summary>
+    private const int MaxBatch = 500;
+
+    /// <summary>
+    /// Commits several sessions in one transaction (so the change feed moves, and PCs are told, once); each is accepted or
+    /// refused as <c>PUT /api/sessions/{backend}/{id}</c> would.
+    /// </summary>
+    private static async Task<IResult> CommitBatchAsync(SessionCommitBatch batch, HttpContext http, HubDb db, ChangeLog changes, BlobStore blobs,
+        CancellationToken ct)
+    {
+        if (batch.Items.Count > MaxBatch) return Results.BadRequest($"At most {MaxBatch} commits.");
+        if (batch.Items.FirstOrDefault(i => !Backends.Contains(i.Backend)) is { } unknown)
+        {
+            return Results.BadRequest($"Unknown backend '{unknown.Backend}'.");
+        }
+
+        var device = http.User.DeviceId();
+        var missing = batch.Items.Select(i => MissingBlobs(i.Commit, blobs)).ToList();
+        var outcomes = await changes.WriteAsync(db, nextSeq => CommitAllAsync(db, device, batch.Items, missing, nextSeq, ct), ct);
+
+        var committed = outcomes.Where(o => o is not null).Select(o => o!.Value.Session).DistinctBy(s => s.Id).ToList();
+        var dtos = (await ToDtosAsync(db, committed, ct)).ToDictionary(d => (d.Backend, d.SessionId));
+        return Results.Ok(outcomes.Select((o, i) => ResultOf(o, missing[i], dtos)).ToList());
+    }
+
+    /// <summary>
+    /// Commits the items whose blobs are all here, one after another in one transaction; null for the others.
+    /// </summary>
+    private static async Task<List<(Session Session, string? Refusal)?>> CommitAllAsync(HubDb db, Guid device, IReadOnlyList<SessionCommitItem> items,
+        List<List<string>> missing, Func<Task<long>> nextSeq, CancellationToken ct)
+    {
+        var outcomes = new List<(Session, string?)?>();
+        for (var i = 0; i < items.Count; i++)
+        {
+            var item = items[i];
+            outcomes.Add(missing[i].Count > 0 ? null : await CommitAsync(db, device, item.Backend, item.SessionId, item.Commit, nextSeq, ct));
+        }
+
+        return outcomes;
+    }
+
+    private static SessionCommitResult ResultOf((Session Session, string? Refusal)? outcome, List<string> missing,
+        Dictionary<(string, string), SessionDto> dtos)
+    {
+        if (outcome is not { } o) return new SessionCommitResult(null, new CommitRejection("missing-blobs", null, missing));
+
+        var dto = dtos[(o.Session.Backend, o.Session.SessionId)];
+        return o.Refusal is null ? new SessionCommitResult(dto, null) : new SessionCommitResult(null, new CommitRejection(o.Refusal, dto, []));
+    }
+
+    /// <summary>
+    /// The blobs of a commit the hub doesn't have (or has with another length).
+    /// </summary>
+    private static List<string> MissingBlobs(SessionCommit commit, BlobStore blobs) =>
+        commit.Files.Where(f => blobs.LengthOf(f.Hash) != f.Length).Select(f => f.Hash).Distinct().ToList();
+
+    /// <summary>
+    /// Makes a session's next version from a commit, inside a <see cref="ChangeLog.WriteAsync{T}"/>; or says why not (deleted,
+    /// version: the hub has moved on, leased: another PC holds it).
+    /// </summary>
+    private static async Task<(Session Session, string? Refusal)> CommitAsync(HubDb db, Guid device, string backend, string sessionId,
+        SessionCommit commit, Func<Task<long>> nextSeq, CancellationToken ct)
+    {
+        var s = await FindOrCreateAsync(db, backend, sessionId);
+        var now = DateTime.UtcNow;
+        string? refusal =
+            s.Deleted ? "deleted"
+            : s.Version != commit.BaseVersion ? "version"
+            : s.LeaseDevice is { } holder && holder != device && s.LeaseExpiresUtc > now ? "leased"
+            : null;
+        if (refusal is not null) return (s, refusal);
+
+        if (!string.IsNullOrWhiteSpace(commit.ProjectKey))
+        {
+            s.ProjectId = await ProjectForAsync(db, device, commit, now, ct);
+        }
+
+        s.Version++;
+        db.SessionVersions.Add(new SessionVersion
+        {
+            SessionPk = s.Id,
+            Version = s.Version,
+            Device = device,
+            CreatedUtc = now,
+            Files = commit.Files.Select(f => new SessionFile { Path = f.Path, Hash = f.Hash, Length = f.Length }).ToList(),
+        });
+
+        s.Title = commit.Title;
+        s.WorkingDirectory = commit.WorkingDirectory;
+        s.GitBranch = commit.GitBranch;
+        s.LastActivityUtc = commit.LastActivityUtc;
+        s.Size = commit.Files.Sum(f => f.Length);
+        s.UpdatedBy = device;
+        s.UpdatedUtc = now;
+        s.Seq = await nextSeq();
+        return (s, null);
+    }
+
+    /// <summary>
+    /// The project of a commit's key, made if new, with the commit's folder noted as this device's for it if it has none. Looks
+    /// among the ones added earlier in the same batch first, which the database doesn't see yet.
+    /// </summary>
+    private static async Task<Guid> ProjectForAsync(HubDb db, Guid device, SessionCommit commit, DateTime now, CancellationToken ct)
+    {
+        var key = commit.ProjectKey!;
+        var project = db.Projects.Local.FirstOrDefault(p => p.Key == key) ?? await db.Projects.SingleOrDefaultAsync(p => p.Key == key, ct);
+        if (project is null)
+        {
+            project = new Project { Id = Guid.NewGuid(), Key = key, Name = commit.ProjectName ?? key, CreatedUtc = now };
+            db.Projects.Add(project);
+        }
+
+        if (string.IsNullOrWhiteSpace(commit.WorkingDirectory)) return project.Id;
+
+        // FindAsync looks among the added ones too.
+        if (await db.ProjectFolders.FindAsync([project.Id, device], ct) is null)
+        {
+            db.ProjectFolders.Add(new ProjectFolder { ProjectId = project.Id, DeviceId = device, Path = commit.WorkingDirectory });
+        }
+
+        return project.Id;
+    }
+
+    #endregion
 }

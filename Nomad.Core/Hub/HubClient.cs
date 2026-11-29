@@ -37,6 +37,7 @@ public sealed class HubClient : IAsyncDisposable
         };
         _http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", secret);
         _http.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("Nomad", typeof(HubClient).Assembly.GetName().Version?.ToString(3) ?? "1.0.0"));
+        ConnectionChanged += up => _noBulk &= !up;
     }
 
     public Uri BaseUrl { get; }
@@ -553,6 +554,109 @@ public sealed class HubClient : IAsyncDisposable
         response.EnsureSuccessStatusCode();
         return (await response.Content.ReadFromJsonAsync(HubJson.Default.UsageBatchResult, ct).ConfigureAwait(false))!;
     }
+
+    #region Bulk
+
+    /// <summary>
+    /// The hub has no bulk endpoints (an older hub): the bulk calls answer null at once. Forgotten when the live connection comes
+    /// back, since the hub may have been updated meanwhile.
+    /// </summary>
+    private volatile bool _noBulk;
+
+    /// <summary>
+    /// Which of these blobs the hub lacks; null from a hub without bulk endpoints.
+    /// </summary>
+    public async Task<List<string>?> MissingBlobsAsync(IReadOnlyList<string> hashes, CancellationToken ct = default)
+    {
+        if (_noBulk) return null;
+
+        using var response = await _http.PostAsJsonAsync("api/blobs/missing", new BlobHashes(hashes), HubJson.Default.BlobHashes, ct).ConfigureAwait(false);
+        if (NoBulk(response)) return null;
+
+        response.EnsureSuccessStatusCode();
+        return [.. (await response.Content.ReadFromJsonAsync(HubJson.Default.BlobHashes, ct).ConfigureAwait(false))!.Hashes];
+    }
+
+    /// <summary>
+    /// Uploads several blobs in one request; returns the ones the hub didn't keep, or null from a hub without bulk endpoints.
+    /// </summary>
+    public async Task<List<string>?> UploadBlobsAsync(IReadOnlyList<BlobUpload> uploads, CancellationToken ct = default)
+    {
+        if (_noBulk) return null;
+
+        using var body = new BlobUploadContent(uploads);
+        using var response = await _http.PostAsync("api/blobs/upload", body, ct).ConfigureAwait(false);
+        if (NoBulk(response)) return null;
+
+        response.EnsureSuccessStatusCode();
+        return [.. (await response.Content.ReadFromJsonAsync(HubJson.Default.BlobUploadResult, ct).ConfigureAwait(false))!.Failed];
+    }
+
+    /// <summary>
+    /// Downloads several blobs in one request, handing each the hub has to <paramref name="onBlob"/> as it arrives (the ones it
+    /// lacks are left out). False from a hub without bulk endpoints. A response cut short throws <see cref="EndOfStreamException"/>.
+    /// </summary>
+    public async Task<bool> FetchBlobsAsync(IReadOnlyList<string> hashes, Func<string, Stream, CancellationToken, Task> onBlob, CancellationToken ct = default)
+    {
+        if (_noBulk) return false;
+
+        using var request = new HttpRequestMessage(HttpMethod.Post, "api/blobs/fetch")
+        {
+            Content = JsonContent.Create(new BlobHashes(hashes), HubJson.Default.BlobHashes),
+        };
+        using var response = await _http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+        if (NoBulk(response)) return false;
+
+        response.EnsureSuccessStatusCode();
+        await using var body = await response.Content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+        foreach (var hash in hashes)
+        {
+            await ReadFrameAsync(body, hash, onBlob, ct).ConfigureAwait(false);
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Commits several sessions in one request, each accepted or refused on its own (answers in the same order); null from a hub
+    /// without bulk endpoints.
+    /// </summary>
+    public async Task<List<SessionCommitResult>?> CommitManyAsync(IReadOnlyList<SessionCommitItem> items, CancellationToken ct = default)
+    {
+        if (_noBulk) return null;
+
+        var batch = new SessionCommitBatch(items);
+        using var response = await _http.PostAsJsonAsync("api/sessions/commit", batch, HubJson.Default.SessionCommitBatch, ct).ConfigureAwait(false);
+        if (NoBulk(response)) return null;
+
+        response.EnsureSuccessStatusCode();
+        return (await response.Content.ReadFromJsonAsync(HubJson.Default.ListSessionCommitResult, ct).ConfigureAwait(false))!;
+    }
+
+    private static async Task ReadFrameAsync(Stream body, string expected, Func<string, Stream, CancellationToken, Task> onBlob, CancellationToken ct)
+    {
+        var (hash, length) = await BlobFrames.ReadDownloadHeaderAsync(body, ct).ConfigureAwait(false);
+        if (hash != expected) throw new InvalidDataException($"The hub sent {hash} where {expected} was asked for.");
+        if (length == BlobFrames.Missing) return;
+
+        var content = new LimitedStream(body, length);
+        await onBlob(hash, content, ct).ConfigureAwait(false);
+        await content.SkipRestAsync(ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Whether the answer says the hub doesn't know the endpoint (an older hub: 404, or 405 where <c>/blobs/{hash}</c> matched);
+    /// noted, so the next bulk calls don't ask again.
+    /// </summary>
+    private bool NoBulk(HttpResponseMessage response)
+    {
+        if (response.StatusCode is not (HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed)) return false;
+
+        _noBulk = true;
+        return true;
+    }
+
+    #endregion
 
     public async Task<UsageReport> UsageAsync(DateTime fromUtc, DateTime toUtc, CancellationToken ct = default) =>
         (await _http.GetFromJsonAsync($"api/usage?from={fromUtc:O}&to={toUtc:O}", HubJson.Default.UsageReport, ct).ConfigureAwait(false))!;

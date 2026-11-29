@@ -37,7 +37,7 @@ public enum SessionSyncStatus
 /// Keeps this PC's sessions and the hub's in step (docs/hub.md): uploads what changed here, fetches what changed
 /// elsewhere, renews this PC's leases and sends its usage. All work runs on one background loop, one step at a time.
 /// </summary>
-public sealed class HubSync : IAsyncDisposable
+public sealed partial class HubSync : IAsyncDisposable
 {
     private static readonly TimeSpan ScanInterval = TimeSpan.FromMinutes(2);
     private const int UsageBatchSize = 500;
@@ -416,6 +416,12 @@ public sealed class HubSync : IAsyncDisposable
             }
 
             await _wake.WaitAsync(ScanInterval, ct).ContinueWith(_ => { }, TaskScheduler.Default).ConfigureAwait(false);
+
+            // Every commit pings every PC, this one too: the pings a round gathered are one more round, not one each.
+            while (_wake.Wait(0))
+            {
+            }
+
             if (!_pushWanted && !_pullWanted)
             {
                 _pushWanted = _pullWanted = true; // The periodic scan.
@@ -561,38 +567,7 @@ public sealed class HubSync : IAsyncDisposable
             }
         }
 
-        for (var i = 0; i < pending.Count; i++)
-        {
-            ct.ThrowIfCancellationRequested();
-            var (backend, local, known) = pending[i];
-            var key = Key(backend.Backend, local.SessionId);
-            _activeSessionKey = key;
-            ReportProgress(true, "Uploading", i, pending.Count, local.Title);
-            SessionSynced?.Invoke(backend.Backend, local.SessionId);
-            try
-            {
-                await PushAsync(backend, local, known, ct).ConfigureAwait(false);
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
-            {
-                Status?.Invoke($"Couldn't upload {local.Title}: {ex.Message}");
-            }
-            finally
-            {
-                _activeSessionKey = null;
-                SessionSynced?.Invoke(backend.Backend, local.SessionId);
-            }
-
-            if ((i + 1) % 10 == 0 || i + 1 == pending.Count)
-            {
-                Save();
-            }
-        }
-
-        if (pending.Count > 0)
-        {
-            ReportProgress(true, "Uploading", pending.Count, pending.Count);
-        }
+        await PushManyAsync(pending, ct).ConfigureAwait(false);
     }
 
     private async Task PushOneAsync(string backend, string sessionId, CancellationToken ct)
@@ -606,33 +581,52 @@ public sealed class HubSync : IAsyncDisposable
         Save();
     }
 
-    /// <summary>Sends a session's usage records past the ones sent before (files only grow, so the order holds); returns how many it has.</summary>
-    private async Task<int> SendUsageAsync(string backend, string sessionId, string file, int sent, CancellationToken ct)
+    /// <summary>
+    /// A session's payload ready to send: its files collected (released by <see cref="ISessionFiles.Release"/>) and hashed, and its
+    /// usage records past the ones sent before (files only grow, so the order holds) with how many it has.
+    /// </summary>
+    private sealed record PreparedPush(ISessionFiles Backend, LocalSession Local, SyncedSession? Known, IReadOnlyList<PayloadFile> Payload,
+        List<SessionFileDto> Files, List<UsageRecordDto> FreshUsage, int UsageSent)
     {
-        IReadOnlyList<UsageRecordDto> records = backend switch
-        {
-            AgentBackends.ClaudeCode => UsageExtractor.Claude(sessionId, file),
-            AgentBackends.Codex => UsageExtractor.Codex(sessionId, file),
-            AgentBackends.OpenCode => UsageExtractor.OpenCode(sessionId, file),
-            _ => [],
-        };
-        var fresh = records.Skip(sent > records.Count ? 0 : sent).ToList();
-        for (var i = 0; i < fresh.Count; i += UsageBatchSize)
-        {
-            await _client.PostUsageAsync(fresh.GetRange(i, Math.Min(UsageBatchSize, fresh.Count - i)), ct).ConfigureAwait(false);
-        }
-
-        return records.Count;
+        /// <summary>
+        /// The hub has these very files from this PC already: only the stamp moved.
+        /// </summary>
+        public bool Unchanged => Known is not null && SameFiles(Known.Files, Files);
     }
 
+    /// <summary>
+    /// Uploads and commits one session now (before its lease is given back).
+    /// </summary>
     private async Task PushAsync(ISessionFiles backend, LocalSession local, SyncedSession? known, CancellationToken ct)
+    {
+        if (await PrepareAsync(backend, local, known, ct).ConfigureAwait(false) is not { } push) return;
+
+        try
+        {
+            await PostUsageAsync(push.FreshUsage, ct).ConfigureAwait(false);
+            if (RememberIfUnchanged(push)) return;
+
+            await UploadAsync(push.Payload, push.Files, known?.Files ?? [], ct).ConfigureAwait(false);
+            await CommitOneAsync(push, ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            backend.Release(push.Payload);
+        }
+    }
+
+    /// <summary>
+    /// Collects and hashes a session's files and reads its new usage records; null when it has no files.
+    /// </summary>
+    private async Task<PreparedPush?> PrepareAsync(ISessionFiles backend, LocalSession local, SyncedSession? known, CancellationToken ct)
     {
         var payload = await backend.CollectAsync(local, ct).ConfigureAwait(false);
         try
         {
             if (payload.Count == 0)
             {
-                return;
+                backend.Release(payload);
+                return null;
             }
 
             var files = new List<SessionFileDto>();
@@ -642,42 +636,91 @@ public sealed class HubSync : IAsyncDisposable
                 files.Add(new SessionFileDto(f.Path, hash, length));
             }
 
-            var usageSent = await SendUsageAsync(backend.Backend, local.SessionId, payload[0].FullPath, known?.UsageSent ?? 0, ct).ConfigureAwait(false);
-            if (known is not null && SameFiles(known.Files, files))
-            {
-                Remember(backend.Backend, local.SessionId, known with { Stamp = local.Stamp, UsageSent = usageSent });
-                return;
-            }
-
-            await UploadAsync(payload, files, known?.Files ?? [], ct).ConfigureAwait(false);
-            var project = ProjectKeys.For(local.WorkingDirectory);
-            var commit = new SessionCommit(known?.Version ?? 0, local.Title, local.WorkingDirectory, local.GitBranch, local.LastActivityUtc,
-                project?.Key, project?.Name, files);
-            try
-            {
-                var committed = await CommitAsync(backend, local, commit, payload, usageSent, ct).ConfigureAwait(false);
-                if (committed is not null)
-                {
-                    Remember(backend.Backend, local.SessionId, new SyncedSession(committed.Version, local.Stamp, files, usageSent));
-                }
-            }
-            catch (CommitRefusedException refused) when (refused.Rejection.Reason == "deleted")
-            {
-                lock (_state)
-                {
-                    _state.Sessions.Remove(Key(backend.Backend, local.SessionId));
-                }
-
-                SessionDeleted?.Invoke(backend.Backend, local.SessionId);
-            }
-            catch (CommitRefusedException refused) when (refused.Rejection.Reason == "leased")
-            {
-                // Another PC hosts it: its next upload wins; this copy is fetched over (or kept as a fork) then.
-            }
+            var (fresh, usageSent) = UsageToSend(backend.Backend, local.SessionId, payload[0].FullPath, known?.UsageSent ?? 0);
+            return new PreparedPush(backend, local, known, payload, files, fresh, usageSent);
         }
-        finally
+        catch
         {
             backend.Release(payload);
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// A session's usage records past the <paramref name="sent"/> sent before, and how many it has.
+    /// </summary>
+    private static (List<UsageRecordDto> Fresh, int Count) UsageToSend(string backend, string sessionId, string file, int sent)
+    {
+        IReadOnlyList<UsageRecordDto> records = backend switch
+        {
+            AgentBackends.ClaudeCode => UsageExtractor.Claude(sessionId, file),
+            AgentBackends.Codex => UsageExtractor.Codex(sessionId, file),
+            AgentBackends.OpenCode => UsageExtractor.OpenCode(sessionId, file),
+            _ => [],
+        };
+
+        return ([.. records.Skip(sent > records.Count ? 0 : sent)], records.Count);
+    }
+
+    /// <summary>
+    /// Sends usage records, <see cref="UsageBatchSize"/> to a request.
+    /// </summary>
+    private async Task PostUsageAsync(List<UsageRecordDto> records, CancellationToken ct)
+    {
+        for (var i = 0; i < records.Count; i += UsageBatchSize)
+        {
+            await _client.PostUsageAsync(records.GetRange(i, Math.Min(UsageBatchSize, records.Count - i)), ct).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>
+    /// Notes the new stamp of a session whose files the hub already has from this PC; returns whether it was one.
+    /// </summary>
+    private bool RememberIfUnchanged(PreparedPush push)
+    {
+        if (!push.Unchanged) return false;
+
+        Remember(push.Backend.Backend, push.Local.SessionId, push.Known! with { Stamp = push.Local.Stamp, UsageSent = push.UsageSent });
+        return true;
+    }
+
+    /// <summary>
+    /// The commit that makes a session's next version on the hub from its prepared files.
+    /// </summary>
+    private static SessionCommit CommitFor(PreparedPush push)
+    {
+        var local = push.Local;
+        var project = ProjectKeys.For(local.WorkingDirectory);
+        return new SessionCommit(push.Known?.Version ?? 0, local.Title, local.WorkingDirectory, local.GitBranch, local.LastActivityUtc,
+            project?.Key, project?.Name, push.Files);
+    }
+
+    /// <summary>
+    /// Commits one session whose blobs are uploaded, and settles a refusal: a session deleted elsewhere is deleted here; one
+    /// another PC hosts is left to it.
+    /// </summary>
+    private async Task CommitOneAsync(PreparedPush push, CancellationToken ct)
+    {
+        var (backend, local) = (push.Backend, push.Local);
+        try
+        {
+            if (await CommitAsync(backend, local, CommitFor(push), push.Payload, push.UsageSent, ct).ConfigureAwait(false) is { } committed)
+            {
+                Remember(backend.Backend, local.SessionId, new SyncedSession(committed.Version, local.Stamp, push.Files, push.UsageSent));
+            }
+        }
+        catch (CommitRefusedException refused) when (refused.Rejection.Reason == "deleted")
+        {
+            lock (_state)
+            {
+                _state.Sessions.Remove(Key(backend.Backend, local.SessionId));
+            }
+
+            SessionDeleted?.Invoke(backend.Backend, local.SessionId);
+        }
+        catch (CommitRefusedException refused) when (refused.Rejection.Reason == "leased")
+        {
+            // Another PC hosts it: its next upload wins; this copy is fetched over (or kept as a fork) then.
         }
     }
 
@@ -904,34 +947,7 @@ public sealed class HubSync : IAsyncDisposable
         }
 
         var changes = await _client.ChangesAsync(since, ct).ConfigureAwait(false);
-        var applied = 0;
-        var total = changes.Sessions.Count;
-        for (var i = 0; i < total; i++)
-        {
-            var remote = changes.Sessions[i];
-            ct.ThrowIfCancellationRequested();
-            if (total > 0)
-            {
-                _activeSessionKey = Key(remote.Backend, remote.SessionId);
-                ReportProgress(true, "Downloading", i, total, remote.Title);
-            }
-
-            var wrote = await ApplyAsync(remote, Fetch.Normal, ct).ConfigureAwait(false);
-            _activeSessionKey = null;
-            if (wrote)
-            {
-                SessionSynced?.Invoke(remote.Backend, remote.SessionId);
-                if (++applied % 25 == 0)
-                {
-                    Save(); // A first sync is long: what it fetched stays fetched if Nomad closes meanwhile.
-                }
-            }
-        }
-
-        if (total > 0)
-        {
-            ReportProgress(true, "Downloading", total, total);
-        }
+        await ApplyManyAsync(changes.Sessions, ct).ConfigureAwait(false);
 
         foreach (var state in changes.States)
         {
@@ -1037,11 +1053,7 @@ public sealed class HubSync : IAsyncDisposable
         if (since > 0)
         {
             var all = await _client.ChangesAsync(0, ct).ConfigureAwait(false);
-            foreach (var remote in all.Sessions.Where(r => fresh.Contains(r.Backend)))
-            {
-                ct.ThrowIfCancellationRequested();
-                await ApplyAsync(remote, Fetch.Normal, ct).ConfigureAwait(false);
-            }
+            await ApplyManyAsync([.. all.Sessions.Where(r => fresh.Contains(r.Backend))], ct).ConfigureAwait(false);
         }
 
         lock (_state)
@@ -1102,140 +1114,180 @@ public sealed class HubSync : IAsyncDisposable
 
     /// <summary>
     /// Brings one session from the hub to this PC, unless this PC is writing it (mid-turn, or holding its lease) or it
-    /// changed here since the last sync (the upload sorts that out). Returns whether it was written.
+    /// changed here since the last sync (the upload sorts that out). Returns whether it was written. Its blobs come from
+    /// <paramref name="prefetched"/> when they are there.
     /// </summary>
-    private async Task<bool> ApplyAsync(SessionDto remote, Fetch mode, CancellationToken ct)
+    private async Task<bool> ApplyAsync(SessionDto remote, Fetch mode, CancellationToken ct, BlobCache? prefetched = null)
     {
-        if (!_backends.TryGetValue(remote.Backend, out var backend))
-        {
-            return false;
-        }
+        if (!_backends.TryGetValue(remote.Backend, out var backend)) return false;
 
-        var known = Known(remote.Backend, remote.SessionId);
         if (remote.Deleted)
         {
-            if (known is not null || backend.StampOf(remote.SessionId) is not null)
-            {
-                lock (_state)
-                {
-                    _state.Sessions.Remove(Key(remote.Backend, remote.SessionId));
-                }
-
-                SessionDeleted?.Invoke(remote.Backend, remote.SessionId);
-            }
-
+            ForgetDeleted(remote, backend);
             return false;
         }
 
-        if (remote.Version == 0 || (known is not null && known.Version >= remote.Version) || _isBusy(remote.Backend, remote.SessionId)
-            || Holds(remote.Backend, remote.SessionId))
+        switch (Check(remote, mode))
         {
-            return false;
-        }
+            case Verdict.Skip:
+                return false;
 
-        var stamp = backend.StampOf(remote.SessionId);
-        if (mode == Fetch.Normal && stamp is not null && known is not null && stamp != known.Stamp)
-        {
-            return false; // Changed here since the last sync too: the upload sorts it out (adds to it, or forks).
-        }
+            // Open here: nothing can replace it now, so nothing is downloaded either; it is asked for again later.
+            case Verdict.InUse:
+                NoteRetry(Key(remote.Backend, remote.SessionId), failed: false);
+                return false;
 
-        // Open here: nothing can replace it now, so nothing is downloaded either; it is asked for again later.
-        if (backend.InUse(remote.SessionId))
-        {
-            NoteRetry(Key(remote.Backend, remote.SessionId), failed: false);
-            return false;
-        }
-
-        if (backend.Opaque && stamp is not null && (mode == Fetch.IfBehind || (mode == Fetch.Normal && known is null)))
-        {
             // A copy here the hub never had from this PC can't be compared by its first bytes: the upload compares the whole
             // copies, and sets this one aside if they differ.
-            if (mode == Fetch.Normal)
-            {
-                _pushWanted = true;
-            }
+            case Verdict.LeaveToUpload:
+                if (mode == Fetch.Normal) _pushWanted = true;
 
-            return false;
+                return false;
         }
 
+        return await FetchAsync(remote, mode, backend, prefetched, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// What a fetch of a session should do, from what is here: nothing (<see cref="Verdict.Skip"/>), wait while it is open here,
+    /// leave it to the upload, or download it. Changes nothing, so a batch can ask it before prefetching.
+    /// </summary>
+    private Verdict Check(SessionDto remote, Fetch mode)
+    {
+        if (remote.Deleted || !_backends.TryGetValue(remote.Backend, out var backend)) return Verdict.Skip;
+
+        var known = Known(remote.Backend, remote.SessionId);
+        if (remote.Version == 0 || known?.Version >= remote.Version || _isBusy(remote.Backend, remote.SessionId)
+            || Holds(remote.Backend, remote.SessionId))
+        {
+            return Verdict.Skip;
+        }
+
+        // Changed here since the last sync too: the upload sorts it out (adds to it, or forks).
+        var stamp = backend.StampOf(remote.SessionId);
+        if (mode == Fetch.Normal && stamp is not null && known is not null && stamp != known.Stamp) return Verdict.Skip;
+
+        if (backend.InUse(remote.SessionId)) return Verdict.InUse;
+
+        var neverFromHere = mode == Fetch.IfBehind || (mode == Fetch.Normal && known is null);
+        return backend.Opaque && stamp is not null && neverFromHere ? Verdict.LeaveToUpload : Verdict.Fetch;
+    }
+
+    private void ForgetDeleted(SessionDto remote, ISessionFiles backend)
+    {
+        if (Known(remote.Backend, remote.SessionId) is null && backend.StampOf(remote.SessionId) is null) return;
+
+        lock (_state)
+        {
+            _state.Sessions.Remove(Key(remote.Backend, remote.SessionId));
+        }
+
+        SessionDeleted?.Invoke(remote.Backend, remote.SessionId);
+    }
+
+    /// <summary>
+    /// Downloads a session's files and puts it in place; see <see cref="ApplyAsync"/>.
+    /// </summary>
+    private async Task<bool> FetchAsync(SessionDto remote, Fetch mode, ISessionFiles backend, BlobCache? prefetched, CancellationToken ct)
+    {
+        var known = Known(remote.Backend, remote.SessionId);
+        var stamp = backend.StampOf(remote.SessionId);
         _projects ??= await _client.ProjectsAsync(ct).ConfigureAwait(false);
         var folder = await FolderForAsync(remote, _projects, ct).ConfigureAwait(false);
-        var downloads = new Dictionary<string, string>();
+        using var downloads = new BlobCache();
         try
         {
-            foreach (var file in remote.Files)
-            {
-                var temp = Path.Combine(Path.GetTempPath(), $"nomad-hub-{Guid.NewGuid():N}");
-                await using (var source = await _client.GetBlobAsync(file.Hash, ct).ConfigureAwait(false))
-                await using (var target = File.Create(temp))
-                {
-                    await source.CopyToAsync(target, ct).ConfigureAwait(false);
-                }
-
-                downloads[file.Path] = temp;
-            }
+            var files = await DownloadAsync(remote, prefetched, downloads, ct).ConfigureAwait(false);
 
             // A copy here the hub never had from this PC (from before the hub, say) is replaced only if it is the
             // hub's version or an earlier state of it; otherwise the upload adds to the hub's or keeps it as a fork.
-            if (!backend.Opaque && (mode == Fetch.IfBehind || (mode == Fetch.Normal && known is null)) && backend.MainFile(remote.SessionId) is { } main && remote.Files.Count > 0
-                && downloads.TryGetValue(remote.Files[0].Path, out var fetched))
+            var neverFromHere = mode == Fetch.IfBehind || (mode == Fetch.Normal && known is null);
+            if (!backend.Opaque && neverFromHere && await IsAheadHereAsync(remote, backend, files, ct).ConfigureAwait(false))
             {
-                var here = await HashAsync(main, long.MaxValue, ct).ConfigureAwait(false);
-                if (here.Length > remote.Files[0].Length || (await HashAsync(fetched, here.Length, ct).ConfigureAwait(false)).Hash != here.Hash)
-                {
-                    if (mode == Fetch.Normal)
-                    {
-                        _pushWanted = true;
-                    }
+                if (mode == Fetch.Normal) _pushWanted = true;
 
-                    return false;
-                }
+                return false;
             }
 
-            var newStamp = await backend.WriteAsync(remote, downloads, folder, ct).ConfigureAwait(false);
-            Remember(remote.Backend, remote.SessionId, new SyncedSession(remote.Version, newStamp ?? "", remote.Files.ToList(), known?.UsageSent ?? 0));
-            lock (_state)
-            {
-                _state.Retry.Remove(Key(remote.Backend, remote.SessionId));
-            }
-
-            _retryAt.Remove(Key(remote.Backend, remote.SessionId));
-            lock (_state)
-            {
-                _state.DeletedHere.Remove(Key(remote.Backend, remote.SessionId)); // Back from another PC: listed again.
-            }
-
+            var newStamp = await backend.WriteAsync(remote, files, folder, ct).ConfigureAwait(false);
+            NoteFetched(remote, known, newStamp);
             SessionPulled?.Invoke(new PulledSession(remote.Backend, remote.SessionId, folder, remote.WorkingDirectory, stamp is null, remote.Title,
                 remote.LastActivityUtc));
             return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or HttpRequestException or InvalidDataException)
         {
-            // The change feed has passed it: it is asked for again on later rounds until it lands, unless it can never land.
-            if (ex is InvalidDataException)
-            {
-                lock (_state)
-                {
-                    _state.Retry.Remove(Key(remote.Backend, remote.SessionId));
-                }
-
-                _retryAt.Remove(Key(remote.Backend, remote.SessionId));
-            }
-            else
-            {
-                NoteRetry(Key(remote.Backend, remote.SessionId), failed: true);
-            }
-
-            Status?.Invoke($"Couldn't fetch {remote.Title}: {ex.Message}");
+            NoteFetchFailed(remote, ex);
             return false;
         }
-        finally
+    }
+
+    /// <summary>
+    /// A session's files by path: the prefetched ones where there, the others downloaded one by one into <paramref name="downloads"/>.
+    /// </summary>
+    private async Task<Dictionary<string, string>> DownloadAsync(SessionDto remote, BlobCache? prefetched, BlobCache downloads, CancellationToken ct)
+    {
+        var files = new Dictionary<string, string>();
+        foreach (var file in remote.Files)
         {
-            foreach (var temp in downloads.Values)
+            if (prefetched?.PathOf(file.Hash) is not { } path)
             {
-                File.Delete(temp);
+                await using var source = await _client.GetBlobAsync(file.Hash, ct).ConfigureAwait(false);
+                path = await downloads.AddAsync(file.Hash, source, ct).ConfigureAwait(false);
             }
+
+            files[file.Path] = path;
         }
+
+        return files;
+    }
+
+    /// <summary>
+    /// Whether the copy here holds more than the hub's version, or something else: neither it nor an earlier state of it.
+    /// </summary>
+    private static async Task<bool> IsAheadHereAsync(SessionDto remote, ISessionFiles backend, Dictionary<string, string> files, CancellationToken ct)
+    {
+        if (backend.MainFile(remote.SessionId) is not { } main || remote.Files.Count == 0) return false;
+        if (!files.TryGetValue(remote.Files[0].Path, out var fetched)) return false;
+
+        var here = await HashAsync(main, long.MaxValue, ct).ConfigureAwait(false);
+        return here.Length > remote.Files[0].Length || (await HashAsync(fetched, here.Length, ct).ConfigureAwait(false)).Hash != here.Hash;
+    }
+
+    private void NoteFetched(SessionDto remote, SyncedSession? known, string? newStamp)
+    {
+        var key = Key(remote.Backend, remote.SessionId);
+        Remember(remote.Backend, remote.SessionId, new SyncedSession(remote.Version, newStamp ?? "", remote.Files.ToList(), known?.UsageSent ?? 0));
+        lock (_state)
+        {
+            _state.Retry.Remove(key);
+            _state.DeletedHere.Remove(key); // Back from another PC: listed again.
+        }
+
+        _retryAt.Remove(key);
+    }
+
+    /// <summary>
+    /// The change feed has passed it: it is asked for again on later rounds until it lands, unless it can never land.
+    /// </summary>
+    private void NoteFetchFailed(SessionDto remote, Exception ex)
+    {
+        var key = Key(remote.Backend, remote.SessionId);
+        if (ex is InvalidDataException)
+        {
+            lock (_state)
+            {
+                _state.Retry.Remove(key);
+            }
+
+            _retryAt.Remove(key);
+        }
+        else
+        {
+            NoteRetry(key, failed: true);
+        }
+
+        Status?.Invoke($"Couldn't fetch {remote.Title}: {ex.Message}");
     }
 
     /// <summary>
@@ -1324,40 +1376,6 @@ public sealed class HubSync : IAsyncDisposable
         await _client.DisposeAsync().ConfigureAwait(false);
     }
 
-    /// <summary>A read-only window of the next <paramref name="length"/> bytes of a stream.</summary>
-    private sealed class LimitedStream(Stream inner, long length) : Stream
-    {
-        private readonly long _length = length;
-        private long _left = length;
-
-        public override bool CanRead => true;
-        public override bool CanSeek => false;
-        public override bool CanWrite => false;
-        public override long Length => _length;
-        public override long Position { get => _length - _left; set => throw new NotSupportedException(); }
-
-        public override int Read(byte[] buffer, int offset, int count)
-        {
-            var n = inner.Read(buffer, offset, (int)Math.Min(count, _left));
-            _left -= n;
-            return n;
-        }
-
-        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
-        {
-            var n = await inner.ReadAsync(buffer[..(int)Math.Min(buffer.Length, _left)], cancellationToken).ConfigureAwait(false);
-            _left -= n;
-            return n;
-        }
-
-        public override void Flush()
-        {
-        }
-
-        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
-        public override void SetLength(long value) => throw new NotSupportedException();
-        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
-    }
 }
 
 /// <summary>What this PC last synced of a session: the hub version, its files then, and the local stamp then.</summary>
@@ -1385,6 +1403,32 @@ public sealed class SyncStateFile
 [JsonSourceGenerationOptions(JsonSerializerDefaults.Web)]
 [JsonSerializable(typeof(SyncStateFile))]
 internal sealed partial class HubSyncJson : JsonSerializerContext;
+
+/// <summary>
+/// What a fetch does with a session, by <see cref="HubSync"/>'s check of the copy here.
+/// </summary>
+internal enum Verdict
+{
+    /// <summary>
+    /// Nothing: this PC has that version, or is writing it, or changed it since (the upload sorts that out).
+    /// </summary>
+    Skip,
+
+    /// <summary>
+    /// A process has its files open here: asked for again later.
+    /// </summary>
+    InUse,
+
+    /// <summary>
+    /// An opaque copy here the hub never had from this PC: the upload compares the two.
+    /// </summary>
+    LeaveToUpload,
+
+    /// <summary>
+    /// Download it.
+    /// </summary>
+    Fetch,
+}
 
 /// <summary>How a fetch treats the copy already here.</summary>
 internal enum Fetch

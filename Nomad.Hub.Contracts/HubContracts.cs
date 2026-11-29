@@ -109,6 +109,32 @@ public sealed record HandoffRequest(string Backend, string SessionId, Guid Reque
 public sealed record ChangesDto(long Seq, IReadOnlyList<SessionDto> Sessions, IReadOnlyList<SessionStateDto> States);
 
 /// <summary>
+/// Blob hashes: what <c>POST /api/blobs/missing</c> and <c>POST /api/blobs/fetch</c> are asked about, and what the first answers
+/// (the ones the hub lacks).
+/// </summary>
+public sealed record BlobHashes(IReadOnlyList<string> Hashes);
+
+/// <summary>
+/// What <c>POST /api/blobs/upload</c> answers: the blobs it didn't keep (their bytes didn't match the hash, or their base is gone).
+/// </summary>
+public sealed record BlobUploadResult(IReadOnlyList<string> Failed);
+
+/// <summary>
+/// One session's commit in a <see cref="SessionCommitBatch"/>.
+/// </summary>
+public sealed record SessionCommitItem(string Backend, string SessionId, SessionCommit Commit);
+
+/// <summary>
+/// Several sessions' commits in one request (<c>POST /api/sessions/commit</c>), each accepted or refused on its own.
+/// </summary>
+public sealed record SessionCommitBatch(IReadOnlyList<SessionCommitItem> Items);
+
+/// <summary>
+/// One item's answer in a <see cref="SessionCommitBatch"/>, in the same order: the new version, or why it was refused.
+/// </summary>
+public sealed record SessionCommitResult(SessionDto? Session, CommitRejection? Rejection);
+
+/// <summary>
 /// One model call's tokens. (Backend, SessionId, MessageId) is the key, so sending a record again changes nothing.
 /// </summary>
 public sealed record UsageRecordDto(

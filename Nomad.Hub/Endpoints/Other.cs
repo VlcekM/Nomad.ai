@@ -422,7 +422,101 @@ public static class BlobEndpoints
             var ok = await blobs.WriteAsync(hash, request.Body, @base, offset ?? 0, ct);
             return ok ? Results.NoContent() : Results.UnprocessableEntity("The content doesn't match its hash.");
         }).DisableRequestTimeout().WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(4L * 1024 * 1024 * 1024));
+
+        MapBulk(api);
     }
+
+    #region Bulk
+
+    /// <summary>
+    /// The most hashes one bulk request may name.
+    /// </summary>
+    private const int MaxHashes = 2000;
+
+    /// <summary>
+    /// The bulk blob requests (docs/hub.md §12): which blobs the hub lacks, many blobs up, many blobs down, each in one request.
+    /// </summary>
+    private static void MapBulk(RouteGroupBuilder api)
+    {
+        api.MapPost("/blobs/missing", (BlobHashes request, BlobStore blobs) =>
+            request.Hashes.Count > MaxHashes
+                ? Results.BadRequest($"At most {MaxHashes} hashes.")
+                : Results.Ok(new BlobHashes([.. request.Hashes.Distinct().Where(h => !blobs.Exists(h))])));
+
+        api.MapPost("/blobs/fetch", FetchAsync).DisableRequestTimeout();
+
+        api.MapPost("/blobs/upload", UploadAsync)
+            .DisableRequestTimeout()
+            .WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(4L * 1024 * 1024 * 1024));
+    }
+
+    /// <summary>
+    /// Writes one download frame per asked hash, in order; a blob the hub doesn't have gets a frame with no bytes.
+    /// </summary>
+    private static async Task<IResult> FetchAsync(BlobHashes request, BlobStore blobs, HttpResponse response, CancellationToken ct)
+    {
+        if (request.Hashes.Count > MaxHashes) return Results.BadRequest($"At most {MaxHashes} hashes.");
+        if (!request.Hashes.All(BlobStore.IsHash)) return Results.BadRequest("Not a hash.");
+
+        response.ContentType = "application/octet-stream";
+        foreach (var hash in request.Hashes)
+        {
+            await WriteFrameAsync(hash, blobs, response.Body, ct);
+        }
+
+        return Results.Empty;
+    }
+
+    private static async Task WriteFrameAsync(string hash, BlobStore blobs, Stream body, CancellationToken ct)
+    {
+        FileStream? file = null;
+        try
+        {
+            file = blobs.Exists(hash) ? new FileStream(blobs.PathOf(hash), FileMode.Open, FileAccess.Read, FileShare.Read, 81920, useAsync: true) : null;
+        }
+        catch (FileNotFoundException)
+        {
+            // Swept between the check and the open: missing.
+        }
+
+        await using (file)
+        {
+            await body.WriteAsync(BlobFrames.DownloadHeader(hash, file?.Length ?? BlobFrames.Missing), ct);
+            if (file is not null) await file.CopyToAsync(body, ct);
+        }
+    }
+
+    /// <summary>
+    /// Keeps each frame's blob of the body; answers with the ones it couldn't keep. A frame it refuses is read past, so the
+    /// frames after it still land.
+    /// </summary>
+    private static async Task<IResult> UploadAsync(HttpRequest request, BlobStore blobs, CancellationToken ct)
+    {
+        var failed = new List<string>();
+        while (await BlobFrames.ReadUploadHeaderAsync(request.Body, ct) is { } frame)
+        {
+            var content = new LimitedStream(request.Body, frame.Length);
+            if (!await KeepAsync(frame, content, blobs, ct)) failed.Add(frame.Hash);
+
+            await content.SkipRestAsync(ct);
+        }
+
+        return Results.Ok(new BlobUploadResult(failed));
+    }
+
+    private static async Task<bool> KeepAsync(UploadFrame frame, LimitedStream content, BlobStore blobs, CancellationToken ct)
+    {
+        if (!BlobStore.IsHash(frame.Hash)) return false;
+
+        if (frame.BaseHash is { } baseHash && (!blobs.Exists(baseHash) || frame.Offset < 0 || frame.Offset > blobs.LengthOf(baseHash)))
+        {
+            return false;
+        }
+
+        return await blobs.WriteAsync(frame.Hash, content, frame.BaseHash, frame.Offset, ct);
+    }
+
+    #endregion
 }
 
 public static class UsageEndpoints

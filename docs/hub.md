@@ -257,6 +257,10 @@ Built and pushed by a GitHub Actions workflow next to the app's release workflow
 | `POST /api/sessions/{id}/handoff` | Ask the host to hand over |
 | `GET/PUT /api/projects`, `/api/projects/{id}/folder` | Projects and this device's folder for them |
 | `POST /api/usage` | Batch of usage records (idempotent) |
+| `POST /api/blobs/missing` | Which of these blob hashes the hub lacks |
+| `POST /api/blobs/upload` | Many blobs in one body, framed (whole, or the tail after a base blob); answers the ones not kept |
+| `POST /api/blobs/fetch` | Many blobs in one framed answer, in the order asked; a blob the hub lacks gets an empty frame |
+| `POST /api/sessions/commit` | Many sessions' commits in one transaction, each accepted or refused on its own |
 | `GET /api/usage?from&to&groupBy=day\|provider\|model\|device` | Aggregates for the home card |
 | `GET/DELETE /api/devices` | List / revoke devices |
 | `/hubs/nomad` | Presence, leases, change pings, relay |
