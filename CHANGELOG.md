@@ -3,6 +3,11 @@
 Released with tags `v<version>` by `.github/workflows/release.yml`, which needs a non-empty `## v<version>` section here.
 Newest first: the newest heading is also the version of local builds (`Directory.Build.props`).
 
+## v3.2.6
+
+- Desktop: new Show thinking switch in the chat menu (off by default) writes Claude's thinking out where it happens, as Claude Code's terminal does, instead of folding it into the activity lines; Nomad Mobile follows it.
+- Antigravity: what your hooks added to a prompt now shows folded under it, also in reopened chats.
+
 ## v3.2.5
 
 - Nomad Hub: chats now sync in bulk, many to a request each way, instead of one by one, so syncing many chats is much faster (needs the updated hub; an older hub still syncs one by one).
