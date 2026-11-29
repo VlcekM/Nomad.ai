@@ -233,7 +233,8 @@ internal sealed class MobileHost : IDisposable
         }
 
         entries.Reverse();
-        return new ChatPage(State(s), s.Queued.Count, s.Items.Count, entries, GenerationOf(s), s.IsLoadingHistory);
+        var thinkingInFull = _main.Settings.ShowThinking;
+        return new ChatPage(State(s), s.Queued.Count, s.Items.Count, entries, GenerationOf(s), s.IsLoadingHistory, thinkingInFull);
     }
 
     private const int MaxThumbSide = 320;
