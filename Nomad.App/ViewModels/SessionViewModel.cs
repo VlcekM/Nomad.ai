@@ -2070,8 +2070,20 @@ public sealed partial class SessionViewModel : ObservableObject
     public bool ShowSendButton => HasComposerText || HasAttachments;
 
     public string SendToolTip => !IsTurnRunning ? "Send (Enter)"
-        : CanSteer ? $"Send (Enter): {AgentName} reads it at its next step · Ctrl+Enter or Ctrl+click stops {AgentName} and sends it"
+        : CanSteer ? $"Send (Enter): {AgentName} reads it at its next step · {CtrlSendHint}"
+        : CtrlEnterQueues ? $"Queue (Enter or Ctrl+Enter): sent when {AgentName} is done"
         : $"Queue (Enter): sent when {AgentName} is done · Ctrl+Enter or Ctrl+click sends now";
+
+    /// <summary>
+    /// What Ctrl+Enter does while the agent works (Settings › Ctrl+Enter queues a message): queue the prompt, or stop the agent
+    /// and send it.
+    /// </summary>
+    public bool CtrlEnterQueues => _main.Settings.CtrlEnterQueues;
+
+    /// <summary>The Send tooltip's words for Ctrl+Enter while the agent can be steered.</summary>
+    private string CtrlSendHint => CtrlEnterQueues
+        ? $"Ctrl+Enter or Ctrl+click queues it until {AgentName} is done"
+        : $"Ctrl+Enter or Ctrl+click stops {AgentName} and sends it";
 
     /// <summary>The agent as the composer's hints name it.</summary>
     private string AgentName => IsCodex ? "Codex" : IsAntigravity ? "Antigravity" : IsClaudeCode ? "Claude" : "the agent";
@@ -2147,39 +2159,40 @@ public sealed partial class SessionViewModel : ObservableObject
 
     /// <summary>
     /// Ctrl+Enter (or Ctrl+click on Send) while Claude works: the prompt goes in the queue and the queue is sent at once
-    /// (Claude is stopped), as "Send now" does. False when there is nothing to send, or no turn running (then it is a plain send).
+    /// (Claude is stopped), as "Send now" does; with Ctrl+Enter set to queue, it only goes in the queue. False when there is
+    /// nothing to send, or no turn running (then it is a plain send).
     /// </summary>
     public bool SendNowFromComposer()
     {
-        if (!IsTurnRunning)
-        {
-            return false;
-        }
+        if (!IsTurnRunning) return false;
 
-        if (!string.IsNullOrWhiteSpace(ComposerText) || Attachments.Count > 0)
-        {
-            if (!SendCommand.CanExecute(null))
-            {
-                return false;
-            }
+        var hasPrompt = !string.IsNullOrWhiteSpace(ComposerText) || Attachments.Count > 0;
+        if (CtrlEnterQueues) return hasPrompt && QueueFromComposer();
 
-            _queueOnly = true; // SendAsync decides before its first await, so this covers it.
-            try
-            {
-                SendCommand.Execute(null);
-            }
-            finally
-            {
-                _queueOnly = false;
-            }
-        }
-
-        if (Queued.Count == 0)
-        {
-            return false;
-        }
+        if (hasPrompt && !QueueFromComposer()) return false;
+        if (Queued.Count == 0) return false;
 
         SendQueuedNowCommand.Execute(null);
+        return true;
+    }
+
+    /// <summary>
+    /// Puts the composer's prompt in the queue rather than steering it into the running turn. False when it can't be sent.
+    /// </summary>
+    private bool QueueFromComposer()
+    {
+        if (!SendCommand.CanExecute(null)) return false;
+
+        _queueOnly = true; // SendAsync decides before its first await, so this covers it.
+        try
+        {
+            SendCommand.Execute(null);
+        }
+        finally
+        {
+            _queueOnly = false;
+        }
+
         return true;
     }
 
@@ -2684,8 +2697,9 @@ public sealed partial class SessionViewModel : ObservableObject
     // While the agent works: Enter sends the prompt into the turn (or queues it, with OpenCode), Ctrl+Enter stops it and
     // sends it at once.
     public string ComposerPlaceholder => HasSuggestion ? Suggestion! : IsNew ? "Describe a task or ask a question"
-        : CanSteer ? $"Enter: {AgentName} reads it at its next step · Ctrl+Enter stops it and sends"
-        : IsTurnRunning ? "Enter queues a message · Ctrl+Enter sends it now" : !IsClaudeCode ? "Ask a follow-up" : "Type / for commands";
+        : CanSteer ? $"Enter: {AgentName} reads it at its next step · Ctrl+Enter {(CtrlEnterQueues ? "queues it" : "stops it and sends")}"
+        : IsTurnRunning ? (CtrlEnterQueues ? "Enter queues a message" : "Enter queues a message · Ctrl+Enter sends it now")
+        : !IsClaudeCode ? "Ask a follow-up" : "Type / for commands";
 
     // ------------------------------------------------------------------ turn state
 

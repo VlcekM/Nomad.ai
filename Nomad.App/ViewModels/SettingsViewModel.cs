@@ -134,6 +134,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         DefaultEffort = Catalog.Efforts.FirstOrDefault(e => e.Id == s.DefaultEffort) ?? Catalog.Efforts[0];
         RemoteControlByDefault = s.RemoteControlByDefault;
         PromptSuggestions = s.PromptSuggestions;
+        CtrlEnterQueues = s.CtrlEnterQueues;
         SuggestNewChats = s.SuggestNewChats;
         foreach (var folder in s.NoNewChatFolders)
         {
@@ -505,6 +506,17 @@ public sealed partial class SettingsViewModel : ObservableObject
     private void TogglePromptSuggestions() => PromptSuggestions = !PromptSuggestions;
 
     partial void OnPromptSuggestionsChanged(bool value) => Apply(s => s.PromptSuggestions = value, appearance: false);
+
+    /// <summary>
+    /// While the agent works, Ctrl+Enter queues the prompt instead of stopping the agent and sending it.
+    /// </summary>
+    [ObservableProperty]
+    public partial bool CtrlEnterQueues { get; set; }
+
+    [RelayCommand]
+    private void ToggleCtrlEnterQueues() => CtrlEnterQueues = !CtrlEnterQueues;
+
+    partial void OnCtrlEnterQueuesChanged(bool value) => Apply(s => s.CtrlEnterQueues = value, appearance: false);
 
     /// <summary>Claude Code may suggest a task for a chat of its own (Settings → Agents).</summary>
     [ObservableProperty]

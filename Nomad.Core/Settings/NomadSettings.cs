@@ -54,6 +54,12 @@ public sealed class NomadSettings
     /// <summary>After a turn, the CLI guesses the next prompt; it shows as ghost text in an empty composer.</summary>
     public bool PromptSuggestions { get; set; } = true;
 
+    /// <summary>
+    /// While the agent works, Ctrl+Enter (and Ctrl+click on Send) queues the prompt, sent when the agent is done, rather than
+    /// stopping the agent and sending it at once.
+    /// </summary>
+    public bool CtrlEnterQueues { get; set; }
+
     /// <summary>Ask before switching the model of a conversation that has history (its cache does not carry over).</summary>
     public bool ConfirmModelSwitch { get; set; } = true;
 

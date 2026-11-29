@@ -816,7 +816,7 @@ public partial class SessionView : UserControl
 
         switch (e.Key)
         {
-            // While Claude works, Ctrl+Enter stops it and sends at once.
+            // While Claude works, Ctrl+Enter stops it and sends at once (or queues the prompt, if set so).
             case Key.Enter when e.KeyModifiers == KeyModifiers.Control && vm.SendNowFromComposer():
                 _follow = true;
                 e.Handled = true;
@@ -1696,8 +1696,9 @@ public partial class SessionView : UserControl
     private void ShowSendInstantly(bool show)
     {
         var width = 0.0;
-        if (show && SendInstantlyLabel.Child is { } text)
+        if (show && SendInstantlyLabel.Child is TextBlock text)
         {
+            text.Text = Vm is { CtrlEnterQueues: true } ? "Queue" : "Send instantly";
             text.Measure(Size.Infinity);
             width = text.DesiredSize.Width;
         }

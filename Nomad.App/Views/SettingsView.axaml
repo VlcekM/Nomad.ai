@@ -1137,6 +1137,24 @@
                   </Border>
                 </Button>
               </Grid>
+              <Border Classes="rowline" />
+
+              <Grid Classes="row" ColumnDefinitions="*,Auto">
+                <StackPanel VerticalAlignment="Center" Margin="0,12">
+                  <TextBlock Text="Ctrl+Enter queues a message" Classes="rowlabel" />
+                  <TextBlock Text="While the agent works, Ctrl+Enter (or Ctrl+click on Send) puts the message in the queue, sent when the agent is done, instead of stopping it and sending the message at once. Enter still sends it into the running turn."
+                             Classes="rowhint" />
+                </StackPanel>
+                <Button Grid.Column="1"
+                        Theme="{StaticResource FlatButton}"
+                        Padding="6"
+                        VerticalAlignment="Center"
+                        Command="{Binding ToggleCtrlEnterQueuesCommand}">
+                  <Border Classes="switch large" Classes.on="{Binding CtrlEnterQueues}">
+                    <Ellipse />
+                  </Border>
+                </Button>
+              </Grid>
 
               <TextBlock Text="Models and workflows" Classes="pagetitle" Margin="0,40,0,10" />
 
