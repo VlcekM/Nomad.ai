@@ -220,19 +220,30 @@ public sealed partial class HubSync
 
         var items = changed.Select(p => new SessionCommitItem(p.Backend.Backend, p.Local.SessionId, CommitFor(p))).ToList();
         var results = await _client.CommitManyAsync(items, ct).ConfigureAwait(false);
+
+        // The accepted ones are noted first: settling a refused one may throw, and they are on the hub already.
+        var refused = new List<PreparedPush>();
         for (var i = 0; i < changed.Count; i++)
         {
             var push = changed[i];
-            if (results?[i].Session is { } committed)
+            if (results?[i].Session is not { } committed)
             {
-                Remember(push.Backend.Backend, push.Local.SessionId, new SyncedSession(committed.Version, push.Local.Stamp, push.Files, push.UsageSent));
+                refused.Add(push);
                 continue;
             }
 
+            Remember(push.Backend.Backend, push.Local.SessionId, new SyncedSession(committed.Version, push.Local.Stamp, push.Files, push.UsageSent));
+        }
+
+        foreach (var push in refused)
+        {
             await CommitEachAsync(push, ct).ConfigureAwait(false);
         }
     }
 
+    /// <summary>
+    /// Commits one session on its own; one that can't be read is skipped and said.
+    /// </summary>
     private async Task CommitEachAsync(PreparedPush push, CancellationToken ct)
     {
         try
@@ -369,6 +380,9 @@ internal sealed class BlobCache : IDisposable
     /// </summary>
     private readonly Dictionary<string, string> _files = new(StringComparer.Ordinal);
 
+    /// <summary>
+    /// The temporary file of a blob, null when it isn't here.
+    /// </summary>
     public string? PathOf(string hash) => _files.GetValueOrDefault(hash);
 
     /// <summary>
@@ -395,6 +409,9 @@ internal sealed class BlobCache : IDisposable
         }
     }
 
+    /// <summary>
+    /// Deletes every blob's temporary file.
+    /// </summary>
     public void Dispose()
     {
         foreach (var file in _files.Values)
@@ -405,6 +422,9 @@ internal sealed class BlobCache : IDisposable
         _files.Clear();
     }
 
+    /// <summary>
+    /// Deletes a temporary file, if it can.
+    /// </summary>
     private static void Delete(string file)
     {
         try

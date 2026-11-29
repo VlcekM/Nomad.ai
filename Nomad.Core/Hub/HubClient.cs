@@ -633,6 +633,9 @@ public sealed class HubClient : IAsyncDisposable
         return (await response.Content.ReadFromJsonAsync(HubJson.Default.ListSessionCommitResult, ct).ConfigureAwait(false))!;
     }
 
+    /// <summary>
+    /// Reads one download frame, which must be <paramref name="expected"/>'s, and hands its bytes to <paramref name="onBlob"/>.
+    /// </summary>
     private static async Task ReadFrameAsync(Stream body, string expected, Func<string, Stream, CancellationToken, Task> onBlob, CancellationToken ct)
     {
         var (hash, length) = await BlobFrames.ReadDownloadHeaderAsync(body, ct).ConfigureAwait(false);

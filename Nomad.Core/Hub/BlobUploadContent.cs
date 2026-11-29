@@ -20,6 +20,9 @@ internal sealed class BlobUploadContent : HttpContent
     /// </summary>
     private readonly IReadOnlyList<BlobUpload> _uploads;
 
+    /// <summary>
+    /// A body that sends these blobs in this order.
+    /// </summary>
     public BlobUploadContent(IReadOnlyList<BlobUpload> uploads)
     {
         _uploads = uploads;

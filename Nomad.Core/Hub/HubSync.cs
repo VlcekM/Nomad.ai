@@ -1173,6 +1173,9 @@ public sealed partial class HubSync : IAsyncDisposable
         return backend.Opaque && stamp is not null && neverFromHere ? Verdict.LeaveToUpload : Verdict.Fetch;
     }
 
+    /// <summary>
+    /// Forgets a session deleted on another PC, and says so when this PC had it.
+    /// </summary>
     private void ForgetDeleted(SessionDto remote, ISessionFiles backend)
     {
         if (Known(remote.Backend, remote.SessionId) is null && backend.StampOf(remote.SessionId) is null) return;
@@ -1230,7 +1233,8 @@ public sealed partial class HubSync : IAsyncDisposable
         var files = new Dictionary<string, string>();
         foreach (var file in remote.Files)
         {
-            if (prefetched?.PathOf(file.Hash) is not { } path)
+            // Two files of a session can be the same blob (empty ones, say): downloaded once.
+            if ((prefetched?.PathOf(file.Hash) ?? downloads.PathOf(file.Hash)) is not { } path)
             {
                 await using var source = await _client.GetBlobAsync(file.Hash, ct).ConfigureAwait(false);
                 path = await downloads.AddAsync(file.Hash, source, ct).ConfigureAwait(false);
@@ -1254,6 +1258,9 @@ public sealed partial class HubSync : IAsyncDisposable
         return here.Length > remote.Files[0].Length || (await HashAsync(fetched, here.Length, ct).ConfigureAwait(false)).Hash != here.Hash;
     }
 
+    /// <summary>
+    /// Notes a session fetched: the version this PC has now, and nothing left to ask for again.
+    /// </summary>
     private void NoteFetched(SessionDto remote, SyncedSession? known, string? newStamp)
     {
         var key = Key(remote.Backend, remote.SessionId);

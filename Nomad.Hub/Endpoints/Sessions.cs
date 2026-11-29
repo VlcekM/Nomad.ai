@@ -239,6 +239,9 @@ public static class Sessions
         return outcomes;
     }
 
+    /// <summary>
+    /// One item's answer: missing blobs, refused with the hub's version, or the new version.
+    /// </summary>
     private static SessionCommitResult ResultOf((Session Session, string? Refusal)? outcome, List<string> missing,
         Dictionary<(string, string), SessionDto> dtos)
     {

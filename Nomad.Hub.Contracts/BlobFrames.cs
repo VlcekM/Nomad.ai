@@ -41,6 +41,9 @@ public static class BlobFrames
     /// </summary>
     private static readonly string NoBase = new('-', HashLength);
 
+    /// <summary>
+    /// An upload frame's header.
+    /// </summary>
     public static byte[] UploadHeader(UploadFrame frame)
     {
         var header = new byte[UploadHeaderLength];
@@ -70,6 +73,9 @@ public static class BlobFrames
         return new UploadFrame(hash, baseHash == NoBase ? null : baseHash, offset, length);
     }
 
+    /// <summary>
+    /// A download frame's header; <paramref name="length"/> is <see cref="Missing"/> for a blob the hub doesn't have.
+    /// </summary>
     public static byte[] DownloadHeader(string hash, long length)
     {
         var header = new byte[DownloadHeaderLength];
@@ -88,6 +94,9 @@ public static class BlobFrames
         return (Encoding.ASCII.GetString(header, 0, HashLength), BinaryPrimitives.ReadInt64LittleEndian(header.AsSpan(HashLength)));
     }
 
+    /// <summary>
+    /// Writes a hash's ASCII; throws when it isn't <see cref="HashLength"/> ASCII characters.
+    /// </summary>
     private static void WriteHash(Span<byte> target, string hash)
     {
         if (hash.Length != HashLength || Encoding.ASCII.GetBytes(hash, target) != HashLength)
@@ -145,6 +154,9 @@ public sealed class LimitedStream(Stream inner, long length) : Stream
         }
     }
 
+    /// <summary>
+    /// Counts <paramref name="read"/> bytes as read; nothing read while bytes were asked for and are left means the stream ended early.
+    /// </summary>
     private int Advance(int read, int asked)
     {
         if (read == 0 && asked > 0 && _left > 0) throw new EndOfStreamException("The stream ended inside a frame.");

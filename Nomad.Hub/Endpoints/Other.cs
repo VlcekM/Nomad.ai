@@ -467,6 +467,9 @@ public static class BlobEndpoints
         return Results.Empty;
     }
 
+    /// <summary>
+    /// Writes one blob's download frame: its bytes, or none when the hub doesn't have it.
+    /// </summary>
     private static async Task WriteFrameAsync(string hash, BlobStore blobs, Stream body, CancellationToken ct)
     {
         FileStream? file = null;
@@ -504,6 +507,9 @@ public static class BlobEndpoints
         return Results.Ok(new BlobUploadResult(failed));
     }
 
+    /// <summary>
+    /// Stores one frame's blob; false when its base is gone or its bytes don't match its hash.
+    /// </summary>
     private static async Task<bool> KeepAsync(UploadFrame frame, LimitedStream content, BlobStore blobs, CancellationToken ct)
     {
         if (!BlobStore.IsHash(frame.Hash)) return false;

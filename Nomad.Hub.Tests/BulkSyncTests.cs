@@ -44,10 +44,19 @@ public sealed class BulkSyncTests : IDisposable
     /// </summary>
     private sealed class CountingHandler(HttpMessageHandler inner, bool oldHub) : DelegatingHandler(inner)
     {
+        /// <summary>
+        /// The requests so far, by method and path shape.
+        /// </summary>
         public ConcurrentDictionary<string, int> Counts { get; } = new();
 
+        /// <summary>
+        /// How many requests of one kind were sent.
+        /// </summary>
         public int this[string request] => Counts.GetValueOrDefault(request);
 
+        /// <summary>
+        /// How many requests were sent in all.
+        /// </summary>
         public int Total => Counts.Values.Sum();
 
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
@@ -219,5 +228,64 @@ public sealed class BulkSyncTests : IDisposable
         {
             Assert.Contains("A's own turn", File.ReadAllText(b.Transcript(Id(i))));
         }
+    }
+
+    [Fact]
+    public async Task AnUploadKeepsTheGoodFramesAndSaysWhichItDidNot()
+    {
+        var client = await ClientAsync();
+        var good = Hash("good");
+        var whole = Hash("whole");
+        var files = Path.Combine(_root, "files");
+        Directory.CreateDirectory(files);
+        var wrong = Write(files, "wrong", "not what the hash says");
+        var tail = Write(files, "tail", "le");
+        var right = Write(files, "good", "good");
+
+        // Bytes that don't match their hash, a tail on a base the hub doesn't have, then a good one.
+        var failed = await client.UploadBlobsAsync([
+            new BlobUpload(new UploadFrame(Hash("other"), null, 0, new FileInfo(wrong).Length), wrong, 0),
+            new BlobUpload(new UploadFrame(whole, Hash("who"), 3, 2), tail, 0),
+            new BlobUpload(new UploadFrame(good, null, 0, 4), right, 0),
+        ]);
+
+        Assert.Equal([Hash("other"), whole], failed);
+        Assert.Equal([Hash("other"), whole], await client.MissingBlobsAsync([Hash("other"), whole, good]));
+    }
+
+    [Fact]
+    public async Task AFetchLeavesOutTheBlobsTheHubLacks()
+    {
+        var client = await ClientAsync();
+        var files = Path.Combine(_root, "files");
+        Directory.CreateDirectory(files);
+        var here = Write(files, "here", "here");
+        Assert.Empty((await client.UploadBlobsAsync([new BlobUpload(new UploadFrame(Hash("here"), null, 0, 4), here, 0)]))!);
+
+        var got = new Dictionary<string, string>();
+        var supported = await client.FetchBlobsAsync([Hash("gone"), Hash("here")], async (hash, content, ct) =>
+        {
+            using var reader = new StreamReader(content);
+            got[hash] = await reader.ReadToEndAsync(ct);
+        });
+
+        Assert.True(supported);
+        Assert.Equal(new Dictionary<string, string> { [Hash("here")] = "here" }, got);
+    }
+
+    private async Task<HubClient> ClientAsync()
+    {
+        var http = await _hub.EnrollAsync("A");
+        return new HubClient(_hub.Server.BaseAddress, http.DefaultRequestHeaders.Authorization!.Parameter!, _hub.Server.CreateHandler());
+    }
+
+    private static string Hash(string text) =>
+        Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(text)));
+
+    private static string Write(string folder, string name, string text)
+    {
+        var path = Path.Combine(folder, name);
+        File.WriteAllText(path, text);
+        return path;
     }
 }
