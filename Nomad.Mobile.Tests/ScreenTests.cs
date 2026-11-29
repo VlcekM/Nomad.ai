@@ -160,6 +160,8 @@ public sealed class ScreenTests
     [MemberData(nameof(Themes))]
     public async Task Chat_screen_with_attachments(string themeName)
     {
+        // Sizes follow the phone's culture ("1,2 MB" in Czech): the expected text is the invariant one.
+        System.Globalization.CultureInfo.CurrentCulture = System.Globalization.CultureInfo.InvariantCulture;
         var theme = Theme(themeName);
         var (main, hub) = await SignedInAsync();
         hub.Pages["d1"] = Samples.Page();
