@@ -133,6 +133,17 @@ internal sealed partial class AntigravityBackgroundWork : IDisposable
     private int _pendingPostTurnToolWakeups;
 
     /// <summary>
+    /// In-turn tracking: whether a <c>session/prompt</c> turn is currently running.
+    /// </summary>
+    private bool _inTurn;
+
+    /// <summary>
+    /// In-turn tracking: UUID of the user prompt currently running, so live hook context attaches to the right message
+    /// even across mid-turn steering.
+    /// </summary>
+    private string? _currentPromptUuid;
+
+    /// <summary>
     /// In-turn tracking: whether the current model step emitted visible output (text or thought).
     /// </summary>
     private bool _turnHadModelOutput;
@@ -232,15 +243,20 @@ internal sealed partial class AntigravityBackgroundWork : IDisposable
     }
 
     /// <summary>
+    /// Resolves Antigravity's <c>transcript.jsonl</c> path for a valid session identifier.
+    /// </summary>
+    internal static string? TranscriptPathFor(string sessionId) =>
+        AntigravityFiles.IsId(sessionId)
+            ? Path.Combine(AntigravityFiles.DefaultHome, "brain", sessionId, ".system_generated", "logs", "transcript.jsonl")
+            : null;
+
+    /// <summary>
     /// Binds this tracker to the live Antigravity session's <c>transcript.jsonl</c>, starting from the current end of the file
     /// so resumed sessions never replay older entries.
     /// </summary>
     public void AttachSession(string sessionId, string? transcriptPath = null)
     {
-        var path = transcriptPath
-            ?? (AntigravityFiles.IsId(sessionId)
-                ? Path.Combine(AntigravityFiles.DefaultHome, "brain", sessionId, ".system_generated", "logs", "transcript.jsonl")
-                : null);
+        var path = transcriptPath ?? TranscriptPathFor(sessionId);
         if (string.IsNullOrWhiteSpace(path)) return;
 
         long initialOffset = 0;
@@ -268,16 +284,34 @@ internal sealed partial class AntigravityBackgroundWork : IDisposable
     /// <summary>
     /// Resets per-prompt wake-up tracking when a new <c>session/prompt</c> starts.
     /// </summary>
-    public void BeginTurn()
+    public void BeginTurn(string? promptUuid = null)
     {
         lock (_gate)
         {
+            _inTurn = true;
+            _currentPromptUuid = promptUuid;
             _turnHadModelOutput = false;
             _awaitingWakeupInTurn = false;
             _inTurnWakeup = false;
             _pendingToolWakeups = 0;
             _pendingPostTurnToolWakeups = 0;
+            UpdateTranscriptPollLocked();
         }
+    }
+
+    /// <summary>
+    /// Flushes any already-written hook lines under the previous prompt before switching attribution to a steered prompt.
+    /// </summary>
+    public void SteerTurn(string? promptUuid)
+    {
+        List<AgentEvent> events = [];
+        lock (_gate)
+        {
+            SyncTranscriptLocked(events);
+            _currentPromptUuid = promptUuid;
+        }
+
+        Emit(events);
     }
 
     /// <summary>
@@ -296,9 +330,12 @@ internal sealed partial class AntigravityBackgroundWork : IDisposable
                 _inTurnWakeup = false;
             }
 
+            _inTurn = false;
+            _currentPromptUuid = null;
             _turnHadModelOutput = false;
             _awaitingWakeupInTurn = false;
             _pendingToolWakeups = 0;
+            UpdateTranscriptPollLocked();
         }
 
         Emit(events);
@@ -872,11 +909,68 @@ internal sealed partial class AntigravityBackgroundWork : IDisposable
     }
 
     /// <summary>
-    /// Processes a <c>SYSTEM_MESSAGE</c> entry from <c>transcript.jsonl</c> (subagent reply, task completion, or restart notice).
+    /// Extracts the body of a hook-injected <c>SYSTEM_MESSAGE</c> entry from <c>transcript.jsonl</c>. Only matches when the hook
+    /// banner starts the <c>&lt;SYSTEM_MESSAGE&gt;</c> body, so command or subagent output quoting that phrase is never mistaken for
+    /// a hook injection.
+    /// </summary>
+    internal static bool TryExtractHookContext(string content, out string text)
+    {
+        text = HookTextAfterBanner(SystemMessageBody(content));
+        return text.Length > 0;
+    }
+
+    /// <summary>
+    /// Returns the text inside a transcript entry's <c>&lt;SYSTEM_MESSAGE&gt;</c> tags (the whole content when it has none),
+    /// trimmed at the start.
+    /// </summary>
+    private static string SystemMessageBody(string content)
+    {
+        const string openTag = "<SYSTEM_MESSAGE>";
+        const string closeTag = "</SYSTEM_MESSAGE>";
+
+        // Antigravity's boilerplate preamble may mention "<SYSTEM_MESSAGE>" before the actual opening tag on its own line.
+        var tagIdx = content.IndexOf(openTag, StringComparison.Ordinal);
+        var lineOpenIdx = content.IndexOf("\n" + openTag, StringComparison.Ordinal);
+        if (lineOpenIdx >= 0) tagIdx = lineOpenIdx + 1;
+
+        var inner = tagIdx >= 0 ? content[(tagIdx + openTag.Length)..] : content;
+        var closeIdx = inner.LastIndexOf(closeTag, StringComparison.Ordinal);
+        if (closeIdx >= 0) inner = inner[..closeIdx];
+
+        return inner.TrimStart();
+    }
+
+    /// <summary>
+    /// Returns what a hook added after the banner that opens a <c>SYSTEM_MESSAGE</c> body ("The following system message was
+    /// injected by a … hook:"), or an empty string when the body doesn't open with that banner.
+    /// </summary>
+    private static string HookTextAfterBanner(string body)
+    {
+        const string prefix = "The following system message was injected by a ";
+        const string hookMarker = "hook:";
+        if (!body.StartsWith(prefix, StringComparison.Ordinal)) return "";
+
+        var lineEnd = body.IndexOfAny(['\r', '\n']);
+        var bannerLine = lineEnd >= 0 ? body[..lineEnd] : body;
+        var markerIdx = bannerLine.IndexOf(hookMarker, prefix.Length, StringComparison.Ordinal);
+        if (markerIdx < 0) return "";
+
+        return body[(markerIdx + hookMarker.Length)..].Trim();
+    }
+
+    /// <summary>
+    /// Processes a <c>SYSTEM_MESSAGE</c> entry from <c>transcript.jsonl</c> (hook injection, subagent reply, task completion, or
+    /// restart notice).
     /// </summary>
     private void ApplySystemMessageLocked(string content, List<AgentEvent> events)
     {
         var matches = SystemMessageHeaderPattern().Matches(content);
+
+        if (matches.Count == 0 && TryExtractHookContext(content, out var hookText))
+        {
+            events.Add(new HookContextEvent(hookText, _currentPromptUuid));
+            return;
+        }
         for (var i = 0; i < matches.Count; i++)
         {
             var match = matches[i];
@@ -1439,8 +1533,13 @@ internal sealed partial class AntigravityBackgroundWork : IDisposable
 
     private void UpdateTranscriptPollLocked()
     {
-        var active = _transcriptPath is not null
-            && (_children.Count > 0 || _awaitedWork.Count > 0 || _openCommands.Count > 0 || _openTimers.Count > 0 || _openSubagents.Count > 0);
+        var hasWork = _inTurn
+            || _children.Count > 0
+            || _awaitedWork.Count > 0
+            || _openCommands.Count > 0
+            || _openTimers.Count > 0
+            || _openSubagents.Count > 0;
+        var active = _transcriptPath is not null && hasWork;
         _transcriptPoll.Change(
             active ? TranscriptPollInterval : Timeout.InfiniteTimeSpan,
             active ? TranscriptPollInterval : Timeout.InfiniteTimeSpan);

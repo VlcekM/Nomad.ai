@@ -354,7 +354,7 @@ public sealed class AntigravityBackend : IAgentBackend, ISteerableBackend
         if (Interlocked.CompareExchange(ref _turn, turn, null) is not null)
             throw new InvalidOperationException("Antigravity is already working on a prompt.");
 
-        _background.BeginTurn();
+        _background.BeginTurn(uuid);
         var start = Stopwatch.GetTimestamp();
         Raise(new TurnStartedEvent(text));
         Task<JsonElement> pendingReply;
@@ -400,6 +400,7 @@ public sealed class AntigravityBackend : IAgentBackend, ISteerableBackend
         {
             if (!IsPromptRunning) throw new InvalidOperationException("Antigravity is not working on a prompt.");
 
+            _background.SteerTurn(uuid);
             var parameters = SessionParameters();
             parameters["prompt"] = PromptContent(text, images);
             var pendingReply = await connection.StartCallAsync("session/prompt", parameters, cancellationToken).ConfigureAwait(false);
