@@ -3,6 +3,10 @@
 Released with tags `v<version>` by `.github/workflows/release.yml`, which needs a non-empty `## v<version>` section here.
 Newest first: the newest heading is also the version of local builds (`Directory.Build.props`).
 
+## v3.2.3
+
+- Desktop: new setting (Settings › Agents) to make Ctrl+Enter and Ctrl+click on Send queue a message while the agent works, instead of stopping it and sending at once.
+
 ## v3.2.2
 
 - Desktop: faster window resize layout by budgeting offscreen transcript re-wrapping, debouncing background height measurement during active resize, and caching inline-code pill layout.
