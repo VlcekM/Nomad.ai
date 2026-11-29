@@ -3,6 +3,10 @@
 Released with tags `v<version>` by `.github/workflows/release.yml`, which needs a non-empty `## v<version>` section here.
 Newest first: the newest heading is also the version of local builds (`Directory.Build.props`).
 
+## v3.2.5
+
+- Nomad Hub: chats now sync in bulk, many to a request each way, instead of one by one, so syncing many chats is much faster (needs the updated hub; an older hub still syncs one by one).
+
 ## v3.2.4
 
 - Desktop: sharpened the app icon (pixel-snapped horizontal edges, clean doorway cutout, wider tent gap below 48 px) and published all icon sizes to X11 `_NET_WM_ICON` on Linux.
