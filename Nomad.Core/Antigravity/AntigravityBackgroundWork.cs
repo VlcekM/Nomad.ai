@@ -281,6 +281,15 @@ internal sealed partial class AntigravityBackgroundWork : IDisposable
         }
     }
 
+    /// <summary>The live session's <c>transcript.jsonl</c>, once attached.</summary>
+    public string? TranscriptPath
+    {
+        get
+        {
+            lock (_gate) return _transcriptPath;
+        }
+    }
+
     /// <summary>
     /// Resets per-prompt wake-up tracking when a new <c>session/prompt</c> starts.
     /// </summary>

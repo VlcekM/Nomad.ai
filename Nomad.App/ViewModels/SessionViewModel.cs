@@ -9,6 +9,8 @@ using Nomad.Core.Git;
 using Nomad.Core.Hub;
 using Nomad.Core.OpenCode;
 using Nomad.Core.Sessions;
+using Nomad.Core.Settings;
+using Nomad.Core.Text;
 
 namespace Nomad.App.ViewModels;
 
@@ -4426,7 +4428,8 @@ public sealed partial class SessionViewModel : ObservableObject
 
                 break;
 
-            case TurnStartedEvent:
+            case TurnStartedEvent started:
+                _turnPrompt = started.Prompt;
                 _stopRequested = false;
                 RefreshSteerHints();
                 IsTurnRunning = true;
@@ -4435,6 +4438,7 @@ public sealed partial class SessionViewModel : ObservableObject
                 break;
 
             case TurnResumedEvent:
+                _turnPrompt = null; // Claude Code went on by itself: a background task's notice.
                 _stopRequested = false;
                 RefreshSteerHints();
                 IsTurnRunning = true;
@@ -4510,6 +4514,11 @@ public sealed partial class SessionViewModel : ObservableObject
 
             case ContextUsageEvent usage:
                 SetContext(usage.Tokens);
+                break;
+
+            case ContextCompactedEvent:
+                ContextTokens = 0;
+                ContextFraction = 0;
                 break;
 
             case RemoteControlStateEvent bridge:
@@ -5312,6 +5321,7 @@ public sealed partial class SessionViewModel : ObservableObject
             }
         }
 
+        EndedOwnCompact = _compactingAtTurnEnd;
         _main.OnTurnCompleted(this);
 
         // Claude may have edited, committed or switched branches: the git chip and the panel's git state are stale.
@@ -5326,6 +5336,71 @@ public sealed partial class SessionViewModel : ObservableObject
         {
             Dispatcher.UIThread.Post(() => _ = SendQueuedAsync());
         }
+        else if (CompactsAtTurnEnd(result))
+        {
+            Dispatcher.UIThread.Post(() => _ = CompactAtTurnEndAsync());
+        }
+    }
+
+    // The prompt that started the running turn; null for a turn Claude Code started by itself.
+    private string? _turnPrompt;
+
+    // The running turn is the /compact this chat sent at a turn's end, so its own end sends none.
+    private bool _compactingAtTurnEnd;
+
+    /// <summary>The turn just ended was the /compact sent at a turn's end: the turn before it already called for attention.</summary>
+    internal bool EndedOwnCompact { get; private set; }
+
+    /// <summary>
+    /// Whether the turn just ended calls for /compact now (Settings › Compact at the end of a turn): a Claude Code, Codex or
+    /// Antigravity turn that
+    /// finished normally after a prompt of the user's (not a background task's notice, another chat's message or a slash
+    /// command), with nothing queued or waiting and the context at or above the setting's size.
+    /// </summary>
+    private bool CompactsAtTurnEnd(TurnResult result)
+    {
+        var prompt = _turnPrompt;
+        var wasCompact = _compactingAtTurnEnd;
+        _turnPrompt = null;
+        _compactingAtTurnEnd = false;
+        var settings = _main.Settings;
+        // A chat watched from another PC is compacted by the PC that runs it, never by the one watching.
+        return settings.CompactAtTurnEnd && CompactSize(settings) is { } size && !IsRelayViewer && !IsPhoneSession && !wasCompact && !result.Interrupted && !result.IsError
+               && Queued.Count == 0 && PendingPermission is null && _pendingFolderMove is null
+               && ContextTokens >= size && prompt is { } text && IsUsersOwnPrompt(text);
+    }
+
+    /// <summary>This chat's agent's size for Compact at the end of a turn; null for an agent it doesn't cover.</summary>
+    private int? CompactSize(NomadSettings settings) =>
+        (IsClaudeCode ? settings.CompactAtTurnEndTokens
+            : IsCodex ? settings.CompactAtTurnEndCodexTokens
+            : IsAntigravity ? settings.CompactAtTurnEndAntigravityTokens
+            : (int?)null) is { } tokens
+            ? Math.Clamp(tokens, NomadSettings.MinCompactAtTurnEndTokens, NomadSettings.MaxCompactAtTurnEndTokens)
+            : null;
+
+    /// <summary>
+    /// A prompt the user wrote, as opposed to a slash command, a background task's notice or another chat's message. An empty
+    /// one is the user's too: a prompt of images alone.
+    /// </summary>
+    internal static bool IsUsersOwnPrompt(string prompt)
+    {
+        var text = prompt.TrimStart();
+        return !text.StartsWith('/') && !text.StartsWith("<task-notification>", StringComparison.Ordinal)
+               && ChatOrigins.Parse(text) is null && !text.StartsWith("Message from another chat", StringComparison.Ordinal);
+    }
+
+    private async Task CompactAtTurnEndAsync()
+    {
+        // Something may have come in since the turn ended: a prompt typed or queued goes first, and this waits for the next end.
+        if (IsTurnRunning || Queued.Count > 0 || CompactSize(_main.Settings) is null)
+        {
+            return;
+        }
+
+        _compactingAtTurnEnd = true;
+        Items.Add(new NoticeItem($"Compacting at the end of the turn: {Format.Tokens(ContextTokens)} in context"));
+        await SendPromptAsync("/compact");
     }
 
     private string? _pendingFolderMove;

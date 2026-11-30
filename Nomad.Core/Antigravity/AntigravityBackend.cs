@@ -226,6 +226,7 @@ public sealed class AntigravityBackend : IAgentBackend, ISteerableBackend
         SessionId = options.ResumeSessionId ?? CodexJson.Str(session, "sessionId")
             ?? throw new InvalidOperationException("Antigravity did not return a session ID.");
         _background.AttachSession(SessionId);
+        RaiseContext();
 
         var model = ModelOption(session);
         _modelOption = CodexJson.Str(model, "id");
@@ -468,12 +469,27 @@ public sealed class AntigravityBackend : IAgentBackend, ISteerableBackend
             Volatile.Write(ref _latestReply, null);
             if (gateHeld) _steerGate.Release();
             _background.EndTurn(promote: !result.Interrupted && !result.IsError);
+            RaiseContext();
 
             Raise(new TurnCompletedEvent(result with { DurationMs = (long)Stopwatch.GetElapsedTime(start).TotalMilliseconds }));
             if (_promptSuggestions && !result.Interrupted && !result.IsError && turn.Suggestion is { Length: > 0 } suggestion)
             {
                 Raise(new PromptSuggestionEvent(suggestion));
             }
+        }
+    }
+
+    /// <summary>The chat's context size from its transcript, for the status ring and Compact at the end of a turn.</summary>
+    private void RaiseContext()
+    {
+        switch (AntigravityContext.Read(_background.TranscriptPath))
+        {
+            case { Compacted: true }:
+                Raise(new ContextCompactedEvent());
+                break;
+            case { Tokens: > 0 } reading:
+                Raise(new ContextUsageEvent(reading.Tokens));
+                break;
         }
     }
 
