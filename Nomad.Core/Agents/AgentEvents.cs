@@ -173,6 +173,11 @@ public sealed record HookContextEvent(string Text, string? PromptUuid = null) : 
 /// <summary>The context in use changed mid-turn: a new call of the main conversation, or a compaction.</summary>
 public sealed record ContextUsageEvent(long Tokens) : AgentEvent;
 
+/// <summary>
+/// The context was compacted and its new size is not known yet (Antigravity reports it only with the next reply).
+/// </summary>
+public sealed record ContextCompactedEvent : AgentEvent;
+
 public sealed record TurnCompletedEvent(TurnResult Result) : AgentEvent;
 
 /// <summary>A problem outside the normal turn flow (failed write, unsupported request, …).</summary>

@@ -201,6 +201,8 @@ public static class Catalog
         _ when CodexCatalog.IsCodexModel(model) => 272_000,
         _ when model.Contains("[1m]", StringComparison.OrdinalIgnoreCase) => 1_000_000,
         _ when model.StartsWith("claude-opus-5", StringComparison.OrdinalIgnoreCase) => 500_000,
+        // Antigravity compacts a Gemini chat by itself at about this size, so the ring is full where that happens.
+        _ when model.StartsWith("gemini-", StringComparison.OrdinalIgnoreCase) => 512_000,
         _ => 200_000,
     };
 

@@ -428,6 +428,45 @@
                   <TextBlock Text="hours" Classes="rowhint" VerticalAlignment="Center" />
                 </StackPanel>
               </Grid>
+              <Border Classes="rowline" />
+
+              <Grid Classes="row" ColumnDefinitions="*,Auto">
+                <StackPanel VerticalAlignment="Center" Margin="0,12">
+                  <TextBlock Text="Compact at the end of a turn" Classes="rowlabel" />
+                  <TextBlock Text="When a Claude Code, Codex or Antigravity turn ends with the context at or above that agent's size below, send /compact before the next prompt, so compaction doesn't land in the middle of the next turn. Not after a background task's notice, a message from another chat, a stopped or failed turn, or with prompts queued. The agent's own limit still applies within a long turn."
+                             Classes="rowhint" />
+                </StackPanel>
+                <Button Grid.Column="1"
+                        Theme="{StaticResource FlatButton}"
+                        Padding="6"
+                        VerticalAlignment="Center"
+                        Command="{Binding ToggleCompactAtTurnEndCommand}">
+                  <Border Classes="switch large" Classes.on="{Binding CompactAtTurnEnd}">
+                    <Ellipse />
+                  </Border>
+                </Button>
+              </Grid>
+              <Border Classes="rowline" />
+
+              <StackPanel Classes="row" Margin="0,12" IsEnabled="{Binding CompactAtTurnEnd}">
+                <TextBlock Text="Compact from" Classes="rowlabel" />
+                <TextBlock Text="Context size, in thousands of tokens, from which a finished turn is followed by /compact, for each agent (50 to 2,000). Antigravity compacts a Gemini chat by itself at about 512 thousand." Classes="rowhint" />
+                <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,8,0,0">
+                  <TextBlock Text="Claude Code" Classes="rowhint" VerticalAlignment="Center" />
+                  <Border Classes="field" Width="64">
+                    <TextBox Theme="{StaticResource BareTextBox}" Text="{Binding CompactAtTurnEndThousandsText}" Watermark="380" TextAlignment="Right" FontSize="{DynamicResource UiFontSize}" />
+                  </Border>
+                  <TextBlock Text="Codex" Classes="rowhint" VerticalAlignment="Center" Margin="12,0,0,0" />
+                  <Border Classes="field" Width="64">
+                    <TextBox Theme="{StaticResource BareTextBox}" Text="{Binding CompactAtTurnEndCodexThousandsText}" Watermark="220" TextAlignment="Right" FontSize="{DynamicResource UiFontSize}" />
+                  </Border>
+                  <TextBlock Text="Antigravity" Classes="rowhint" VerticalAlignment="Center" Margin="12,0,0,0" />
+                  <Border Classes="field" Width="64">
+                    <TextBox Theme="{StaticResource BareTextBox}" Text="{Binding CompactAtTurnEndAntigravityThousandsText}" Watermark="380" TextAlignment="Right" FontSize="{DynamicResource UiFontSize}" />
+                  </Border>
+                  <TextBlock Text="thousand" Classes="rowhint" VerticalAlignment="Center" />
+                </StackPanel>
+              </StackPanel>
 
               <TextBlock Classes="rowhint" Margin="0,28,0,0" FontSize="{DynamicResource UiFontSizeSmall}">
                 <Run Text="Settings are saved to" />

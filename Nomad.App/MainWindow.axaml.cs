@@ -53,7 +53,7 @@ public partial class MainWindow : Window
         // A session done or waiting while the window is in the background: a notification and/or a flashing taskbar button.
         vm.TurnCompleted += session =>
         {
-            if (session.Queued.Count == 0)
+            if (session.Queued.Count == 0 && !session.EndedOwnCompact)
             {
                 var reply = session.Items.OfType<AssistantTextItem>().LastOrDefault()?.Text;
                 CallForAttention(session, string.IsNullOrWhiteSpace(reply) ? "Finished" : Nomad.Core.Sessions.SessionTitles.Shorten(reply, 140));

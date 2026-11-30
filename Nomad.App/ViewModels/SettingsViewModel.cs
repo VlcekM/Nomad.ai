@@ -114,6 +114,10 @@ public sealed partial class SettingsViewModel : ObservableObject
         AutoUpdate = s.AutoUpdate;
         AutoArchive = s.AutoArchive;
         SleepIdle = s.SleepIdleSessions;
+        CompactAtTurnEnd = s.CompactAtTurnEnd;
+        CompactAtTurnEndThousandsText = Thousands(s.CompactAtTurnEndTokens);
+        CompactAtTurnEndCodexThousandsText = Thousands(s.CompactAtTurnEndCodexTokens);
+        CompactAtTurnEndAntigravityThousandsText = Thousands(s.CompactAtTurnEndAntigravityTokens);
         SleepAfterHoursText = Math.Clamp(s.SleepAfterHours, 1, NomadSettings.MaxSleepAfterHours).ToString(System.Globalization.CultureInfo.InvariantCulture);
         RememberWindowPlacement = s.RememberWindowPlacement;
         CloseToTray = s.CloseToTray;
@@ -929,6 +933,75 @@ public sealed partial class SettingsViewModel : ObservableObject
     }
 
     private Avalonia.Threading.DispatcherTimer? _sleepDelay;
+
+    /// <summary>
+    /// Whether a Claude Code, Codex or Antigravity chat is compacted at the end of a turn once its context reaches its agent's size.
+    /// </summary>
+    [ObservableProperty]
+    public partial bool CompactAtTurnEnd { get; set; }
+
+    /// <summary>
+    /// The Claude Code size in thousands of tokens, as typed: saved while it is in range, so typing "380" passes "3" harmlessly.
+    /// </summary>
+    [ObservableProperty]
+    public partial string CompactAtTurnEndThousandsText { get; set; } = "380";
+
+    /// <summary>
+    /// The Codex size, as typed.
+    /// </summary>
+    [ObservableProperty]
+    public partial string CompactAtTurnEndCodexThousandsText { get; set; } = "220";
+
+    /// <summary>
+    /// The Antigravity size, as typed.
+    /// </summary>
+    [ObservableProperty]
+    public partial string CompactAtTurnEndAntigravityThousandsText { get; set; } = "380";
+
+    /// <summary>
+    /// Turns Compact at the end of a turn on or off.
+    /// </summary>
+    [RelayCommand]
+    private void ToggleCompactAtTurnEnd() => CompactAtTurnEnd = !CompactAtTurnEnd;
+
+    partial void OnCompactAtTurnEndChanged(bool value) => Apply(s => s.CompactAtTurnEnd = value, appearance: false);
+
+    partial void OnCompactAtTurnEndThousandsTextChanged(string value)
+    {
+        if (CompactTokens(value) is { } tokens) Apply(s => s.CompactAtTurnEndTokens = tokens, appearance: false);
+    }
+
+    partial void OnCompactAtTurnEndCodexThousandsTextChanged(string value)
+    {
+        if (CompactTokens(value) is { } tokens) Apply(s => s.CompactAtTurnEndCodexTokens = tokens, appearance: false);
+    }
+
+    partial void OnCompactAtTurnEndAntigravityThousandsTextChanged(string value)
+    {
+        if (CompactTokens(value) is { } tokens) Apply(s => s.CompactAtTurnEndAntigravityTokens = tokens, appearance: false);
+    }
+
+    /// <summary>
+    /// A saved size, held to its range, in thousands as the field shows it.
+    /// </summary>
+    private static string Thousands(int tokens)
+    {
+        var size = Math.Clamp(tokens, NomadSettings.MinCompactAtTurnEndTokens, NomadSettings.MaxCompactAtTurnEndTokens);
+        return (size / 1000).ToString(System.Globalization.CultureInfo.InvariantCulture);
+    }
+
+    /// <summary>
+    /// A typed size in thousands, as tokens, while it is in range.
+    /// </summary>
+    private static int? CompactTokens(string value)
+    {
+        var culture = System.Globalization.CultureInfo.InvariantCulture;
+        if (!int.TryParse(value.Trim(), System.Globalization.NumberStyles.Integer, culture, out var thousands)) return null;
+
+        var tokens = thousands * 1000L;
+        var inRange = tokens >= NomadSettings.MinCompactAtTurnEndTokens && tokens <= NomadSettings.MaxCompactAtTurnEndTokens;
+        return inRange ? (int)tokens : null;
+    }
 
     partial void OnAutoArchiveChanged(bool value)
     {

@@ -275,6 +275,37 @@ public sealed class NomadSettings
     public const int MaxSleepAfterHours = 8760;
 
     /// <summary>
+    /// A Claude Code, Codex or Antigravity chat whose context has reached its agent's size below is compacted when a turn ends,
+    /// rather than mid-turn when the agent reaches its own limit; off by default.
+    /// </summary>
+    public bool CompactAtTurnEnd { get; set; }
+
+    /// <summary>
+    /// The context size, in tokens, from which a finished Claude Code turn is followed by /compact.
+    /// </summary>
+    public int CompactAtTurnEndTokens { get; set; } = 380_000;
+
+    /// <summary>
+    /// The same for Codex, whose models have smaller windows (272,000 for most).
+    /// </summary>
+    public int CompactAtTurnEndCodexTokens { get; set; } = 220_000;
+
+    /// <summary>
+    /// The same for Antigravity, which compacts a Gemini chat by itself at about 512,000.
+    /// </summary>
+    public int CompactAtTurnEndAntigravityTokens { get; set; } = 380_000;
+
+    /// <summary>
+    /// The smallest size Compact at the end of a turn is held to, for every agent.
+    /// </summary>
+    public const int MinCompactAtTurnEndTokens = 50_000;
+
+    /// <summary>
+    /// The largest size Compact at the end of a turn is held to, for every agent.
+    /// </summary>
+    public const int MaxCompactAtTurnEndTokens = 2_000_000;
+
+    /// <summary>
     /// Session id → when it was unarchived by hand: that counts as touching it, so auto-archive waits again from
     /// then. Dropped once the session is archived again.
     /// </summary>
