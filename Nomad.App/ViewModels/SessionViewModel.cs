@@ -1885,13 +1885,13 @@ public sealed partial class SessionViewModel : ObservableObject
                 task.TaskId = started.TaskId;
             }
         }
-        else if (started.TaskType == "local_bash" && started.IsBackground && !IsClaudeCode
+        else if (started.IsBackground && started.TaskType is "local_bash" or "monitor"
             && _calls.TryGetValue(call, out var toolCall) && toolCall.IsRunning)
         {
             StartBackgroundTask(call, toolCall.Name, toolCall.Input, isForeground: false, taskId: started.TaskId);
             if (_backgroundTaskById.TryGetValue(call, out var created))
             {
-                created.MarkBackground(started.TaskId, completesOnResult: true);
+                created.MarkBackground(started.TaskId, completesOnResult: !IsClaudeCode);
             }
         }
         else if (started.TaskType == "local_agent")
@@ -1957,9 +1957,18 @@ public sealed partial class SessionViewModel : ObservableObject
             return;
         }
 
+        // An interim Monitor event wakes the model while the watch stays armed; terminal notifications carry a status
+        // (or arrive as a replayed <task-notification> whose <event> begins with "[Monitor expired").
+        if (ended.Status is null && ended.Summary is { } monitorSummary
+            && monitorSummary.StartsWith("Monitor event:", StringComparison.Ordinal)
+            && BackgroundTaskOf(ended.ToolUseId, ended.TaskId) is { ToolName: "Monitor", IsRunning: true })
+        {
+            return;
+        }
+
         // A killed command's summary is only its description.
         var summary = ended.Status is "killed" or "stopped" && BackgroundTaskOf(ended.ToolUseId, ended.TaskId) is { } command
-            ? $"Background command \"{command.Description}\" was stopped"
+            ? $"{(command.ToolName == "Monitor" ? "Monitor" : "Background command")} \"{command.Description}\" was stopped"
             : ended.Summary ?? "Background task finished";
         FinishTask(ended.ToolUseId, ended.TaskId, ended.Status, summary);
     }
@@ -4473,7 +4482,10 @@ public sealed partial class SessionViewModel : ObservableObject
                 // A background task's end, which the CLI hands to Claude in the user's place: a notice, not a prompt.
                 if (TaskNotification.TryParse(remote.Text, out var summary))
                 {
-                    FinishTask(TaskNotification.ToolUseId(remote.Text), TaskNotification.TaskId(remote.Text), TaskNotification.Status(remote.Text), summary);
+                    if (!TaskNotification.IsInterimMonitorEvent(remote.Text))
+                    {
+                        FinishTask(TaskNotification.ToolUseId(remote.Text), TaskNotification.TaskId(remote.Text), TaskNotification.Status(remote.Text), summary);
+                    }
                 }
                 else
                 {
@@ -4606,8 +4618,9 @@ public sealed partial class SessionViewModel : ObservableObject
                 {
                     StartSubagent(call.ToolUseId, call.Input, call.IsSubagentLaunch);
                 }
-                else if (call.Input.ValueKind == System.Text.Json.JsonValueKind.Object
-                    && call.Input.TryGetProperty("run_in_background", out var bg) && bg.ValueKind == System.Text.Json.JsonValueKind.True)
+                else if (call.Name == "Monitor"
+                    || (call.Input.ValueKind == System.Text.Json.JsonValueKind.Object
+                        && call.Input.TryGetProperty("run_in_background", out var bg) && bg.ValueKind == System.Text.Json.JsonValueKind.True))
                 {
                     StartBackgroundTask(call.ToolUseId, call.Name, call.Input);
                 }

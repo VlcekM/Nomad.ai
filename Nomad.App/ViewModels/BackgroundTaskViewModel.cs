@@ -122,9 +122,9 @@ public sealed partial class BackgroundTaskViewModel : ObservableObject
             return;
         }
 
-        // "Background command "Build" completed (exit code 0)": the row already names it.
+        // "Background command "Build" completed (exit code 0)" or "Monitor "Build" stream ended": the row already names it.
         var said = summary?.Trim() ?? "";
-        var prefix = $"Background command \"{Description}\" ";
+        var prefix = ToolName == "Monitor" ? $"Monitor \"{Description}\" " : $"Background command \"{Description}\" ";
         if (said.StartsWith(prefix, StringComparison.Ordinal) && said.Length > prefix.Length)
         {
             said = char.ToUpperInvariant(said[prefix.Length]) + said[(prefix.Length + 1)..];

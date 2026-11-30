@@ -642,13 +642,14 @@ public sealed class ClaudeCodeBackend : IAgentBackend, ISteerableBackend
                 Raise(new WorkflowStartedEvent(system.TaskId, system.ToolUseId, system.WorkflowName, system.Description, system.Prompt));
                 break;
             case "task_started" when system.TaskId is not null:
-                if (system.IsBackgrounded == false)
+                var isMonitor = string.Equals(system.TaskType, "monitor", StringComparison.OrdinalIgnoreCase);
+                if (system.IsBackgrounded == false && !isMonitor)
                 {
                     _foregroundTasks.TryAdd(system.TaskId, 0);
                 }
 
                 Raise(new TaskStartedEvent(system.TaskId, system.ToolUseId, system.TaskType, system.Description, system.SubagentType, system.Prompt,
-                    IsBackground: system.IsBackgrounded != false));
+                    IsBackground: isMonitor || system.IsBackgrounded != false));
                 break;
             case "task_progress" when system.TaskId is not null && system.WorkflowProgress is { ValueKind: JsonValueKind.Array } or null:
                 // Workflows send progress; so may other tasks, which the app ignores (it knows no run by their id).
