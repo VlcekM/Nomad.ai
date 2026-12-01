@@ -817,7 +817,7 @@
                       ToolTip.Tip="{Binding ToolTip}">
                 <Border.ContextMenu>
                   <ContextMenu>
-                    <MenuItem Header="Open" Click="OnSentFileOpenClick" />
+                    <MenuItem Header="Open in default app" Click="OnSentFileOpenClick" />
                     <MenuItem Header="Show in Explorer" Click="OnSentFileRevealClick" />
                   </ContextMenu>
                 </Border.ContextMenu>
@@ -2762,6 +2762,70 @@
         <TextBlock Text="Images and files go in with your next prompt" Classes="muted" FontSize="{DynamicResource UiFontSizeSmall}" HorizontalAlignment="Center" />
       </StackPanel>
     </Panel>
+
+    <!-- A sent document (Markdown or plain text), read natively inside Nomad. Esc or the back button closes it. -->
+    <Border Name="DocumentPreview"
+            Grid.RowSpan="4"
+            Classes="docpreview"
+            Background="{DynamicResource BgMainBrush}">
+      <Border.Styles>
+        <Style Selector="Border.docpreview">
+          <Setter Property="Opacity" Value="0" />
+          <Setter Property="IsHitTestVisible" Value="False" />
+          <Setter Property="Transitions">
+            <Transitions>
+              <DoubleTransition Property="Opacity" Duration="0:0:0.18" Easing="CubicEaseOut" />
+            </Transitions>
+          </Setter>
+        </Style>
+        <Style Selector="Border.docpreview.open">
+          <Setter Property="Opacity" Value="1" />
+          <Setter Property="IsHitTestVisible" Value="True" />
+        </Style>
+      </Border.Styles>
+      <Grid RowDefinitions="Auto,*">
+        <Grid ColumnDefinitions="Auto,*,Auto" MaxWidth="{DynamicResource ColumnMaxWidth}" Margin="32,10,32,8">
+          <Button Theme="{StaticResource IconButton}" Click="OnCloseDocPreviewClick" ToolTip.Tip="Back to the session (Esc)">
+            <c:Icon Data="{StaticResource IconArrowLeft}" />
+          </Button>
+          <StackPanel Grid.Column="1" Margin="10,0" VerticalAlignment="Center" Spacing="1">
+            <TextBlock Name="DocPreviewName" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}"
+                       FontSize="{DynamicResource UiFontSizeLarge}" TextTrimming="CharacterEllipsis" />
+            <TextBlock Name="DocPreviewMeta" Classes="muted" FontSize="{DynamicResource UiFontSizeSmall}"
+                       TextTrimming="CharacterEllipsis" />
+          </StackPanel>
+          <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+            <Button Name="DocPreviewCopyButton" Theme="{StaticResource LineButton}" Click="OnCopyDocPreviewClick" ToolTip.Tip="Copy text">
+              <StackPanel Orientation="Horizontal" Spacing="5">
+                <c:Icon Size="12" Data="{StaticResource IconCopy}" />
+                <TextBlock Name="DocPreviewCopyText" Text="Copy" FontSize="{DynamicResource UiFontSizeSmall}" />
+              </StackPanel>
+            </Button>
+            <Button Theme="{StaticResource LineButton}" Click="OnOpenDocPreviewExternallyClick" ToolTip.Tip="Open in default app">
+              <StackPanel Orientation="Horizontal" Spacing="5">
+                <c:Icon Size="12" Data="{StaticResource IconExternalLink}" />
+                <TextBlock Text="Open in app" FontSize="{DynamicResource UiFontSizeSmall}" />
+              </StackPanel>
+            </Button>
+            <Button Theme="{StaticResource IconButton}" Click="OnRevealDocPreviewClick" ToolTip.Tip="Show in Explorer">
+              <c:Icon Size="14" Data="{StaticResource IconFolderOpen}" />
+            </Button>
+          </StackPanel>
+        </Grid>
+        <ScrollViewer Name="DocPreviewScroller" Grid.Row="1" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto"
+                      c:SelectionAssist.IsEnabled="True">
+          <StackPanel MaxWidth="{DynamicResource ColumnMaxWidth}" Margin="46,8,42,28" Spacing="12">
+            <md:MarkdownView Name="DocPreviewMarkdown" IsVisible="False" />
+            <SelectableTextBlock Name="DocPreviewText" Classes="mono" IsVisible="False" TextWrapping="Wrap"
+                                 Foreground="{DynamicResource TextPrimaryBrush}" LineHeight="20" />
+            <StackPanel Name="DocPreviewErrorPanel" IsVisible="False" Spacing="10" Margin="0,24,0,0" HorizontalAlignment="Center">
+              <TextBlock Name="DocPreviewError" Classes="muted" TextWrapping="Wrap" TextAlignment="Center" MaxWidth="440" />
+              <Button Theme="{StaticResource LineButton}" Click="OnOpenDocPreviewExternallyClick" HorizontalAlignment="Center" Content="Open in default app" />
+            </StackPanel>
+          </StackPanel>
+        </ScrollViewer>
+      </Grid>
+    </Border>
 
     <!-- An image, big: from a composer thumbnail or a sent prompt. A click or Esc closes it; ← → step through. -->
     <Panel Name="ImagePreview" Grid.RowSpan="4" Background="Transparent" PointerPressed="OnImagePreviewPressed">

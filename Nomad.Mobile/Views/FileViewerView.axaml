@@ -1,0 +1,67 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:Nomad.Mobile.ViewModels"
+             xmlns:md="using:Nomad.Mobile.Markdown"
+             xmlns:c="using:Nomad.App.Controls"
+             x:Class="Nomad.Mobile.Views.FileViewerView"
+             x:DataType="vm:FileViewerViewModel">
+  <UserControl.Styles>
+    <Style Selector="TextBlock.problem">
+      <Setter Property="Foreground" Value="{DynamicResource DangerBrush}" />
+    </Style>
+  </UserControl.Styles>
+
+  <!-- Full-screen built-in viewer over the chat: back closes it; Download saves a copy separately. -->
+  <DockPanel Background="{DynamicResource BgMainBrush}">
+    <Grid DockPanel.Dock="Top" ColumnDefinitions="Auto,*,Auto,Auto" Height="56" Margin="4,0,6,0">
+      <Button Theme="{StaticResource PhoneIconButton}" Command="{Binding CloseCommand}"
+              AutomationProperties.Name="Back to the chat" ToolTip.Tip="Back">
+        <c:Icon Size="18" Data="{StaticResource IconArrowLeft}" />
+      </Button>
+      <StackPanel Grid.Column="1" Margin="4,0,8,0" Spacing="1" VerticalAlignment="Center">
+        <TextBlock Text="{Binding Name}" FontSize="{DynamicResource UiFontSizeLarge}" FontWeight="Medium" TextTrimming="CharacterEllipsis" />
+        <TextBlock Classes="muted small" Text="{Binding Subtitle}" TextTrimming="CharacterEllipsis" />
+      </StackPanel>
+      <Button Grid.Column="2" Theme="{StaticResource PhoneIconButton}" Click="OnCopyClick" IsVisible="{Binding CanCopy}"
+              AutomationProperties.Name="Copy text" ToolTip.Tip="Copy text">
+        <c:Icon Size="17" Data="{StaticResource IconCopy}" />
+      </Button>
+      <Button Grid.Column="3" Theme="{StaticResource PhoneIconButton}" Command="{Binding DownloadCommand}"
+              AutomationProperties.Name="Download file" ToolTip.Tip="Download">
+        <c:Icon Size="18" Data="{StaticResource IconDownload}" />
+      </Button>
+    </Grid>
+
+    <Border DockPanel.Dock="Top" IsVisible="{Binding HasStatus}" Padding="16,6"
+            Background="{DynamicResource BgRaisedBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,1,0,1">
+      <TextBlock Text="{Binding Status}" Classes="muted small" Classes.problem="{Binding StatusIsProblem}" TextWrapping="Wrap" />
+    </Border>
+
+    <Panel>
+      <TextBlock Classes="muted" Text="Loading…" IsVisible="{Binding IsLoading}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+
+      <!-- Markdown document, rendered natively with Nomad's theme. -->
+      <ScrollViewer IsVisible="{Binding IsMarkdown}" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+        <md:MarkdownBlock Markdown="{Binding MarkdownText}" Margin="16,8,16,28" />
+      </ScrollViewer>
+
+      <!-- Plain text or code file, monospaced and scrollable. -->
+      <ScrollViewer IsVisible="{Binding IsText}" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto">
+        <TextBlock Classes="mono" Text="{Binding PlainText}" Margin="16,10,16,28"
+                   Foreground="{DynamicResource TextPrimaryBrush}" LineHeight="20" />
+      </ScrollViewer>
+
+      <!-- Full-screen image, shown directly from memory without downloading. -->
+      <Grid IsVisible="{Binding IsImage}" Background="{DynamicResource BgMainBrush}">
+        <Image Source="{Binding Image}" Stretch="Uniform" StretchDirection="DownOnly" Margin="12"
+               HorizontalAlignment="Center" VerticalAlignment="Center" />
+      </Grid>
+
+      <!-- Fallback when a file is too large or not plain text: Download is right here. -->
+      <StackPanel IsVisible="{Binding HasError}" HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="12" Margin="24" MaxWidth="360">
+        <TextBlock Text="{Binding ErrorText}" Classes="muted" TextWrapping="Wrap" TextAlignment="Center" />
+        <Button Theme="{StaticResource PhonePrimaryButton}" Command="{Binding DownloadCommand}" HorizontalAlignment="Center" Content="Download" />
+      </StackPanel>
+    </Panel>
+  </DockPanel>
+</UserControl>

@@ -1,5 +1,6 @@
-using Avalonia.Input.Platform;
 using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
@@ -32,6 +33,41 @@ public partial class ChatView : UserControl
         InitializeComponent();
         ComposerBar.SizeChanged += (_, _) => CapCardHeight();
         Scroller.ScrollChanged += OnScrollChanged;
+        AddHandler(KeyDownEvent, OnViewKeyDown, RoutingStrategies.Tunnel);
+        if (OperatingSystem.IsBrowser())
+        {
+            Composer.AddHandler(KeyDownEvent, OnBrowserComposerKeyDown, RoutingStrategies.Tunnel);
+        }
+    }
+
+    /// <summary>In the browser app, Enter sends the message and Shift+Enter inserts a new line.</summary>
+    private void OnBrowserComposerKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter && e.KeyModifiers == KeyModifiers.None && _chat is { } chat)
+        {
+            e.Handled = true;
+            if (chat.SendCommand.CanExecute(null))
+            {
+                chat.SendCommand.Execute(null);
+            }
+        }
+    }
+
+    private void OnViewKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Escape && _chat is { } chat)
+        {
+            if (chat.FileViewer is not null)
+            {
+                chat.CloseFileViewer();
+                e.Handled = true;
+            }
+            else if (chat.SettingsPanel is not null)
+            {
+                chat.CloseSettings();
+                e.Handled = true;
+            }
+        }
     }
 
     /// <summary>

@@ -236,6 +236,12 @@ public sealed partial class MainViewModel : ObservableObject
     /// </summary>
     public bool GoBack()
     {
+        if (OpenChat is { FileViewer: not null } viewing)
+        {
+            viewing.CloseFileViewer();
+            return true;
+        }
+
         if (OpenChat is { SettingsPanel: not null } chat)
         {
             chat.CloseSettings();
