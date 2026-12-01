@@ -3,6 +3,11 @@
 Released with tags `v<version>` by `.github/workflows/release.yml`, which needs a non-empty `## v<version>` section here.
 Newest first: the newest heading is also the version of local builds (`Directory.Build.props`).
 
+## v3.2.7
+
+- Desktop: new setting (Settings › General, off by default) to compact at the end of a turn instead of mid-turn, for Claude Code, Codex and Antigravity, once the context reaches a size you set per agent.
+- Antigravity: the status ring now shows how full a Gemini chat's context is.
+
 ## v3.2.6
 
 - Desktop: new Show thinking switch in the chat menu (off by default) writes Claude's thinking out where it happens, as Claude Code's terminal does, instead of folding it into the activity lines; Nomad Mobile follows it.
