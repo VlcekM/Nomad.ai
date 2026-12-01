@@ -494,5 +494,12 @@
       <DataTemplate DataType="vm:ChatSettingsViewModel"><v:ChatSettingsView /></DataTemplate>
     </ContentControl.ContentTemplate>
   </ContentControl>
+
+  <!-- Built-in file viewer (images, Markdown, plain text), over the chat while open. -->
+  <ContentControl Content="{Binding FileViewer}" IsVisible="{Binding FileViewer, Converter={x:Static ObjectConverters.IsNotNull}}">
+    <ContentControl.ContentTemplate>
+      <DataTemplate DataType="vm:FileViewerViewModel"><v:FileViewerView /></DataTemplate>
+    </ContentControl.ContentTemplate>
+  </ContentControl>
   </Panel>
 </UserControl>

@@ -10,6 +10,7 @@ using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Nomad.App.ViewModels;
 using Nomad.Core.Agents;
+using Nomad.Core.Files;
 
 namespace Nomad.App.Views;
 
@@ -211,6 +212,7 @@ public partial class SessionView : UserControl
     {
         base.OnDataContextChanged(e);
         CloseFind(focusComposer: false);
+        CloseDocPreview(focusComposer: false);
         Attach(VisualRoot is not null ? Vm : null);
         _follow = true;
         ScrollDownButton.IsVisible = false;
@@ -1369,9 +1371,17 @@ public partial class SessionView : UserControl
         }
     }
 
-    // A file Claude sent: a click opens it in its default app; right-click also reveals it in Explorer.
+    // A file Claude sent: Markdown and plain-text files open natively inside Nomad; other files open in their default app.
     private void OnSentFileTapped(object? sender, TappedEventArgs e)
     {
+        if ((sender as Control)?.DataContext is Infrastructure.Attachment { Path: { } path }
+            && FilePreview.KindOf(path) is FilePreviewKind.Markdown or FilePreviewKind.Text)
+        {
+            OpenDocPreview(path, FilePreview.KindOf(path));
+            e.Handled = true;
+            return;
+        }
+
         OpenSentFile(sender, reveal: false);
         e.Handled = true;
     }
@@ -1387,6 +1397,11 @@ public partial class SessionView : UserControl
             return;
         }
 
+        OpenFilePath(path, reveal);
+    }
+
+    private static void OpenFilePath(string path, bool reveal)
+    {
         if (reveal)
         {
             Infrastructure.PlatformShell.RevealInFileManager(path);
@@ -1400,6 +1415,115 @@ public partial class SessionView : UserControl
         catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException)
         {
             // Gone, or nothing is registered to open it.
+        }
+    }
+
+    // ------------------------------------------------------------------ document preview
+
+    private string? _docPreviewPath;
+    private string? _docPreviewText;
+    private int _docPreviewGeneration;
+
+    private bool IsDocPreviewOpen => DocumentPreview.Classes.Contains("open");
+
+    private async void OpenDocPreview(string path, FilePreviewKind kind)
+    {
+        var generation = ++_docPreviewGeneration;
+        _docPreviewPath = path;
+        _docPreviewText = null;
+        DocPreviewName.Text = Path.GetFileName(path);
+        DocPreviewMeta.Text = kind == FilePreviewKind.Markdown ? "Markdown" : Path.GetExtension(path).TrimStart('.').ToUpperInvariant() is { Length: > 0 } ext ? ext : "Text";
+        DocPreviewCopyText.Text = "Copy";
+        DocPreviewCopyButton.IsVisible = false;
+        DocPreviewMarkdown.Markdown = "";
+        DocPreviewMarkdown.IsVisible = false;
+        DocPreviewText.Text = "";
+        DocPreviewText.IsVisible = false;
+        DocPreviewErrorPanel.IsVisible = false;
+
+        DocPreviewScroller.Offset = Vector.Zero;
+        DocumentPreview.Classes.Add("open");
+        DocumentPreview.Focusable = true;
+        DocumentPreview.Focus();
+
+        var (ok, text, error) = await Task.Run(() =>
+        {
+            var success = FilePreview.TryReadTextFile(path, out var content, out var err);
+            return (success, content, err);
+        });
+
+        if (generation != _docPreviewGeneration || !IsDocPreviewOpen)
+        {
+            return;
+        }
+
+        if (ok)
+        {
+            _docPreviewText = text;
+            DocPreviewCopyButton.IsVisible = true;
+            if (kind == FilePreviewKind.Markdown)
+            {
+                DocPreviewMarkdown.Markdown = text;
+                DocPreviewMarkdown.IsVisible = true;
+            }
+            else
+            {
+                DocPreviewText.Text = text;
+                DocPreviewText.IsVisible = true;
+            }
+        }
+        else
+        {
+            DocPreviewError.Text = error ?? "Couldn't preview this file.";
+            DocPreviewErrorPanel.IsVisible = true;
+        }
+    }
+
+    private void CloseDocPreview(bool focusComposer = true)
+    {
+        _docPreviewGeneration++;
+        if (!IsDocPreviewOpen)
+        {
+            return;
+        }
+
+        DocumentPreview.Classes.Remove("open");
+        DocumentPreview.Focusable = false;
+        _docPreviewPath = null;
+        _docPreviewText = null;
+        DocPreviewMarkdown.Markdown = "";
+        DocPreviewText.Text = "";
+        if (focusComposer)
+        {
+            FocusComposerSoon();
+        }
+    }
+
+    private void OnCloseDocPreviewClick(object? sender, RoutedEventArgs e) => CloseDocPreview();
+
+    private async void OnCopyDocPreviewClick(object? sender, RoutedEventArgs e)
+    {
+        if (_docPreviewText is { } text && TopLevel.GetTopLevel(this)?.Clipboard is { } clipboard)
+        {
+            await clipboard.SetTextAsync(text);
+            DocPreviewCopyText.Text = "Copied";
+            DispatcherTimer.RunOnce(() => DocPreviewCopyText.Text = "Copy", TimeSpan.FromSeconds(1.5));
+        }
+    }
+
+    private void OnOpenDocPreviewExternallyClick(object? sender, RoutedEventArgs e)
+    {
+        if (_docPreviewPath is { } path)
+        {
+            OpenFilePath(path, reveal: false);
+        }
+    }
+
+    private void OnRevealDocPreviewClick(object? sender, RoutedEventArgs e)
+    {
+        if (_docPreviewPath is { } path)
+        {
+            OpenFilePath(path, reveal: true);
         }
     }
 
@@ -1576,6 +1700,13 @@ public partial class SessionView : UserControl
     {
         if (!IsPreviewOpen)
         {
+            if (e.Key == Key.Escape && IsDocPreviewOpen)
+            {
+                CloseDocPreview();
+                e.Handled = true;
+                return;
+            }
+
             // A subagent's conversation is open: Esc goes back to the session.
             if (e.Key == Key.Escape && Vm is { HasOpenSubagent: true } session)
             {

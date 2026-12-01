@@ -3,6 +3,7 @@ using System.Collections.Specialized;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Nomad.Core.Agents;
+using Nomad.Core.Files;
 using Nomad.Core.Hub;
 using Nomad.Hub.Contracts;
 
@@ -785,6 +786,16 @@ public sealed partial class ChatViewModel : ObservableObject, IClosable
 
     public void CloseSettings() => SettingsPanel = null;
 
+    /// <summary>The built-in file viewer overlay (images, Markdown, plain text); null when closed.</summary>
+    [ObservableProperty]
+    public partial FileViewerViewModel? FileViewer { get; set; }
+
+    public void CloseFileViewer()
+    {
+        FileViewer?.Detach();
+        FileViewer = null;
+    }
+
     /// <summary>Archived from its settings: back to the chats, where it no longer shows once the PC's list updates.</summary>
     public void LeaveAfterArchive() => _main.GoBack();
 
@@ -797,6 +808,7 @@ public sealed partial class ChatViewModel : ObservableObject, IClosable
         }
 
         _closed = true;
+        CloseFileViewer();
         _statusClear?.Cancel();
         foreach (var attachment in Attachments)
         {
@@ -833,6 +845,7 @@ public sealed partial class ChatViewModel : ObservableObject, IClosable
 
     private void ClearEntries()
     {
+        CloseFileViewer();
         foreach (var entry in Entries)
         {
             entry.DisposeFiles();
@@ -886,11 +899,13 @@ public sealed partial class ChatViewModel : ObservableObject, IClosable
                 await stream.CopyToAsync(copy);
             }
 
-            if (PictureWidth(copy.GetBuffer().AsSpan(0, (int)copy.Length)) is not { } width || _closed || file.IsDisposed)
+            var header = copy.GetBuffer().AsSpan(0, (int)copy.Length);
+            if (PictureWidth(header) is not { } width || _closed || file.IsDisposed)
             {
                 return;
             }
 
+            file.OriginalSize = ImageHeader.SizeOf(header);
             copy.Position = 0;
             var picture = await Task.Run(() => Avalonia.Media.Imaging.Bitmap.DecodeToWidth(copy, width));
             AppServices.Post(() => file.Show(picture));
@@ -925,8 +940,164 @@ public sealed partial class ChatViewModel : ObservableObject, IClosable
         return scaled;
     }
 
-    /// <summary>Saves a file the agent sent in the phone's Downloads and opens it; a second tap opens the saved copy.</summary>
+    /// <summary>
+    /// Opens a file the agent sent: images, Markdown, and plain text open directly inside Nomad from memory without saving to
+    /// Downloads first; binary files that Nomad cannot render save to Downloads and open through the phone.
+    /// </summary>
     internal async Task OpenSentFileAsync(SentFileViewModel file)
+    {
+        if (_main.Connection is null || _closed || file.IsBusy)
+        {
+            return;
+        }
+
+        if (file.PreviewKind != FilePreviewKind.None)
+        {
+            var viewer = new FileViewerViewModel(this, file);
+            FileViewer = viewer;
+            await viewer.LoadAsync();
+            return;
+        }
+
+        await SaveAndOpenSentFileAsync(file);
+    }
+
+    /// <summary>Fetches an image into memory for the built-in viewer without writing to Downloads.</summary>
+    internal async Task<(Avalonia.Media.Imaging.Bitmap? Picture, string? Error)> FetchPictureForViewerAsync(SentFileViewModel file)
+    {
+        if (_main.Connection is not { } connection || _closed || file.IsDisposed)
+        {
+            return (null, "Not connected to the hub.");
+        }
+
+        await _pictureTurn.WaitAsync();
+        try
+        {
+            if (_closed || file.IsDisposed)
+            {
+                return (null, null);
+            }
+
+            if (file.Picture is { } already)
+            {
+                return (already, null);
+            }
+
+            var onHub = await connection.ChatFileAsync(DeviceId, Backend, SessionId, RequestFor(file, MaxPictureSize));
+            using var copy = new MemoryStream();
+            await using (var stream = await connection.DownloadFileAsync(onHub.Id))
+            {
+                await stream.CopyToAsync(copy);
+            }
+
+            var header = copy.GetBuffer().AsSpan(0, (int)copy.Length);
+            if (PictureWidth(header) is not { } width)
+            {
+                return (null, "This image is too large to preview here. Use Download to save a copy.");
+            }
+
+            file.OriginalSize = ImageHeader.SizeOf(header);
+            copy.Position = 0;
+            var picture = await Task.Run(() => Avalonia.Media.Imaging.Bitmap.DecodeToWidth(copy, width));
+            if (_closed || file.IsDisposed)
+            {
+                picture.Dispose();
+                return (null, null);
+            }
+
+            file.Show(picture);
+            return (picture, null);
+        }
+        catch (Exception ex)
+        {
+            var problem = Problem(ex);
+            if (problem.Contains("larger than the phone asked for", StringComparison.OrdinalIgnoreCase))
+            {
+                return (null, $"This image is larger than {MaxPictureSize / (1024 * 1024)} MB. Use Download to save a copy.");
+            }
+
+            return (null, $"Couldn't load {file.Name}: " + problem);
+        }
+        finally
+        {
+            _pictureTurn.Release();
+        }
+    }
+
+    /// <summary>Fetches a Markdown or plain-text file into memory for the built-in viewer without writing to Downloads.</summary>
+    internal async Task<(string? Text, string? Error)> FetchTextForViewerAsync(SentFileViewModel file)
+    {
+        if (_main.Connection is not { } connection || _closed || file.IsDisposed)
+        {
+            return (null, "Not connected to the hub.");
+        }
+
+        try
+        {
+            var onHub = await connection.ChatFileAsync(DeviceId, Backend, SessionId, RequestFor(file, FilePreview.MaxTextBytes));
+            using var copy = new MemoryStream();
+            var limit = (int)FilePreview.MaxTextBytes + 1;
+            var buffer = new byte[16384];
+            await using (var stream = await connection.DownloadFileAsync(onHub.Id))
+            {
+                int read;
+                while ((read = await stream.ReadAsync(buffer.AsMemory(0, Math.Min(buffer.Length, limit - (int)copy.Length)))) > 0)
+                {
+                    copy.Write(buffer, 0, read);
+                    if (copy.Length > FilePreview.MaxTextBytes)
+                    {
+                        return (null, $"This file is larger than {FilePreview.MaxTextBytes / 1024} KB. Use Download to save a copy.");
+                    }
+                }
+            }
+
+            if (!FilePreview.TryDecodeText(copy.GetBuffer().AsSpan(0, (int)copy.Length), out var text))
+            {
+                return (null, "This file doesn't look like plain text. Use Download to save a copy.");
+            }
+
+            return (text, null);
+        }
+        catch (Exception ex)
+        {
+            var problem = Problem(ex);
+            if (problem.Contains("larger than the phone asked for", StringComparison.OrdinalIgnoreCase))
+            {
+                return (null, $"This file is larger than {FilePreview.MaxTextBytes / 1024} KB. Use Download to save a copy.");
+            }
+
+            return (null, $"Couldn't load {file.Name}: " + problem);
+        }
+    }
+
+    /// <summary>Downloads a sent file explicitly (from the built-in viewer's Download button) without launching an external app chooser.</summary>
+    internal async Task<(string Message, bool Problem)> DownloadSentFileAsync(SentFileViewModel file)
+    {
+        if (AppServices.Files is not { } files)
+        {
+            return ("This device can't save files.", true);
+        }
+
+        if (_main.Connection is not { } connection || _closed)
+        {
+            return ("Not connected to the hub.", true);
+        }
+
+        try
+        {
+            var onHub = await connection.ChatFileAsync(DeviceId, Backend, SessionId, RequestFor(file));
+            await using var stream = await connection.DownloadFileAsync(onHub.Id);
+            file.Saved = await files.SaveAsync(SentFileKinds.SavedName(file.Name), SentFileKinds.OpenType(file.Name), stream);
+            return ($"{file.Name} saved in {files.Where}.", false);
+        }
+        catch (Exception ex)
+        {
+            return ($"Couldn't download {file.Name}: " + Problem(ex), true);
+        }
+    }
+
+    /// <summary>Saves a non-previewable file the agent sent in Downloads and opens it; a second tap opens the saved copy.</summary>
+    private async Task SaveAndOpenSentFileAsync(SentFileViewModel file)
     {
         if (AppServices.Files is not { } files)
         {

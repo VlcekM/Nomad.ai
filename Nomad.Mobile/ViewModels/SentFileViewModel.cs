@@ -1,18 +1,18 @@
 using Avalonia.Media.Imaging;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Nomad.Core.Files;
 using Nomad.Hub.Contracts;
 
 namespace Nomad.Mobile.ViewModels;
 
 /// <summary>
 /// A file the agent sent the user, as the desktop shows it under the message: an image as a picture (fetched when the entry shows),
-/// any other file as a chip. A tap saves it in the phone's Downloads and opens it, through the chat it is in.
+/// any other file as a chip. Previewable files (images, Markdown, plain text and code) open inside Nomad without downloading;
+/// other files save to Downloads and open through the phone.
 /// </summary>
 public sealed partial class SentFileViewModel(ChatSentFile file, int entryIndex, int number) : ObservableObject, IDisposable
 {
-    private static readonly HashSet<string> ImageTypes = new(StringComparer.OrdinalIgnoreCase) { ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp" };
-
     private bool _disposed;
 
     public ChatSentFile File { get; } = file;
@@ -31,8 +31,11 @@ public sealed partial class SentFileViewModel(ChatSentFile file, int entryIndex,
 
     public string Name => File.Name;
 
+    /// <summary>How Nomad can preview this file inside the app without saving it to Downloads first.</summary>
+    public FilePreviewKind PreviewKind => FilePreview.KindOf(Name);
+
     /// <summary>An image the phone can show (PNG, JPEG, GIF, WebP or BMP).</summary>
-    public bool IsImage => File.Image && ImageTypes.Contains(Path.GetExtension(Name));
+    public bool IsImage => File.Image && PreviewKind == FilePreviewKind.Image;
 
     /// <summary>The picture, once fetched; null for a file, or an image that couldn't be fetched or read.</summary>
     [ObservableProperty]
@@ -55,8 +58,17 @@ public sealed partial class SentFileViewModel(ChatSentFile file, int entryIndex,
     /// <summary>Where it was saved on the phone, once it has been (opened from there again, not fetched again).</summary>
     internal string? Saved { get; set; }
 
+    /// <summary>Cached text content fetched into memory for in-app preview (Markdown or plain text).</summary>
+    internal string? CachedText { get; set; }
+
+    /// <summary>Original pixel dimensions read from the image header before scaling for display.</summary>
+    internal (int Width, int Height)? OriginalSize { get; set; }
+
+    /// <summary>Raised just before this file's cached resources are freed, so any open viewer detaches cleanly.</summary>
+    internal event Action? Disposing;
+
     /// <summary>The chip's second line: "PDF", or what is happening to it.</summary>
-    public string Detail => IsBusy ? "Downloading…" : Path.GetExtension(Name).TrimStart('.').ToUpperInvariant() is { Length: > 0 } ext ? ext : "File";
+    public string Detail => IsBusy ? "Opening…" : Path.GetExtension(Name).TrimStart('.').ToUpperInvariant() is { Length: > 0 } ext ? ext : "File";
 
     /// <summary>Saves and opens it; set by the chat it is in.</summary>
     internal Func<SentFileViewModel, Task>? Opener { get; set; }
@@ -85,7 +97,15 @@ public sealed partial class SentFileViewModel(ChatSentFile file, int entryIndex,
 
     public void Dispose()
     {
+        if (_disposed)
+        {
+            return;
+        }
+
         _disposed = true;
+        Disposing?.Invoke();
+        Disposing = null;
+        CachedText = null;
         var picture = Picture;
         Picture = null;
         picture?.Dispose();

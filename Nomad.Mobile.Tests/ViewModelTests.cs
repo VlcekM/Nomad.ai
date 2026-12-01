@@ -970,15 +970,28 @@ public sealed class ViewModelTests
             var files = chat.Entries.Single(e => e.Index == 5).Files;
 
             await files[0].OpenCommand.ExecuteAsync(null);
+            // Shown safely as plain text inside Nomad without saving to Downloads or executing scripts.
+            Assert.NotNull(chat.FileViewer);
+            Assert.True(chat.FileViewer.IsText);
+            Assert.Equal("<script>alert(1)</script>", chat.FileViewer.PlainText);
+            Assert.Empty(saver.Saved);
+            await chat.FileViewer.DownloadCommand.ExecuteAsync(null);
+            chat.CloseFileViewer();
+
             await files[1].OpenCommand.ExecuteAsync(null);
-            // Kept as text files, under names and a type no viewer runs, whatever it is asked to open them as.
+            Assert.NotNull(chat.FileViewer);
+            Assert.True(chat.FileViewer.IsText);
+            Assert.Equal("<svg/>", chat.FileViewer.PlainText);
+            await chat.FileViewer.DownloadCommand.ExecuteAsync(null);
+            chat.CloseFileViewer();
+
+            // Explicit downloads still save under safe text names and type so nothing runs if opened later.
             Assert.Equal([("page.html.txt", "text/plain"), ("drawing.svg.txt", "text/plain")], saver.Saved.Select(s => (s.Name, s.Type)));
-            Assert.Equal([("saved:page.html.txt", "text/plain"), ("saved:drawing.svg.txt", "text/plain")], saver.Opened);
-            Assert.Contains("as drawing.svg.txt, a text file, so nothing in it runs", chat.Status);
+            Assert.Empty(saver.Opened);
 
             await files[2].OpenCommand.ExecuteAsync(null);
             Assert.Equal(3, saver.Saved.Count);
-            Assert.Equal(2, saver.Opened.Count); // Never handed to the installer.
+            Assert.Empty(saver.Opened); // Never handed to the installer.
             Assert.Contains("isn't opened from here", chat.Status);
         }
         finally
@@ -1115,12 +1128,60 @@ public sealed class ViewModelTests
 
             await chat.Entries.Single(e => e.Index == 5).Files[0].OpenCommand.ExecuteAsync(null);
             Assert.Empty(saver.Saved);
-            Assert.True(chat.StatusIsProblem);
-            Assert.Contains("Couldn't get gone.txt: That file is no longer in the chat", chat.Status);
+            Assert.NotNull(chat.FileViewer);
+            Assert.True(chat.FileViewer.HasError);
+            Assert.Contains("Couldn't load gone.txt: That file is no longer in the chat", chat.FileViewer.ErrorText);
 
             var old = chat.Entries.Single(e => e.Index == 6);
             Assert.True(old.IsNotice);
             Assert.Empty(old.Files);
+        }
+        finally
+        {
+            AppServices.Files = null;
+        }
+    }
+
+    [Fact]
+    public async Task A_markdown_file_opens_in_the_built_in_viewer_without_downloading_and_reuses_its_cache()
+    {
+        var saver = new FakeSaver();
+        AppServices.Files = saver;
+        try
+        {
+            var (main, hub, _) = await SignedInAsync();
+            hub.Pages["d1"] = WithSentFiles("notes.md");
+            hub.SentFiles["d1/5/0"] = ("notes.md", "# Plan\n\n- Step one"u8.ToArray());
+            var chat = await OpenAsync(main, "d1");
+            var file = chat.Entries.Single(e => e.Index == 5).Files[0];
+
+            await file.OpenCommand.ExecuteAsync(null);
+            Assert.NotNull(chat.FileViewer);
+            Assert.True(chat.FileViewer.IsMarkdown);
+            Assert.Equal("# Plan\n\n- Step one", chat.FileViewer.MarkdownText);
+            Assert.Empty(saver.Saved);
+            Assert.Single(hub.FileRequests);
+
+            // Back closes the viewer first without leaving the chat.
+            Assert.True(main.GoBack());
+            Assert.Null(chat.FileViewer);
+            Assert.Same(chat, main.Page);
+
+            // Opening again reuses the cached text in memory without fetching from the hub again.
+            await file.OpenCommand.ExecuteAsync(null);
+            Assert.NotNull(chat.FileViewer);
+            Assert.Equal("# Plan\n\n- Step one", chat.FileViewer.MarkdownText);
+            Assert.Single(hub.FileRequests);
+
+            // Explicit Download saves a copy to Downloads without opening an external app chooser.
+            await chat.FileViewer.DownloadCommand.ExecuteAsync(null);
+            Assert.Single(saver.Saved);
+            Assert.Equal("notes.md", saver.Saved[0].Name);
+            Assert.Empty(saver.Opened);
+
+            // Disposing the entry while the viewer is open closes the viewer cleanly.
+            chat.Entries.Remove(chat.Entries.Single(e => e.Index == 5));
+            Assert.Null(chat.FileViewer);
         }
         finally
         {
