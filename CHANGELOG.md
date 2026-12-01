@@ -3,6 +3,12 @@
 Released with tags `v<version>` by `.github/workflows/release.yml`, which needs a non-empty `## v<version>` section here.
 Newest first: the newest heading is also the version of local builds (`Directory.Build.props`).
 
+## v3.2.8
+
+- Desktop and Nomad Mobile: open images, Markdown, plain text, and source files sent in chat in the built-in viewer.
+- Desktop: Claude Code Monitor calls appear as waiting background tasks until the monitor ends.
+- Android: app update downloads continue when you switch apps or the screen goes to sleep.
+
 ## v3.2.7
 
 - Desktop: new setting (Settings › General, off by default) to compact at the end of a turn instead of mid-turn, for Claude Code, Codex and Antigravity, once the context reaches a size you set per agent.
