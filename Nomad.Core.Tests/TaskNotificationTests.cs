@@ -31,6 +31,22 @@ public class TaskNotificationTests
     public void ACommandMovedToTheBackgroundNamesItsTask() =>
         Assert.Equal("bn6me1e8n", TaskNotification.LaunchedTaskId("Command was manually backgrounded by user with ID: bn6me1e8n. Output is being written to: C:\\Temp\\bn6me1e8n.output"));
 
+    [Fact]
+    public void AMonitorStartResultNamesItsTask() =>
+        Assert.Equal("b59u05kxk", TaskNotification.LaunchedTaskId("Monitor started (task b59u05kxk, expires in 5m unless the source ends first)."));
+
+    [Fact]
+    public void AnInterimMonitorEventIsNotATerminalNotification()
+    {
+        const string interim = "<task-notification>\n<task-id>b59u05kxk</task-id>\n<summary>Monitor event: \"watch for expired certs\"</summary>\n<event>step 1 done</event>\n</task-notification>";
+        const string expired = "<task-notification>\n<task-id>bbzvxjpvk</task-id>\n<summary>Monitor event: \"watch build\"</summary>\n<event>[Monitor expired after 5m with no events delivered.]</event>\n</task-notification>";
+        const string completed = "<task-notification>\n<task-id>b59u05kxk</task-id>\n<tool-use-id>toolu_01Lf</tool-use-id>\n<status>completed</status>\n<summary>Monitor \"watch build\" stream ended</summary>\n</task-notification>";
+
+        Assert.True(TaskNotification.IsInterimMonitorEvent(interim));
+        Assert.False(TaskNotification.IsInterimMonitorEvent(expired));
+        Assert.False(TaskNotification.IsInterimMonitorEvent(completed));
+    }
+
     [Theory]
     [InlineData("Fix the <task-notification> parser")]
     [InlineData("Run the tests")]

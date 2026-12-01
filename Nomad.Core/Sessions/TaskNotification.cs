@@ -31,8 +31,25 @@ public static partial class TaskNotification
     /// <summary>"completed", "failed", "killed": how it ended, lower-case; null when not given.</summary>
     public static string? Status(string text) => StatusTag().Match(text) is { Success: true } m ? m.Groups[1].Value.Trim().ToLowerInvariant() : null;
 
-    /// <summary>The task id a background command's call returned ("Command running in background with ID: b1x2…").</summary>
-    public static string? LaunchedTaskId(string result) => LaunchedId().Match(result) is { Success: true } m ? m.Groups[1].Value : null;
+    /// <summary>The task id a background command or Monitor call returned ("Command running in background with ID: b1x2…", "Monitor started (task b1x2…, …)").</summary>
+    public static string? LaunchedTaskId(string result) => LaunchedId().Match(result) is { Success: true } m
+        ? (m.Groups[1].Success ? m.Groups[1].Value : m.Groups[2].Value)
+        : null;
+
+    /// <summary>
+    /// True for a live Monitor event delivered while the watch is still armed (no <c>&lt;status&gt;</c> tag and not an expiry notice).
+    /// </summary>
+    public static bool IsInterimMonitorEvent(string? text)
+    {
+        if (text is null || !TryParse(text, out var summary) || Status(text) is not null
+            || !summary.StartsWith("Monitor event:", StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        var ev = EventTag().Match(text);
+        return !ev.Success || !ev.Groups[1].Value.TrimStart().StartsWith("[Monitor expired", StringComparison.OrdinalIgnoreCase);
+    }
 
     [GeneratedRegex(@"<task-id>(.*?)</task-id>", RegexOptions.Singleline)]
     private static partial Regex TaskIdTag();
@@ -40,8 +57,11 @@ public static partial class TaskNotification
     [GeneratedRegex(@"<status>(.*?)</status>", RegexOptions.Singleline)]
     private static partial Regex StatusTag();
 
-    // "Command running in background with ID: …", or "Command was manually backgrounded by user with ID: …" for one moved there.
-    [GeneratedRegex(@"(?:in background|backgrounded by user) with ID:\s*([\w-]+)", RegexOptions.IgnoreCase)]
+    [GeneratedRegex(@"<event>(.*?)</event>", RegexOptions.Singleline)]
+    private static partial Regex EventTag();
+
+    // "Command running in background with ID: …", "Command was manually backgrounded by user with ID: …", or "Monitor started (task …)".
+    [GeneratedRegex(@"(?:in background|backgrounded by user) with ID:\s*([\w-]+)|Monitor started \(task\s+([\w-]+)", RegexOptions.IgnoreCase)]
     private static partial Regex LaunchedId();
 
     [GeneratedRegex(@"<summary>(.*?)</summary>", RegexOptions.Singleline)]
