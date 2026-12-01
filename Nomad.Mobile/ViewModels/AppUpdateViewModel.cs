@@ -152,16 +152,18 @@ public sealed partial class AppUpdateViewModel(MainViewModel main) : ObservableO
         IsBusy = true;
         var handedOver = false;
         var path = installer.DownloadPath;
+        using var keepAlive = installer.BeginUpdate("Downloading Nomad update…");
         try
         {
             Show("Downloading…", problem: false);
-            if (await DownloadAsync(offer, path) is { } wrong)
+            if (await DownloadAsync(offer, path, installer) is { } wrong)
             {
                 Show(wrong, problem: true);
                 return;
             }
 
             Show("Installing… Nomad closes while Android installs it; open it again to use the new version.", problem: false);
+            installer.UpdateProgress("Installing Nomad update…");
             _installing = offer;
             await installer.InstallAsync(path);
             handedOver = true; // Busy until Android answers: installed (the app ends) or not (Failed).
@@ -179,7 +181,7 @@ public sealed partial class AppUpdateViewModel(MainViewModel main) : ObservableO
     }
 
     /// <summary>Downloads the offer to <paramref name="path"/>; what is wrong with what arrived, or null when it is what was offered.</summary>
-    private async Task<string?> DownloadAsync(AppOffer offer, string path)
+    private async Task<string?> DownloadAsync(AppOffer offer, string path, IAppInstaller installer)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
@@ -199,7 +201,9 @@ public sealed partial class AppUpdateViewModel(MainViewModel main) : ObservableO
                 if (mb != shown)
                 {
                     shown = mb;
-                    Show(offer.Size > 0 ? $"Downloading {mb} of {Math.Max(1, offer.Size / (1024 * 1024))} MB…" : $"Downloading {mb} MB…", problem: false);
+                    var progress = offer.Size > 0 ? $"Downloading {mb} of {Math.Max(1, offer.Size / (1024 * 1024))} MB…" : $"Downloading {mb} MB…";
+                    Show(progress, problem: false);
+                    installer.UpdateProgress(progress);
                 }
             }
         }

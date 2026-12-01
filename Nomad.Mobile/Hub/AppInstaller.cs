@@ -39,6 +39,21 @@ public interface IAppInstaller
     /// someone else, not for this phone) rather than being cancelled. Raised on any thread.
     /// </summary>
     event Action<string, bool>? Failed;
+
+    /// <summary>
+    /// Keeps the screen awake and the process alive in the background while an update downloads and hands off to Android's
+    /// installer. Dispose the returned handle when the update finishes or fails.
+    /// </summary>
+    IDisposable BeginUpdate(string message) => NoopScope.Instance;
+
+    /// <summary>Updates the foreground notification text when shown while an update is in progress.</summary>
+    void UpdateProgress(string message) { }
+}
+
+internal sealed class NoopScope : IDisposable
+{
+    public static readonly NoopScope Instance = new();
+    public void Dispose() { }
 }
 
 /// <summary>

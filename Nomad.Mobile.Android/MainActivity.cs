@@ -54,7 +54,7 @@ public class MainActivity : AvaloniaMainActivity
 
     protected override void OnPause()
     {
-        AndroidInstaller.InForeground = false;
+        AndroidInstaller.OnPaused(this);
         base.OnPause();
     }
 

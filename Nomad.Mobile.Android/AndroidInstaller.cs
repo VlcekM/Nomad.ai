@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using Android.App;
 using Android.Content;
 using Android.Content.PM;
+using Android.Views;
 using Nomad.Mobile.Hub;
 
 namespace Nomad.Mobile.Android;
@@ -41,6 +42,11 @@ public sealed class AndroidInstaller : IAppInstaller
     // Android's confirm screen, arrived while Nomad was in the background: it opens when Nomad comes back.
     private static Intent? _pendingConfirm;
 
+    // Active activity and whether an update is currently running (for keeping the screen awake while visible).
+    private static readonly object ActivityLock = new();
+    private static WeakReference<Activity>? _activity;
+    private static bool _updateActive;
+
     public InstalledApp Installed
     {
         get
@@ -77,6 +83,85 @@ public sealed class AndroidInstaller : IAppInstaller
     }
 
     public event Action<string, bool>? Failed;
+
+    public IDisposable BeginUpdate(string message)
+    {
+        SetUpdateActive(true);
+        UpdateForegroundService.Start(_app, message);
+        return new UpdateScope(this);
+    }
+
+    public void UpdateProgress(string message)
+    {
+        if (IsUpdateActive())
+        {
+            UpdateForegroundService.UpdateNotification(_app, message);
+        }
+    }
+
+    private void EndUpdate()
+    {
+        SetUpdateActive(false);
+        UpdateForegroundService.Stop(_app);
+    }
+
+    private static bool IsUpdateActive()
+    {
+        lock (ActivityLock)
+        {
+            return _updateActive;
+        }
+    }
+
+    private static void SetUpdateActive(bool active)
+    {
+        Activity? activity;
+        lock (ActivityLock)
+        {
+            _updateActive = active;
+            activity = _activity is { } weak && weak.TryGetTarget(out var target) ? target : null;
+        }
+
+        ApplyKeepScreenOn(activity, active);
+    }
+
+    private static void ApplyKeepScreenOn(Activity? activity, bool keepOn)
+    {
+        if (activity is null || activity.IsFinishing || activity.IsDestroyed)
+        {
+            return;
+        }
+
+        activity.RunOnUiThread(() =>
+        {
+            if (activity.Window is not { } window || activity.IsFinishing || activity.IsDestroyed)
+            {
+                return;
+            }
+
+            if (keepOn)
+            {
+                window.AddFlags(WindowManagerFlags.KeepScreenOn);
+            }
+            else
+            {
+                window.ClearFlags(WindowManagerFlags.KeepScreenOn);
+            }
+        });
+    }
+
+    private sealed class UpdateScope(AndroidInstaller installer) : IDisposable
+    {
+        private int _ended;
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _ended, 1) == 0)
+            {
+                installer.EndUpdate();
+            }
+        }
+    }
 
     public Task InstallAsync(string apkPath, CancellationToken ct = default) => Task.Run(() =>
     {
@@ -143,6 +228,8 @@ public sealed class AndroidInstaller : IAppInstaller
                 break;
             case PackageInstallStatus.Success:
                 _pendingConfirm = null;
+                SetUpdateActive(false);
+                UpdateForegroundService.Stop(context);
                 break;
             default:
                 _pendingConfirm = null;
@@ -173,11 +260,25 @@ public sealed class AndroidInstaller : IAppInstaller
     internal static void OnResumed(Activity activity)
     {
         InForeground = true;
+        bool active;
+        lock (ActivityLock)
+        {
+            _activity = new WeakReference<Activity>(activity);
+            active = _updateActive;
+        }
+
+        ApplyKeepScreenOn(activity, active);
         if (_pendingConfirm is { } confirm)
         {
             _pendingConfirm = null;
             activity.StartActivity(confirm);
         }
+    }
+
+    /// <summary>MainActivity paused: clears the foreground flag until it returns.</summary>
+    internal static void OnPaused(Activity activity)
+    {
+        InForeground = false;
     }
 }
 
