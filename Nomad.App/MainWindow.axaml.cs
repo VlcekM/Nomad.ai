@@ -24,6 +24,11 @@ public partial class MainWindow : Window
 
     private const int DwmwaCloak = 13;
 
+    /// <summary>
+    /// A session row's height in the sidebar, its margin included; rows showing their project are taller, so this overcounts.
+    /// </summary>
+    private const double SessionRowHeight = 31;
+
     [System.Runtime.InteropServices.DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
 
@@ -372,6 +377,8 @@ public partial class MainWindow : Window
         AddHandler(PointerMovedEvent, OnRowDragMoved, RoutingStrategies.Tunnel, handledEventsToo: true);
         AddHandler(PointerReleasedEvent, OnRowDragReleased, RoutingStrategies.Tunnel, handledEventsToo: true);
         Sidebar.PointerCaptureLost += (_, _) => EndRowDrag(drop: false);
+        vm.IsRowShown = IsRowShown;
+        vm.SidebarRowCapacity = () => (int)Math.Ceiling(SessionListScroll.Viewport.Height / SessionRowHeight) + 1;
 
         if (vm.Dev.Overlays.Count > 0)
         {
@@ -1902,6 +1909,11 @@ public partial class MainWindow : Window
         _editsSettled = true; // A test run doesn't wait on a question.
         Close();
     }
+
+    /// <summary>
+    /// Whether a sidebar row has a container now, so its height can fold: the lists are virtualized.
+    /// </summary>
+    private bool IsRowShown(SessionListItemViewModel row) => AliveList.ContainerFromItem(row) is not null || IdleList.ContainerFromItem(row) is not null;
 
     private void SaveScreenshot(string path)
     {

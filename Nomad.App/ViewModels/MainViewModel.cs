@@ -451,6 +451,17 @@ public sealed partial class MainViewModel : ObservableObject
     /// <summary>All other sessions (the Idle list): rows, under <see cref="SessionGroupHeader"/>s unless grouping is off.</summary>
     public ObservableCollection<object> Recents { get; } = [];
 
+    /// <summary>
+    /// Whether a row has a container in the sidebar now: the lists are virtualized, so only the rows in view do. Set by the
+    /// window; only those fold their height as they come and go.
+    /// </summary>
+    public Func<SessionListItemViewModel, bool> IsRowShown { get; set; } = static _ => true;
+
+    /// <summary>
+    /// How many rows the sidebar shows at once: as many unfold when a group opens, the rest come in below them. Set by the window.
+    /// </summary>
+    public Func<int> SidebarRowCapacity { get; set; } = static () => 150;
+
     /// <summary>The sliders menu's "Group by" choices.</summary>
     public IReadOnlyList<MenuOption> GroupingOptions { get; } =
     [
@@ -2368,54 +2379,99 @@ public sealed partial class MainViewModel : ObservableObject
         item.IsLeaving = false;
     }
 
-    /// <summary>Folds a group's rows away under its heading, or unfolds them (their height grows back from 0).</summary>
-    public async Task ToggleGroupAsync(SessionGroupHeader header)
+    /// <summary>
+    /// Folds a group's rows away under its heading, or unfolds them (their height grows back from 0).
+    /// </summary>
+    public Task ToggleGroupAsync(SessionGroupHeader header)
     {
         var entries = Alive.Contains(header) ? Alive : Recents;
-        var index = entries.IndexOf(header);
-        var rows = entries.Skip(index + 1).TakeWhile(o => o is SessionListItemViewModel).Cast<SessionListItemViewModel>().ToList();
-        if (!header.IsCollapsed)
-        {
-            header.IsCollapsed = true;
-            Settings.CollapsedGroups.Add(header.Key);
-            SaveSettings();
-            if (SearchText.Trim().Length > 0)
-            {
-                return; // A search lists every match: the group folds once it ends.
-            }
+        return header.IsCollapsed ? UnfoldGroupAsync(header, entries) : FoldGroupAsync(header, entries);
+    }
 
-            foreach (var row in rows)
-            {
-                row.IsLeaving = true;
-            }
+    /// <summary>
+    /// Folds the rows in view away under the heading, then drops them from the list.
+    /// </summary>
+    private async Task FoldGroupAsync(SessionGroupHeader header, ObservableCollection<object> entries)
+    {
+        header.IsCollapsed = true;
+        Settings.CollapsedGroups.Add(header.Key);
+        SaveSettings();
+        if (SearchText.Trim().Length > 0) return; // A search lists every match: the group folds once it ends.
 
-            await Task.Delay(200);
-            ApplyFilter();
-            foreach (var row in rows)
-            {
-                row.IsLeaving = false;
-            }
+        // The rows out of view go at once: folding, the ones in view would pull them all in (and build them) one after another.
+        DropUnshownRows(entries, header);
+        var rows = GroupRows(entries, header);
+        SetLeaving(rows, true);
+        await Task.Delay(200);
+        ApplyFilter();
+        SetLeaving(rows, false);
+    }
 
-            return;
-        }
-
+    /// <summary>
+    /// Lists the group's first screenful of rows again, folded, and unfolds them once laid out; the rest follow below them.
+    /// </summary>
+    private async Task UnfoldGroupAsync(SessionGroupHeader header, ObservableCollection<object> entries)
+    {
         header.IsCollapsed = false;
         Settings.CollapsedGroups.Remove(header.Key);
         SaveSettings();
 
-        // The rows come in folded, then unfold once laid out.
-        var before = entries.OfType<SessionListItemViewModel>().ToHashSet();
-        var all = _all.Where(s => !before.Contains(s)).ToList();
-        foreach (var row in all)
-        {
-            row.IsLeaving = true;
-        }
-
+        // Set before the next layout, which builds the rows' containers (the lists are virtualized), so they start folded. Only a
+        // screenful: rows at 0 height all fit in view, so folding every one would build them all. The rest wait, or they would
+        // show under the heading while those above them are still folded.
+        var before = GroupRows(entries, header).ToHashSet();
         ApplyFilter();
+        var capacity = SidebarRowCapacity();
+        DropRowsBeyond(entries, header, capacity);
+        var entering = GroupRows(entries, header).Where(row => !before.Contains(row)).ToList();
+        SetLeaving(entering, true);
         await Task.Delay(30);
-        foreach (var row in all)
+        SetLeaving(entering, false);
+
+        await Task.Delay(200);
+        ApplyFilter();
+    }
+
+    /// <summary>
+    /// Removes the group's rows after its first <paramref name="count"/>.
+    /// </summary>
+    private static void DropRowsBeyond(ObservableCollection<object> entries, SessionGroupHeader header, int count)
+    {
+        var first = entries.IndexOf(header) + 1;
+        for (var i = first + GroupRows(entries, header).Count - 1; i >= first + count; i--)
         {
-            row.IsLeaving = false;
+            entries.RemoveAt(i);
+        }
+    }
+
+    /// <summary>
+    /// The rows listed under a heading, up to the next one.
+    /// </summary>
+    private static List<SessionListItemViewModel> GroupRows(ObservableCollection<object> entries, SessionGroupHeader header) =>
+        entries.Skip(entries.IndexOf(header) + 1).TakeWhile(o => o is SessionListItemViewModel).Cast<SessionListItemViewModel>().ToList();
+
+    /// <summary>
+    /// Removes the group's rows that have no container in the sidebar. They lie below the heading that was clicked, so their
+    /// going changes nothing in view.
+    /// </summary>
+    private void DropUnshownRows(ObservableCollection<object> entries, SessionGroupHeader header)
+    {
+        var first = entries.IndexOf(header) + 1;
+        var last = first + GroupRows(entries, header).Count - 1;
+        for (var i = last; i >= first; i--)
+        {
+            if (!IsRowShown((SessionListItemViewModel)entries[i])) entries.RemoveAt(i);
+        }
+    }
+
+    /// <summary>
+    /// Folds the rows away (their style's height and fade), or back in.
+    /// </summary>
+    private static void SetLeaving(IEnumerable<SessionListItemViewModel> rows, bool leaving)
+    {
+        foreach (var row in rows)
+        {
+            row.IsLeaving = leaving;
         }
     }
 
@@ -2679,12 +2735,7 @@ public sealed partial class MainViewModel : ObservableObject
 
         if (fold && !Settings.ShowArchived)
         {
-            foreach (var item in due)
-            {
-                item.IsLeaving = true;
-            }
-
-            await Task.Delay(200);
+            await FoldAwayAsync(due);
         }
 
         foreach (var item in due)
@@ -2846,15 +2897,14 @@ public sealed partial class MainViewModel : ObservableObject
     }
 
     /// <summary>Lets the rows fold their height and fade (the row style's transitions) before they leave the list.</summary>
-    private static Task FoldAwayAsync(SessionListItemViewModel item) => FoldAwayAsync([item]);
+    private Task FoldAwayAsync(SessionListItemViewModel item) => FoldAwayAsync([item]);
 
-    private static async Task FoldAwayAsync(IEnumerable<SessionListItemViewModel> items)
+    /// <summary>
+    /// Only the rows in view fold: one out of view would be pulled in (and built) by those folding above it, all of them in turn.
+    /// </summary>
+    private async Task FoldAwayAsync(IEnumerable<SessionListItemViewModel> items)
     {
-        foreach (var item in items)
-        {
-            item.IsLeaving = true;
-        }
-
+        SetLeaving(items.Where(IsRowShown).ToList(), true);
         await Task.Delay(200);
     }
 

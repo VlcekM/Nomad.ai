@@ -860,7 +860,7 @@
           </StackPanel>
 
           <!-- Alive and Idle scroll together, headings and all. -->
-          <ScrollViewer Grid.Row="3" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+          <ScrollViewer Name="SessionListScroll" Grid.Row="3" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
           <StackPanel Margin="0,0,0,8">
 
           <!-- Alive: sessions with a running CLI process. The heading folds the list. -->
@@ -932,9 +932,16 @@
           </Grid>
           <!-- IsVisible once at start: Fold only acts on a change, so a list folded in the last run starts folded. -->
           <Panel IsVisible="{Binding HasAlive}">
-            <ItemsControl ItemsSource="{Binding Alive}"
+            <ItemsControl Name="AliveList"
+                          ItemsSource="{Binding Alive}"
                           IsVisible="{Binding !IsAliveCollapsed, Mode=OneTime}"
-                          c:Fold.IsOpen="{Binding !IsAliveCollapsed}" />
+                          c:Fold.IsOpen="{Binding !IsAliveCollapsed}">
+              <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate>
+                  <VirtualizingStackPanel />
+                </ItemsPanelTemplate>
+              </ItemsControl.ItemsPanel>
+            </ItemsControl>
           </Panel>
 
           <!-- Idle header: the heading folds the list. -->
@@ -1000,7 +1007,8 @@
 
           <!-- Idle list: folds like Alive's. -->
           <Panel IsVisible="{Binding !IsIdleCollapsed, Mode=OneTime}" c:Fold.IsOpen="{Binding !IsIdleCollapsed}">
-            <ItemsControl ItemsSource="{Binding Recents}">
+            <!-- Virtualized: only the rows in view get a container (thousands, with archived ones). -->
+            <ItemsControl Name="IdleList" ItemsSource="{Binding Recents}">
               <ItemsControl.ItemsPanel>
                 <ItemsPanelTemplate>
                   <VirtualizingStackPanel />
