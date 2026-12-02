@@ -3,6 +3,7 @@ using System.Runtime.CompilerServices;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Documents;
+using Avalonia.Input;
 using Avalonia.Media;
 using Avalonia.Media.TextFormatting;
 using Avalonia.Styling;
@@ -16,6 +17,16 @@ namespace Nomad.App.Markdown;
 public sealed class MarkdownTextBlock : SelectableTextBlock
 {
     private static readonly ConditionalWeakTable<InlineCollection, List<(int Start, int Length)>> CodeRanges = new();
+
+    /// <summary>
+    /// How far, in pixels, the pointer may move after a code double-click and still keep its selection.
+    /// </summary>
+    private const double JitterDistance = 3;
+
+    /// <summary>
+    /// Where the press that selected a whole code range happened, until the pointer moves away from it.
+    /// </summary>
+    private Point? _codeDoubleClick;
 
     /// <summary>The thin space either side of a code pill: drawn as a gap, left out of copied text.</summary>
     public const string PillGap = " ";
@@ -45,6 +56,54 @@ public sealed class MarkdownTextBlock : SelectableTextBlock
 
     public static void AddCodeRange(InlineCollection inlines, int start, int length) =>
         CodeRanges.GetValue(inlines, static _ => []).Add((start, length));
+
+    /// <summary>
+    /// Selects a whole code range on a left double-click inside it, instead of the word under the pointer.
+    /// </summary>
+    protected override void OnPointerPressed(PointerPressedEventArgs e)
+    {
+        _codeDoubleClick = null;
+        var press = e.GetPosition(this);
+
+        // Hit-test before the base handler: it invalidates the formatted layout when it changes the selection.
+        var code = FindDoubleClickedCode(e, press);
+        base.OnPointerPressed(e);
+        if (code.Length == 0) return;
+
+        _codeDoubleClick = press;
+        SetCurrentValue(SelectionStartProperty, code.Start);
+        SetCurrentValue(SelectionEndProperty, code.Start + code.Length);
+    }
+
+    /// <summary>
+    /// Keeps a double-clicked code selection while the pointer jitters during the second click, so it doesn't turn back
+    /// into a word selection.
+    /// </summary>
+    protected override void OnPointerMoved(PointerEventArgs e)
+    {
+        if (_codeDoubleClick is { } press && e.Pointer.Captured == this && IsJitter(e.GetPosition(this) - press)) return;
+
+        _codeDoubleClick = null;
+        base.OnPointerMoved(e);
+    }
+
+    /// <summary>
+    /// The code range a left double-click landed in, or an empty range when it isn't one.
+    /// </summary>
+    private (int Start, int Length) FindDoubleClickedCode(PointerPressedEventArgs e, Point press)
+    {
+        var kind = e.GetCurrentPoint(this).Properties.PointerUpdateKind;
+        if (e.ClickCount != 2 || kind != PointerUpdateKind.LeftButtonPressed) return default;
+        if (Inlines is not { } inlines || !CodeRanges.TryGetValue(inlines, out var ranges)) return default;
+
+        var position = TextLayout.HitTestPoint(press - new Point(Padding.Left, Padding.Top)).TextPosition;
+        return ranges.Find(range => position >= range.Start && position < range.Start + range.Length);
+    }
+
+    /// <summary>
+    /// Whether a pointer offset is small enough to count as jitter rather than a drag.
+    /// </summary>
+    private static bool IsJitter(Vector offset) => Math.Abs(offset.X) <= JitterDistance && Math.Abs(offset.Y) <= JitterDistance;
 
     protected override void RenderTextLayout(DrawingContext context, Point origin)
     {
