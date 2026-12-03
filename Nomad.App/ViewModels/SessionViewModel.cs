@@ -762,12 +762,11 @@ public sealed partial class SessionViewModel : ObservableObject
     public string BackendName => AgentBackends.Name(Backend);
 
     /// <summary>
-    /// The models narrate in their reasoning, so it shows as text (<see cref="ThinkingItem.IsNarration"/>). OpenCode and
-    /// Antigravity write progress only in thinking between tool calls; Codex narrates in messages of its own, and its
-    /// reasoning is only short summaries. Claude's, with Show thinking on: as its terminal shows it, so what it worked out
-    /// there is never folded away behind the commands that follow.
+    /// The models narrate in their reasoning, so it shows as text (<see cref="ThinkingItem.IsNarration"/>). OpenCode always
+    /// does; Codex narrates in messages of its own, and its reasoning is only short summaries. Claude and Antigravity do when
+    /// Show thinking is on, so what they worked out is written out instead of folded away behind the commands that follow.
     /// </summary>
-    private bool NarratesInThinking => IsOpenCode || IsAntigravity || (IsClaudeCode && _main.ShowThinking);
+    private bool NarratesInThinking => IsOpenCode || ((IsClaudeCode || IsAntigravity) && _main.ShowThinking);
 
     /// <summary>The agent menu: every backend, the current one checked.</summary>
     public IReadOnlyList<MenuOption> BackendOptions { get; } =
@@ -2355,7 +2354,7 @@ public sealed partial class SessionViewModel : ObservableObject
     private void ToggleActivity() => _main.ShowActivity = !_main.ShowActivity;
 
     /// <summary>
-    /// Claude's thinking written out in place (the setting), rather than folded.
+    /// Claude's and Antigravity's thinking written out in place (the setting), rather than folded.
     /// </summary>
     public bool ShowThinking => _main.ShowThinking;
 
@@ -2366,7 +2365,7 @@ public sealed partial class SessionViewModel : ObservableObject
     public void OnShowThinkingChanged()
     {
         OnPropertyChanged(nameof(ShowThinking));
-        if (!IsClaudeCode) return;
+        if (!IsClaudeCode && !IsAntigravity) return;
 
         foreach (var thinking in Items.OfType<ThinkingItem>())
         {

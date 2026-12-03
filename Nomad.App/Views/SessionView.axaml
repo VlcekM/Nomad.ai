@@ -2041,9 +2041,9 @@
                       </Border>
                     </Grid>
                   </Button>
-                  <!-- Claude's thinking written out in place, as its terminal shows it. -->
+                  <!-- Claude's and Antigravity's thinking written out in place, instead of folded. -->
                   <Button Theme="{StaticResource MenuItemButton}" Command="{Binding ToggleThinkingCommand}"
-                          ToolTip.Tip="Claude's thinking written out where it happens, as Claude Code's terminal shows it, instead of folded into the activity lines">
+                          ToolTip.Tip="Claude's and Antigravity's thinking written out where it happens, instead of folded into the activity lines">
                     <Grid ColumnDefinitions="*,Auto">
                       <TextBlock Text="Show thinking" VerticalAlignment="Center" />
                       <Border Grid.Column="1" Classes="switch" Classes.on="{Binding ShowThinking}" VerticalAlignment="Center" Margin="12,0,0,0">
