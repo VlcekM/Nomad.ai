@@ -72,6 +72,8 @@ public sealed class DaemonSessionRuntime : ISessionRuntime
 
     public long CurrentSequence { get { lock (_stateLock) return _highestSequence; } }
 
+    public CancellationToken AgentToolsStopped => CancellationToken.None;
+
     public event Action<AgentEvent>? EventReceived;
 
     public event Action<SessionEventEnvelope>? EnvelopedEventReceived;

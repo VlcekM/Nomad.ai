@@ -32,6 +32,9 @@ public interface ISessionRuntime : IAgentBackend, ISteerableBackend
 
     long CurrentSequence { get; }
 
+    /// <summary>Cancelled when the user stops the running turn or shuts down the session.</summary>
+    CancellationToken AgentToolsStopped { get; }
+
     /// <summary>Raised in protocol order alongside <see cref="IAgentBackend.EventReceived"/> with each event's sequence number.</summary>
     event Action<SessionEventEnvelope>? EnvelopedEventReceived;
 

@@ -23,6 +23,7 @@ public sealed class SessionRuntime : ISessionRuntime
     private readonly List<PermissionRequest> _pendingPermissions = [];
 
     private IAgentBackend? _inner;
+    private CancellationTokenSource _agentToolsStop = new();
     private bool _restartRequired;
     private bool _disposed;
     private long _stopGeneration;
@@ -195,6 +196,17 @@ public sealed class SessionRuntime : ISessionRuntime
             lock (_stateLock)
             {
                 return _sequence;
+            }
+        }
+    }
+
+    public CancellationToken AgentToolsStopped
+    {
+        get
+        {
+            lock (_stateLock)
+            {
+                return _agentToolsStop.Token;
             }
         }
     }
@@ -419,8 +431,11 @@ public sealed class SessionRuntime : ISessionRuntime
         }
     }
 
-    public Task InterruptAsync(CancellationToken cancellationToken = default) =>
-        GetInner() is { } backend ? backend.InterruptAsync(cancellationToken) : Task.CompletedTask;
+    public Task InterruptAsync(CancellationToken cancellationToken = default)
+    {
+        CancelAgentTools();
+        return GetInner() is { } backend ? backend.InterruptAsync(cancellationToken) : Task.CompletedTask;
+    }
 
     public Task<bool> SetModelAsync(string model, CancellationToken cancellationToken = default) =>
         GetInner() is { IsProcessRunning: true } backend
@@ -478,6 +493,7 @@ public sealed class SessionRuntime : ISessionRuntime
 
     public async Task StopAsync()
     {
+        CancelAgentTools();
         IAgentBackend? backend;
         lock (_stateLock)
         {
@@ -552,6 +568,25 @@ public sealed class SessionRuntime : ISessionRuntime
                 BufferTruncated = truncated,
                 BufferedEvents = buffered,
             };
+        }
+    }
+
+    private void CancelAgentTools()
+    {
+        CancellationTokenSource old;
+        lock (_stateLock)
+        {
+            old = _agentToolsStop;
+            _agentToolsStop = new CancellationTokenSource();
+        }
+
+        try
+        {
+            old.Cancel();
+        }
+        finally
+        {
+            old.Dispose();
         }
     }
 
