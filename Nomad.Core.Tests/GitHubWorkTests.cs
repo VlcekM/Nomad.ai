@@ -1,4 +1,5 @@
 using Nomad.Core.Git;
+using Nomad.Core.Settings;
 
 namespace Nomad.Core.Tests;
 
@@ -76,5 +77,34 @@ public class GitHubWorkTests
         var groups = GitHubWork.Group([a, null, b, aClone]);
 
         Assert.Equal([@"C:\a", @"C:\b"], groups.Select(g => g.Folder));
+    }
+
+    [Fact]
+    public void FixIssuePromptDefaultsToIssueUrl()
+    {
+        var item = new WorkItem(WorkKind.Issue, 42, "Crash on start", "https://github.com/o/r/issues/42", "ann", DateTimeOffset.UtcNow, []);
+        var settings = new NomadSettings();
+
+        Assert.Equal("Fix this issue: https://github.com/o/r/issues/42", settings.FormatFixIssuePrompt(item));
+        Assert.Equal("Fix this issue: https://github.com/o/r/issues/42", NomadSettings.FormatFixIssuePrompt("   ", item));
+    }
+
+    [Fact]
+    public void FixIssuePromptReplacesPlaceholdersWithoutDoubleSubstitution()
+    {
+        var item = new WorkItem(WorkKind.Issue, 42, "Handle {url} literal", "https://github.com/o/r/issues/42", "ann", DateTimeOffset.UtcNow, []);
+
+        var prompt = NomadSettings.FormatFixIssuePrompt("Investigate #{number} ({TITLE})\nLink: {Url}", item);
+
+        Assert.Equal("Investigate #42 (Handle {url} literal)\nLink: https://github.com/o/r/issues/42", prompt);
+    }
+
+    [Fact]
+    public void FixIssuePromptAppendsUrlWhenNoIssueReferencePresent()
+    {
+        var item = new WorkItem(WorkKind.Issue, 42, "Crash on start", "https://github.com/o/r/issues/42", "ann", DateTimeOffset.UtcNow, []);
+
+        Assert.Equal("Fix with tests: https://github.com/o/r/issues/42", NomadSettings.FormatFixIssuePrompt("Fix with tests:", item));
+        Assert.Equal("Investigate and write tests.\n\nhttps://github.com/o/r/issues/42", NomadSettings.FormatFixIssuePrompt("Investigate and write tests.", item));
     }
 }

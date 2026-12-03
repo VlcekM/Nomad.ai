@@ -122,6 +122,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         RememberWindowPlacement = s.RememberWindowPlacement;
         CloseToTray = s.CloseToTray;
         AutoAssignIssuesOnFix = s.AutoAssignIssuesOnFix;
+        FixIssuePrompt = s.FixIssuePrompt ?? "";
         NotifyWhenDone = s.NotifyWhenDone;
         FlashTaskbar = s.FlashTaskbar;
         ShowUsageRing = s.ShowUsageRing;
@@ -624,6 +625,30 @@ public sealed partial class SettingsViewModel : ObservableObject
     /// Persists the new automatic assignment preference.
     /// </summary>
     partial void OnAutoAssignIssuesOnFixChanged(bool value) => Apply(s => s.AutoAssignIssuesOnFix = value, appearance: false);
+
+    /// <summary>
+    /// Custom prompt template sent when clicking Fix on an issue; empty uses the default.
+    /// </summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsFixIssuePromptCustom))]
+    public partial string FixIssuePrompt { get; set; } = "";
+
+    /// <summary>
+    /// Whether a custom Fix issue prompt is currently set.
+    /// </summary>
+    public bool IsFixIssuePromptCustom => !string.IsNullOrWhiteSpace(FixIssuePrompt);
+
+    /// <summary>
+    /// Restores the default Fix issue prompt.
+    /// </summary>
+    [RelayCommand]
+    private void ResetFixIssuePrompt() => FixIssuePrompt = "";
+
+    /// <summary>
+    /// Persists the custom Fix issue prompt (or clears it when blank).
+    /// </summary>
+    partial void OnFixIssuePromptChanged(string value) =>
+        Apply(s => s.FixIssuePrompt = string.IsNullOrWhiteSpace(value) ? null : value, appearance: false);
 
     [ObservableProperty]
     public partial bool NotifyWhenDone { get; set; }

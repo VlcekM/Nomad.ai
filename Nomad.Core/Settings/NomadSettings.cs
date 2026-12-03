@@ -1,10 +1,13 @@
+using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using System.Text.RegularExpressions;
+using Nomad.Core.Git;
 
 namespace Nomad.Core.Settings;
 
 /// <summary>User preferences, persisted as JSON in <c>%APPDATA%\Nomad\settings.json</c>.</summary>
-public sealed class NomadSettings
+public sealed partial class NomadSettings
 {
     // General › Appearance
     public string InterfaceFont { get; set; } = "Inter";
@@ -384,6 +387,67 @@ public sealed class NomadSettings
     /// Adds the signed-in GitHub user to an issue when its Fix button starts a session.
     /// </summary>
     public bool AutoAssignIssuesOnFix { get; set; }
+
+    /// <summary>
+    /// The default prompt template sent when clicking Fix on an issue.
+    /// </summary>
+    public const string DefaultFixIssuePrompt = "Fix this issue: {url}";
+
+    /// <summary>
+    /// Custom prompt template sent when clicking Fix on an issue; null or blank uses <see cref="DefaultFixIssuePrompt"/>.
+    /// Supports <c>{url}</c>, <c>{number}</c>, and <c>{title}</c>.
+    /// </summary>
+    public string? FixIssuePrompt { get; set; }
+
+    /// <summary>
+    /// Formats the prompt for a Fix issue session using <see cref="FixIssuePrompt"/> (or <see cref="DefaultFixIssuePrompt"/>).
+    /// </summary>
+    public string FormatFixIssuePrompt(WorkItem item) => FormatFixIssuePrompt(FixIssuePrompt, item);
+
+    /// <summary>
+    /// Formats a Fix issue prompt template for <paramref name="item"/>, substituting <c>{url}</c>, <c>{number}</c>,
+    /// and <c>{title}</c>. If neither <c>{url}</c> nor <c>{number}</c> appears in the template, the issue URL is appended
+    /// so the session still knows which issue to fix.
+    /// </summary>
+    public static string FormatFixIssuePrompt(string? template, WorkItem item)
+    {
+        var text = string.IsNullOrWhiteSpace(template) ? DefaultFixIssuePrompt : template.Trim();
+        var hasReference = false;
+        var formatted = FixIssuePlaceholderRegex().Replace(text, match =>
+        {
+            var name = match.Groups[1].Value;
+            if (name.Equals("url", StringComparison.OrdinalIgnoreCase))
+            {
+                hasReference = true;
+                return item.Url;
+            }
+
+            if (name.Equals("number", StringComparison.OrdinalIgnoreCase))
+            {
+                hasReference = true;
+                return item.Number.ToString(CultureInfo.InvariantCulture);
+            }
+
+            if (name.Equals("title", StringComparison.OrdinalIgnoreCase))
+            {
+                return item.Title;
+            }
+
+            return match.Value;
+        });
+
+        if (!hasReference)
+        {
+            formatted = formatted.EndsWith(':') && !formatted.Contains('\n')
+                ? $"{formatted} {item.Url}"
+                : $"{formatted}\n\n{item.Url}";
+        }
+
+        return formatted;
+    }
+
+    [GeneratedRegex(@"\{(url|number|title)\}", RegexOptions.IgnoreCase)]
+    private static partial Regex FixIssuePlaceholderRegex();
 
     /// <summary>
     /// Repositories pinned on the pull requests and issues page ("VlcekM/Nomad.ai" → the checkout it was pinned from): always

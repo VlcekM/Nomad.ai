@@ -401,7 +401,7 @@ public sealed partial class WorkPageViewModel : ObservableObject
     /// </summary>
     [RelayCommand(AllowConcurrentExecutions = true)]
     private Task FixAsync(WorkRowViewModel row) =>
-        StartAsync(row, $"Fix this issue: {row.Url}", $"Fix Issue {row.NumberText}",
+        StartAsync(row, _main.Settings.FormatFixIssuePrompt(row.Item), $"Fix Issue {row.NumberText}",
             worktree: CtrlClick, assign: _main.Settings.AutoAssignIssuesOnFix);
 
     /// <summary>

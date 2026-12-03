@@ -173,6 +173,11 @@
       <Setter Property="Height" Value="28" />
       <Setter Property="Padding" Value="8,0" />
     </Style>
+    <Style Selector="Border.field.multiline">
+      <Setter Property="Height" Value="NaN" />
+      <Setter Property="Padding" Value="10,8" />
+      <Setter Property="VerticalAlignment" Value="Stretch" />
+    </Style>
     <!-- Coding agents: sign-in badge, browser login progress box and OpenCode provider chips. -->
     <Style Selector="Border.authpill">
       <Setter Property="Background" Value="{DynamicResource BgSegmentsBrush}" />
@@ -363,6 +368,29 @@
                   </Border>
                 </Button>
               </Grid>
+              <Border Classes="rowline" />
+
+              <StackPanel Margin="0,12" Spacing="8">
+                <Grid ColumnDefinitions="*,Auto">
+                  <StackPanel VerticalAlignment="Center">
+                    <TextBlock Text="Fix issue prompt" Classes="rowlabel" />
+                    <TextBlock Text="Prompt sent when Fix starts a session. Use {url}, {number}, and {title}; if neither {url} nor {number} is present, the issue URL is appended."
+                               Classes="rowhint" />
+                  </StackPanel>
+                  <Button Grid.Column="1" Theme="{StaticResource IconButton}" Classes="reset" Classes.changed="{Binding IsFixIssuePromptCustom}"
+                          Command="{Binding ResetFixIssuePromptCommand}" VerticalAlignment="Top" Margin="8,0,0,0"
+                          AutomationProperties.Name="Reset Fix issue prompt" ToolTip.Tip="Reset to default">
+                    <c:Icon Size="12" Data="{StaticResource IconRewind}" />
+                  </Button>
+                </Grid>
+                <Border Classes="field multiline">
+                  <TextBox Theme="{StaticResource BareTextBox}" Text="{Binding FixIssuePrompt}"
+                           PlaceholderText="Fix this issue: {url}" AcceptsReturn="True" TextWrapping="Wrap"
+                           MinHeight="56" MaxHeight="180" VerticalContentAlignment="Top"
+                           ScrollViewer.VerticalScrollBarVisibility="Auto"
+                           AutomationProperties.Name="Fix issue prompt" FontSize="{DynamicResource UiFontSize}" />
+                </Border>
+              </StackPanel>
 
               <TextBlock Text="Sessions" Classes="pagetitle" Margin="0,40,0,10" />
 
