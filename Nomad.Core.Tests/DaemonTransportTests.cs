@@ -128,6 +128,49 @@ public sealed class DaemonTransportTests
         }
     }
 
+    [Fact]
+    public void DaemonLauncherStagesIntoContentHashedFolderAndCleansUpOldVersions()
+    {
+        var tempRoot = Path.Combine(Path.GetTempPath(), "nomad-daemon-stage-" + Guid.NewGuid().ToString("N")[..8]);
+        var appDaemonDir = Path.Combine(tempRoot, "app", "daemon");
+        var runtimeRoot = Path.Combine(tempRoot, "runtime");
+        Directory.CreateDirectory(appDaemonDir);
+
+        try
+        {
+            var sourceExe = Path.Combine(appDaemonDir, DaemonLauncher.ExecutableName);
+            File.WriteAllText(sourceExe, "binary-v1");
+
+            var staged1 = DaemonLauncher.StageForLaunch(sourceExe, runtimeRoot);
+            Assert.NotEqual(sourceExe, staged1);
+            Assert.True(File.Exists(staged1));
+            Assert.StartsWith(runtimeRoot, staged1, StringComparison.OrdinalIgnoreCase);
+            Assert.Equal("binary-v1", File.ReadAllText(staged1));
+
+            // Idempotent when called again with the same binary.
+            var staged1Again = DaemonLauncher.StageForLaunch(sourceExe, runtimeRoot);
+            Assert.Equal(staged1, staged1Again);
+
+            // A newer binary with different contents stages into a new folder and cleans up the unused old folder.
+            File.WriteAllText(sourceExe, "binary-v2-updated");
+            var staged2 = DaemonLauncher.StageForLaunch(sourceExe, runtimeRoot);
+            Assert.NotEqual(staged1, staged2);
+            Assert.True(File.Exists(staged2));
+            Assert.Equal("binary-v2-updated", File.ReadAllText(staged2));
+            Assert.False(Directory.Exists(Path.GetDirectoryName(staged1)!));
+        }
+        finally
+        {
+            try
+            {
+                Directory.Delete(tempRoot, recursive: true);
+            }
+            catch (IOException)
+            {
+            }
+        }
+    }
+
     private sealed class FakeDaemonBackend : IAgentBackend, ISteerableBackend
     {
         public string DisplayName => "Fake Daemon";

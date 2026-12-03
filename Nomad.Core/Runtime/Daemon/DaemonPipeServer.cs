@@ -65,22 +65,32 @@ public sealed class DaemonPipeServer : IAsyncDisposable
 
     public void Start()
     {
-        _acceptLoop ??= Task.Run(() => AcceptLoopAsync(_cts.Token));
+        if (_acceptLoop is not null)
+        {
+            return;
+        }
+
+        // Create the first listening pipe synchronously so immediate callers never race the thread pool.
+        var initialPipe = CreateServerPipe();
+        _acceptLoop = Task.Run(() => AcceptLoopAsync(initialPipe, _cts.Token));
     }
 
-    private async Task AcceptLoopAsync(CancellationToken ct)
+    private NamedPipeServerStream CreateServerPipe() => new(
+        _pipeName,
+        PipeDirection.InOut,
+        NamedPipeServerStream.MaxAllowedServerInstances,
+        PipeTransmissionMode.Byte,
+        PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+
+    private async Task AcceptLoopAsync(NamedPipeServerStream? initialPipe, CancellationToken ct)
     {
         while (!ct.IsCancellationRequested)
         {
             NamedPipeServerStream? pipe = null;
             try
             {
-                pipe = new NamedPipeServerStream(
-                    _pipeName,
-                    PipeDirection.InOut,
-                    NamedPipeServerStream.MaxAllowedServerInstances,
-                    PipeTransmissionMode.Byte,
-                    PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+                pipe = initialPipe ?? CreateServerPipe();
+                initialPipe = null;
 
                 await pipe.WaitForConnectionAsync(ct).ConfigureAwait(false);
                 var clientId = Interlocked.Increment(ref _nextClientId);
