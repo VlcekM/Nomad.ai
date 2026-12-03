@@ -3,6 +3,10 @@
 Released with tags `v<version>` by `.github/workflows/release.yml`, which needs a non-empty `## v<version>` section here.
 Newest first: the newest heading is also the version of local builds (`Directory.Build.props`).
 
+## v3.3.1
+
+- Antigravity: thinking is now shown inline in the chat as narration (like OpenCode) instead of folding away behind tool calls.
+
 ## v3.3.0
 
 - Desktop: new setting (Settings › General › Pull requests & issues) to customize the prompt sent when clicking Fix on an issue, with `{url}`, `{number}`, and `{title}` placeholders.
