@@ -4293,8 +4293,15 @@ public sealed partial class SessionViewModel : ObservableObject
             SetContext(snapshot.ContextTokens);
         }
 
-        if (snapshot.IsTurnRunning)
+        if (snapshot.IsTurnRunning && snapshot.BufferedEvents.Count > 0)
         {
+            // When the buffer holds the whole in-flight turn, replace any partially flushed items from this turn
+            // after the turn's UserMessageItem so replaying the live buffer never duplicates paragraphs or tool groups.
+            if (!snapshot.BufferTruncated)
+            {
+                TrimPartialInFlightTurn(snapshot.BufferedEvents);
+            }
+
             foreach (var env in snapshot.BufferedEvents)
             {
                 Apply(runtime, env.ProcessGeneration, env.Event);
@@ -4321,6 +4328,114 @@ public sealed partial class SessionViewModel : ObservableObject
 
         _main.OnAliveChanged(this);
         ContentChanged?.Invoke();
+    }
+
+    /// <summary>
+    /// Removes partially flushed items belonging to the current in-flight turn from <see cref="Items"/>
+    /// before replaying the daemon's complete turn buffer, avoiding duplicate text or tool groups.
+    /// Verifies that the items after the matching prompt actually overlap with the buffered turn so an
+    /// earlier completed turn with identical prompt text is never erased.
+    /// </summary>
+    private void TrimPartialInFlightTurn(IReadOnlyList<SessionEventEnvelope> buffered)
+    {
+        var turnStart = buffered.Select(e => e.Event).OfType<TurnStartedEvent>().FirstOrDefault();
+        var remoteStart = turnStart is null ? buffered.Select(e => e.Event).OfType<RemotePromptEvent>().FirstOrDefault() : null;
+        var promptText = turnStart?.Prompt ?? remoteStart?.Text;
+        if (promptText is null)
+        {
+            return;
+        }
+
+        var lastUserIndex = -1;
+        for (var i = Items.Count - 1; i >= 0; i--)
+        {
+            if (Items[i] is UserMessageItem { IsSteered: false })
+            {
+                lastUserIndex = i;
+                break;
+            }
+        }
+
+        if (lastUserIndex < 0)
+        {
+            return;
+        }
+
+        var lastUser = (UserMessageItem)Items[lastUserIndex];
+        var (expectedText, _) = AttachedFiles.Split(promptText);
+        if (!string.Equals(lastUser.Text.Trim(), expectedText.Trim(), StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        var trimStartIndex = remoteStart is not null ? lastUserIndex : lastUserIndex + 1;
+        if (lastUserIndex < Items.Count - 1 && !HasOverlapWithBufferedTurn(lastUserIndex + 1, buffered))
+        {
+            return;
+        }
+
+        for (var i = Items.Count - 1; i >= trimStartIndex; i--)
+        {
+            var removed = Items[i];
+            Items.RemoveAt(i);
+            if (removed is ToolGroupItem group)
+            {
+                foreach (var call in group.Calls)
+                {
+                    _calls.Remove(call.ToolUseId);
+                    _groupOfCall.Remove(call.ToolUseId);
+                }
+            }
+            else if (removed is WorkflowRunItem workflow)
+            {
+                _workflowByCall.Remove(workflow.ToolUseId);
+                Workflows.Remove(workflow);
+            }
+        }
+
+        _blocks.Clear();
+        _openGroup = null;
+    }
+
+    private bool HasOverlapWithBufferedTurn(int startIndex, IReadOnlyList<SessionEventEnvelope> buffered)
+    {
+        var bufferedToolIds = new HashSet<string>(StringComparer.Ordinal);
+        var bufferedText = new System.Text.StringBuilder();
+        foreach (var env in buffered)
+        {
+            switch (env.Event)
+            {
+                case ToolCallEvent call:
+                    bufferedToolIds.Add(call.ToolUseId);
+                    break;
+                case BlockStartedEvent { ToolUseId: { } id }:
+                    bufferedToolIds.Add(id);
+                    break;
+                case TextDeltaEvent delta:
+                    bufferedText.Append(delta.Text);
+                    break;
+                case BlockCompletedEvent { Kind: AgentBlockKind.Text, Text: { } text }:
+                    bufferedText.Append(text);
+                    break;
+            }
+        }
+
+        var allBufferedText = bufferedText.ToString();
+        for (var i = startIndex; i < Items.Count; i++)
+        {
+            switch (Items[i])
+            {
+                case ToolGroupItem group when group.Calls.Any(c => bufferedToolIds.Contains(c.ToolUseId)):
+                    return true;
+                case WorkflowRunItem wf when bufferedToolIds.Contains(wf.ToolUseId):
+                    return true;
+                case AssistantTextItem text when !string.IsNullOrWhiteSpace(text.Text)
+                    && allBufferedText.Contains(text.Text.Trim(), StringComparison.Ordinal):
+                    return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>
