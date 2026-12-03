@@ -26,6 +26,12 @@ public sealed class SessionHost : ISessionHost
 
     public bool IsExternalHost => false;
 
+    /// <summary>Raised when a new <see cref="SessionRuntime"/> is registered on this host.</summary>
+    public event Action<SessionRuntime>? SessionCreated;
+
+    /// <summary>Raised when a <see cref="SessionRuntime"/> is removed from this host.</summary>
+    public event Action<SessionRuntime>? SessionRemoved;
+
     public ISessionRuntime GetOrCreate(string key, string backend)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(key);
@@ -42,13 +48,29 @@ public sealed class SessionHost : ISessionHost
             var replacement = CreateRuntime(key, normalized);
             if (_runtimes.TryUpdate(key, replacement, existing))
             {
+                SessionRemoved?.Invoke(existing);
+                SessionCreated?.Invoke(replacement);
                 _ = existing.DisposeAsync();
                 return replacement;
             }
         }
 
-        return _runtimes.GetOrAdd(key, k => CreateRuntime(k, normalized));
+        SessionRuntime? created = null;
+        var result = _runtimes.GetOrAdd(key, k =>
+        {
+            created = CreateRuntime(k, normalized);
+            return created;
+        });
+
+        if (ReferenceEquals(result, created))
+        {
+            SessionCreated?.Invoke(result);
+        }
+
+        return result;
     }
+
+    public IReadOnlyList<SessionRuntime> ListRuntimes() => [.. _runtimes.Values];
 
     public ISessionRuntime? Find(string key) =>
         _runtimes.TryGetValue(key, out var runtime) ? runtime : null;
@@ -84,6 +106,7 @@ public sealed class SessionHost : ISessionHost
     {
         if (_runtimes.TryRemove(key, out var runtime))
         {
+            SessionRemoved?.Invoke(runtime);
             await runtime.DisposeAsync().ConfigureAwait(false);
         }
     }

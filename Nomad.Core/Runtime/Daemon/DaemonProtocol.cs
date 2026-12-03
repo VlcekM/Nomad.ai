@@ -61,7 +61,31 @@ public sealed record DaemonResponse
     public DaemonSnapshotPayload? Snapshot { get; init; }
     public List<DaemonSessionSummary>? Sessions { get; init; }
     public RemoteControlInfo? RemoteControl { get; init; }
+    public DaemonHubState? HubState { get; init; }
+    public DaemonSessionSyncInfo? SessionSync { get; init; }
 }
+
+public sealed record DaemonHubState
+{
+    public bool IsEnrolled { get; init; }
+    public bool IsConnected { get; init; }
+    public string? Status { get; init; }
+    public bool IsSyncing { get; init; }
+    public double SyncFraction { get; init; }
+    public int SyncTotal { get; init; }
+    public string SyncPhaseText { get; init; } = "";
+    public string SyncToolTip { get; init; } = "Syncing with Nomad Hub…";
+    public bool HubRelays { get; init; }
+    public bool HubAsked { get; init; }
+    public bool StreamLive { get; init; }
+    public bool ShowThinking { get; init; }
+    public long SettingsGeneration { get; init; }
+    public List<string> PinnedSessions { get; init; } = [];
+    public List<string> ArchivedSessions { get; init; } = [];
+    public Dictionary<string, string> RemoteHosts { get; init; } = [];
+}
+
+public sealed record DaemonSessionSyncInfo(int Status, string Detail);
 
 public sealed record DaemonHelloPayload(int ProtocolVersion, string DaemonVersion, int ProcessId);
 
@@ -184,8 +208,8 @@ public sealed record DaemonSnapshotPayload
 public sealed record DaemonEventWire(long Sequence, long ProcessGeneration, string EventType, JsonElement EventData);
 
 /// <summary>
-/// Single line written from server to client: either a response to a request (<c>Kind == "response"</c>)
-/// or a pushed session event (<c>Kind == "event"</c>).
+/// Single line written from server to client: a response to a request (<c>Kind == "response"</c>),
+/// a pushed session event (<c>Kind == "event"</c>), or a pushed Hub state update (<c>Kind == "hub_state"</c>).
 /// </summary>
 public sealed record DaemonServerFrame
 {
@@ -193,6 +217,8 @@ public sealed record DaemonServerFrame
     public DaemonResponse? Response { get; init; }
     public string? Key { get; init; }
     public DaemonEventWire? Event { get; init; }
+    public DaemonHubState? HubState { get; init; }
+    public string? SyncedSessionId { get; init; }
 }
 
 /// <summary>
@@ -264,6 +290,8 @@ public static class DaemonEventCodec
 [JsonSerializable(typeof(DaemonStartResult))]
 [JsonSerializable(typeof(DaemonSessionSummary))]
 [JsonSerializable(typeof(DaemonSnapshotPayload))]
+[JsonSerializable(typeof(DaemonHubState))]
+[JsonSerializable(typeof(DaemonSessionSyncInfo))]
 [JsonSerializable(typeof(DaemonEventWire))]
 [JsonSerializable(typeof(AgentStartOptions))]
 [JsonSerializable(typeof(PromptImage))]

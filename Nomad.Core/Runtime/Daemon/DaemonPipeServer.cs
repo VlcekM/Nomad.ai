@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.IO.Pipes;
 using System.Text;
 using System.Text.Json;
+using Nomad.Core.Hub;
 
 namespace Nomad.Core.Runtime.Daemon;
 
@@ -14,18 +15,50 @@ public sealed class DaemonPipeServer : IAsyncDisposable
     private readonly ISessionHost _host;
     private readonly string _pipeName;
     private readonly Action? _onShutdownRequested;
+    private readonly DaemonHubService? _hub;
     private readonly CancellationTokenSource _cts = new();
     private readonly ConcurrentDictionary<long, ClientConnection> _clients = new();
     private long _nextClientId;
     private Task? _acceptLoop;
     private int _disposed;
 
-    public DaemonPipeServer(ISessionHost host, string pipeName, Action? onShutdownRequested = null)
+    public DaemonPipeServer(
+        ISessionHost host,
+        string pipeName,
+        Action? onShutdownRequested = null,
+        DaemonHubService? hub = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(pipeName);
         _host = host;
         _pipeName = pipeName;
         _onShutdownRequested = onShutdownRequested;
+        _hub = hub;
+        if (_hub is not null)
+        {
+            _hub.StateChanged += OnHubStateChanged;
+        }
+    }
+
+    internal DaemonHubService? Hub => _hub;
+
+    private void OnHubStateChanged(DaemonHubState state, string? syncedSessionId)
+    {
+        if (Volatile.Read(ref _disposed) != 0)
+        {
+            return;
+        }
+
+        var frame = new DaemonServerFrame
+        {
+            Kind = "hub_state",
+            HubState = state,
+            SyncedSessionId = syncedSessionId,
+        };
+
+        foreach (var (_, client) in _clients)
+        {
+            client.PostFrame(frame);
+        }
     }
 
     public string PipeName => _pipeName;
@@ -92,6 +125,11 @@ public sealed class DaemonPipeServer : IAsyncDisposable
         if (Interlocked.Exchange(ref _disposed, 1) != 0)
         {
             return;
+        }
+
+        if (_hub is not null)
+        {
+            _hub.StateChanged -= OnHubStateChanged;
         }
 
         await _cts.CancelAsync().ConfigureAwait(false);
@@ -380,6 +418,45 @@ public sealed class DaemonPipeServer : IAsyncDisposable
                     return new DaemonResponse { Id = req.Id };
                 }
 
+                case "get_hub_state":
+                    return new DaemonResponse
+                    {
+                        Id = req.Id,
+                        HubState = _server.Hub?.GetState() ?? new DaemonHubState(),
+                    };
+
+                case "get_session_sync":
+                    return new DaemonResponse
+                    {
+                        Id = req.Id,
+                        SessionSync = _server.Hub?.GetSessionSyncStatus(req.Backend ?? "", req.Key ?? "")
+                            ?? new DaemonSessionSyncInfo(0, ""),
+                    };
+
+                case "hub_reload":
+                    if (_server.Hub is { } reloadHub)
+                    {
+                        await reloadHub.ReloadSettingsAsync().ConfigureAwait(false);
+                    }
+
+                    return new DaemonResponse
+                    {
+                        Id = req.Id,
+                        HubState = _server.Hub?.GetState() ?? new DaemonHubState(),
+                    };
+
+                case "hub_sync_now":
+                    _server.Hub?.WakeSync();
+                    return new DaemonResponse { Id = req.Id };
+
+                case "hub_delete_session":
+                    if (_server.Hub is { } delHub && !string.IsNullOrWhiteSpace(req.Key))
+                    {
+                        await delHub.DeleteSessionAsync(req.Backend ?? "", req.Key).ConfigureAwait(false);
+                    }
+
+                    return new DaemonResponse { Id = req.Id };
+
                 case "shutdown_daemon":
                 {
                     _ = Task.Run(() => _server.RequestShutdown());
@@ -425,6 +502,14 @@ public sealed class DaemonPipeServer : IAsyncDisposable
 
             runtime.EnvelopedEventReceived += handler;
             _subscriptions[runtime.Key] = (runtime, handler);
+        }
+
+        public void PostFrame(DaemonServerFrame frame)
+        {
+            if (Volatile.Read(ref _disposed) == 0)
+            {
+                _ = WriteFrameAsync(frame, CancellationToken.None);
+            }
         }
 
         private void UnsubscribeRuntime(string key)

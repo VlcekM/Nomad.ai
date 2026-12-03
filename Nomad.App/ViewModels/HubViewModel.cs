@@ -10,6 +10,7 @@ using Nomad.Core.Agents;
 using Nomad.Core.Codex;
 using Nomad.Core.Hub;
 using Nomad.Core.OpenCode;
+using Nomad.Core.Runtime.Daemon;
 using Nomad.Core.Sessions;
 using Nomad.Core.Text;
 using Nomad.Hub.Contracts;
@@ -47,6 +48,10 @@ public sealed partial class HubViewModel : ObservableObject
     private readonly MainViewModel _main;
     private readonly ConcurrentDictionary<string, bool> _busy = new(StringComparer.Ordinal);
     private HubSync? _sync;
+    private DaemonSessionHost? _daemonHost;
+    private long _lastDaemonSettingsGeneration;
+    private readonly ConcurrentDictionary<string, (SessionSyncStatus Status, string Detail)> _daemonSyncCache = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, byte> _daemonSyncFetching = new(StringComparer.Ordinal);
     private HashSet<string> _archived = [];
     private HashSet<string> _pinned = [];
     private bool _refreshQueued;
@@ -227,6 +232,10 @@ public sealed partial class HubViewModel : ObservableObject
         _main.Settings.HubRelay = !_main.Settings.HubRelay;
         _main.SaveSettings();
         OnPropertyChanged(nameof(StreamLive));
+        if (_daemonHost is { } daemon)
+        {
+            _ = daemon.ReloadHubAsync();
+        }
     }
 
     // ------------------------------------------------------------------ lifetime
@@ -234,7 +243,31 @@ public sealed partial class HubViewModel : ObservableObject
     /// <summary>Starts syncing if this PC is enrolled (not in scripted dev runs, so test sessions stay off the hub).</summary>
     public void Start()
     {
-        if (_sync is not null || !IsEnrolled || (_main.Dev.IsActive && !_main.Dev.Hub) || HubClient.Unprotect(_main.Settings.HubSecret) is not { } secret
+        if (_main.Dev.IsActive && !_main.Dev.Hub)
+        {
+            return;
+        }
+
+        // In daemon mode, Nomad.Daemon owns the single HubClient, HubSync, MobileHost, and RelayPublishers so phones
+        // and browsers stay online when Nomad.App closes or restarts. Subscribe to state pushes over the daemon pipe.
+        if (_main.SessionHost is DaemonSessionHost daemon)
+        {
+            if (!ReferenceEquals(_daemonHost, daemon))
+            {
+                if (_daemonHost is not null)
+                {
+                    _daemonHost.HubStateChanged -= OnDaemonHubStateChanged;
+                }
+
+                _daemonHost = daemon;
+                _daemonHost.HubStateChanged += OnDaemonHubStateChanged;
+            }
+
+            _ = FetchDaemonHubStateAsync(daemon);
+            return;
+        }
+
+        if (_sync is not null || !IsEnrolled || HubClient.Unprotect(_main.Settings.HubSecret) is not { } secret
             || !Uri.TryCreate(_main.Settings.HubUrl, UriKind.Absolute, out var url))
         {
             return;
@@ -303,6 +336,14 @@ public sealed partial class HubViewModel : ObservableObject
 
     public async Task StopAsync()
     {
+        if (_daemonHost is { } daemon)
+        {
+            daemon.HubStateChanged -= OnDaemonHubStateChanged;
+            _daemonHost = null;
+            _daemonSyncCache.Clear();
+            _daemonSyncFetching.Clear();
+        }
+
         if (_sync is { } sync)
         {
             _mobile?.Dispose();
@@ -358,15 +399,117 @@ public sealed partial class HubViewModel : ObservableObject
         _main.OnHubSessionSyncChanged(null);
     }
 
+    private async Task FetchDaemonHubStateAsync(DaemonSessionHost daemon)
+    {
+        try
+        {
+            var state = await daemon.GetHubStateAsync();
+            Dispatcher.UIThread.Post(() => ApplyDaemonHubState(state, null));
+        }
+        catch (Exception)
+        {
+        }
+    }
+
+    private void OnDaemonHubStateChanged(DaemonHubState state, string? syncedSessionId) =>
+        Dispatcher.UIThread.Post(() => ApplyDaemonHubState(state, syncedSessionId));
+
+    private void ApplyDaemonHubState(DaemonHubState state, string? syncedSessionId)
+    {
+        IsConnected = state.IsConnected;
+        if (!state.IsConnected)
+        {
+            ClearPhoneLink();
+        }
+
+        Status = state.Status;
+        IsSyncing = state.IsSyncing;
+        SyncTotal = state.SyncTotal;
+        SyncFraction = state.SyncFraction;
+        SyncPhaseText = state.SyncPhaseText;
+        SyncToolTip = state.SyncToolTip;
+        _hubAsked = state.HubAsked;
+        HubRelays = state.HubRelays;
+        OnPropertyChanged(nameof(RelayOffOnHub));
+        _main.OnHubRemoteHostsChanged(state.RemoteHosts);
+
+        // Merge phone-originated settings changes into the desktop's in-memory NomadSettings so the desktop's
+        // next SaveSettings() never overwrites a pin, archive, ShowThinking, or HubRelay toggle made from a phone.
+        if (state.SettingsGeneration > _lastDaemonSettingsGeneration)
+        {
+            _lastDaemonSettingsGeneration = state.SettingsGeneration;
+            _main.Settings.HubRelay = state.StreamLive;
+            _main.Settings.ShowThinking = state.ShowThinking;
+            _main.Settings.PinnedSessions = [.. state.PinnedSessions];
+            _main.Settings.ArchivedSessions = [.. state.ArchivedSessions];
+            OnPropertyChanged(nameof(StreamLive));
+        }
+
+        if (syncedSessionId is not null)
+        {
+            foreach (var key in _daemonSyncCache.Keys.Where(k => k.EndsWith(":" + syncedSessionId, StringComparison.Ordinal)).ToList())
+            {
+                _daemonSyncCache.TryRemove(key, out _);
+            }
+        }
+        else
+        {
+            _daemonSyncCache.Clear();
+        }
+
+        _main.OnHubSessionSyncChanged(syncedSessionId);
+    }
+
     /// <summary>Sync status of one chat for the chat title bar icon.</summary>
     public (SessionSyncStatus Status, string Detail) GetSessionSyncStatus(string backend, string? sessionId)
     {
-        if (!IsEnrolled || _sync is not { } sync || string.IsNullOrEmpty(sessionId))
+        if (!IsEnrolled || string.IsNullOrEmpty(sessionId))
+        {
+            return (SessionSyncStatus.None, "");
+        }
+
+        if (_daemonHost is { } daemon)
+        {
+            var cacheKey = backend + ":" + sessionId;
+            if (_daemonSyncCache.TryGetValue(cacheKey, out var cached))
+            {
+                return cached;
+            }
+
+            if (_daemonSyncFetching.TryAdd(cacheKey, 0))
+            {
+                _ = FetchDaemonSessionSyncAsync(daemon, backend, sessionId, cacheKey);
+            }
+
+            return (SessionSyncStatus.None, "");
+        }
+
+        if (_sync is not { } sync)
         {
             return (SessionSyncStatus.None, "");
         }
 
         return sync.GetSessionSyncStatus(backend, sessionId);
+    }
+
+    private async Task FetchDaemonSessionSyncAsync(DaemonSessionHost daemon, string backend, string sessionId, string cacheKey)
+    {
+        try
+        {
+            var info = await daemon.GetSessionSyncStatusAsync(backend, sessionId);
+            var status = Enum.IsDefined(typeof(SessionSyncStatus), info.Status)
+                ? (SessionSyncStatus)info.Status
+                : SessionSyncStatus.None;
+            _daemonSyncCache[cacheKey] = (status, info.Detail);
+            Dispatcher.UIThread.Post(() => _main.OnHubSessionSyncChanged(sessionId));
+        }
+        catch (Exception)
+        {
+        }
+        finally
+        {
+            _daemonSyncFetching.TryRemove(cacheKey, out _);
+        }
     }
 
     // ------------------------------------------------------------------ what the app tells the hub
@@ -388,7 +531,16 @@ public sealed partial class HubViewModel : ObservableObject
         }
     }
 
-    public void Wake() => _sync?.Wake();
+    public void Wake()
+    {
+        if (_daemonHost is { } daemon)
+        {
+            _ = daemon.HubSyncNowAsync();
+            return;
+        }
+
+        _sync?.Wake();
+    }
 
     /// <summary>
     /// The Antigravity chats Nomad knows (its settings are their only list), as of the last save: the sync reads them off the
@@ -399,6 +551,12 @@ public sealed partial class HubViewModel : ObservableObject
     /// <summary>The settings were saved: sends the archived and pinned flags that changed since the last time.</summary>
     public void OnSettingsSaved()
     {
+        if (_daemonHost is { } daemon)
+        {
+            _ = daemon.ReloadHubAsync();
+            return;
+        }
+
         if (_sync is not { } sync)
         {
             return;
@@ -631,7 +789,16 @@ public sealed partial class HubViewModel : ObservableObject
         }
     }
 
-    public void OnDeleted(string backend, string sessionId) => _ = _sync?.DeleteAsync(backend, sessionId);
+    public void OnDeleted(string backend, string sessionId)
+    {
+        if (_daemonHost is { } daemon)
+        {
+            _ = daemon.HubDeleteSessionAsync(backend, sessionId);
+            return;
+        }
+
+        _ = _sync?.DeleteAsync(backend, sessionId);
+    }
 
     /// <summary>Lists the sessions again after fetches, once per burst.</summary>
     public void QueueRefresh()
@@ -689,6 +856,11 @@ public sealed partial class HubViewModel : ObservableObject
             OnPropertyChanged(nameof(IsEnrolled));
             OnPropertyChanged(nameof(IsNotEnrolled));
             Start();
+            if (_daemonHost is { } daemon)
+            {
+                await daemon.ReloadHubAsync();
+            }
+
             await RefreshDevicesAsync();
         }
         catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or TaskCanceledException)
@@ -708,6 +880,16 @@ public sealed partial class HubViewModel : ObservableObject
         _main.Settings.HubDeviceId = null;
         _main.Settings.HubSecret = null;
         _main.SaveSettings();
+        if (_main.SessionHost is DaemonSessionHost daemon)
+        {
+            try
+            {
+                await daemon.ReloadHubAsync();
+            }
+            catch (Exception)
+            {
+            }
+        }
         Devices.Clear();
         StorageRows.Clear();
         StorageSegments = [];
@@ -724,10 +906,33 @@ public sealed partial class HubViewModel : ObservableObject
         _main.OnHubSessionSyncChanged(null);
     }
 
+    /// <summary>
+    /// Returns the active <see cref="HubClient"/> for HTTP-only Settings › Hub calls. In daemon mode
+    /// (where <c>_sync</c> is null because the daemon owns the SignalR connection), creates a temporary
+    /// HTTP-only client that the caller disposes.
+    /// </summary>
+    private (HubClient Client, bool Owned)? TryGetHttpClient()
+    {
+        if (_sync is { } sync)
+        {
+            return (sync.Client, false);
+        }
+
+        if (_daemonHost is not null
+            && IsEnrolled
+            && HubClient.Unprotect(_main.Settings.HubSecret) is { } secret
+            && Uri.TryCreate(_main.Settings.HubUrl, UriKind.Absolute, out var url))
+        {
+            return (new HubClient(url, secret), true);
+        }
+
+        return null;
+    }
+
     [RelayCommand(CanExecute = nameof(CanAct))]
     private async Task AddDeviceAsync()
     {
-        if (_sync is not { } sync)
+        if (TryGetHttpClient() is not var (client, owned))
         {
             return;
         }
@@ -735,7 +940,7 @@ public sealed partial class HubViewModel : ObservableObject
         IsWorking = true;
         try
         {
-            var token = await sync.Client.NewEnrollTokenAsync();
+            var token = await client.NewEnrollTokenAsync();
             NewToken = token.Token;
             NewDeviceLink = _main.Settings.HubUrl is { Length: > 0 } hubUrl
                 ? PhoneEnrollLink.MakeHubLink(hubUrl, token.Token)
@@ -753,6 +958,11 @@ public sealed partial class HubViewModel : ObservableObject
         }
         finally
         {
+            if (owned)
+            {
+                await client.DisposeAsync();
+            }
+
             IsWorking = false;
         }
     }
@@ -776,7 +986,7 @@ public sealed partial class HubViewModel : ObservableObject
     [RelayCommand(CanExecute = nameof(CanAddPhone))]
     private async Task AddPhoneAsync()
     {
-        if (_sync is not { } sync || _main.Settings.HubUrl is not { Length: > 0 } hubUrl)
+        if (_main.Settings.HubUrl is not { Length: > 0 } hubUrl || TryGetHttpClient() is not var (client, owned))
         {
             return;
         }
@@ -785,7 +995,7 @@ public sealed partial class HubViewModel : ObservableObject
         try
         {
             // A phone's token: the hub enrolls it as a phone, which may only read and answer chats (docs/mobile.md §6).
-            var token = await sync.Client.NewEnrollTokenAsync(phone: true);
+            var token = await client.NewEnrollTokenAsync(phone: true);
             var link = PhoneEnrollLink.MakeHubLink(hubUrl, token.Token);
             PhoneCode = QrCode.Encode(link);
             PhoneExpiry = $"Scan or open before {token.ExpiresUtc.ToLocalTime():g}. It works once.";
@@ -808,6 +1018,11 @@ public sealed partial class HubViewModel : ObservableObject
         }
         finally
         {
+            if (owned)
+            {
+                await client.DisposeAsync();
+            }
+
             IsWorking = false;
         }
     }
@@ -848,6 +1063,27 @@ public sealed partial class HubViewModel : ObservableObject
     [RelayCommand(CanExecute = nameof(CanAct))]
     private async Task SyncNowAsync()
     {
+        if (_daemonHost is { } daemon)
+        {
+            IsWorking = true;
+            try
+            {
+                Status = "Syncing…";
+                await daemon.HubSyncNowAsync();
+                _ = RefreshStorageAsync();
+            }
+            catch (Exception ex) when (ex is IOException or InvalidOperationException or TaskCanceledException)
+            {
+                Status = "Sync failed. " + Describe(ex);
+            }
+            finally
+            {
+                IsWorking = false;
+            }
+
+            return;
+        }
+
         if (_sync is not { } sync)
         {
             return;
@@ -874,32 +1110,39 @@ public sealed partial class HubViewModel : ObservableObject
     [RelayCommand]
     private async Task RevokeAsync(HubDeviceRow row)
     {
-        if (_sync is not { } sync)
+        if (TryGetHttpClient() is not var (client, owned))
         {
             return;
         }
 
         try
         {
-            await sync.Client.RevokeDeviceAsync(row.Device.Id);
+            await client.RevokeDeviceAsync(row.Device.Id);
             Devices.Remove(row);
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
         {
             Status = Describe(ex);
         }
+        finally
+        {
+            if (owned)
+            {
+                await client.DisposeAsync();
+            }
+        }
     }
 
     public async Task RefreshDevicesAsync()
     {
-        if (_sync is not { } sync)
+        if (TryGetHttpClient() is not var (client, owned))
         {
             return;
         }
 
         try
         {
-            var devices = await sync.Client.DevicesAsync();
+            var devices = await client.DevicesAsync();
             Devices.Clear();
             foreach (var d in devices)
             {
@@ -910,12 +1153,19 @@ public sealed partial class HubViewModel : ObservableObject
         {
             Status = Describe(ex);
         }
+        finally
+        {
+            if (owned)
+            {
+                await client.DisposeAsync();
+            }
+        }
     }
 
     /// <summary>Loads disk usage breakdown from the hub for the storage chart in Settings › Hub.</summary>
     public async Task RefreshStorageAsync()
     {
-        if (_sync is not { } sync)
+        if (TryGetHttpClient() is not var (client, owned))
         {
             return;
         }
@@ -924,7 +1174,7 @@ public sealed partial class HubViewModel : ObservableObject
         StorageError = null;
         try
         {
-            var storage = await sync.Client.StorageAsync();
+            var storage = await client.StorageAsync();
             StorageRows.Clear();
             if (storage is null)
             {
@@ -970,6 +1220,11 @@ public sealed partial class HubViewModel : ObservableObject
         }
         finally
         {
+            if (owned)
+            {
+                await client.DisposeAsync();
+            }
+
             IsLoadingStorage = false;
         }
     }

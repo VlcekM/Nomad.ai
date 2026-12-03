@@ -1,6 +1,7 @@
 using Nomad.Core.Agents;
 using Nomad.Core.Antigravity;
 using Nomad.Core.Codex;
+using Nomad.Core.Hub;
 using Nomad.Core.OpenCode;
 using Nomad.Core.Process;
 using Nomad.Core.Runtime;
@@ -76,7 +77,10 @@ internal static class Program
         AgentTools.Desk = new DaemonAgentDesk(host);
         ChatBridge.Listen();
 
-        await using var server = new DaemonPipeServer(host, pipeName, onShutdownRequested: () => shutdownCts.Cancel());
+        await using var hub = new DaemonHubService(host, store, settingsPath);
+        await hub.StartAsync().ConfigureAwait(false);
+
+        await using var server = new DaemonPipeServer(host, pipeName, onShutdownRequested: () => shutdownCts.Cancel(), hub: hub);
         server.Start();
 
         try

@@ -242,6 +242,41 @@ public sealed class SessionRuntime : ISessionRuntime
         }
     }
 
+    /// <summary>
+    /// Lazily loads disk history into <see cref="Transcript"/> if it has not been populated yet.
+    /// Safe to call from headless phone/browser serving paths.
+    /// </summary>
+    public bool TryHydrateTranscript(string? explicitSessionId = null)
+    {
+        if (Transcript.IsHistoryLoaded || Transcript.Count > 0 || _store is null)
+        {
+            return false;
+        }
+
+        var id = explicitSessionId ?? SessionId;
+        if (string.IsNullOrWhiteSpace(id))
+        {
+            return false;
+        }
+
+        try
+        {
+            var file = _store.FindTranscript(id);
+            if (file is null || !File.Exists(file))
+            {
+                return false;
+            }
+
+            var history = SessionStore.LoadHistory(file);
+            Transcript.LoadHistory(history);
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
+
     public Task StartAsync(AgentStartOptions options, CancellationToken cancellationToken = default) =>
         EnsureStartedAsync(options, hasBackgroundWork: false, isForkSourceRunning: null, cancellationToken);
 
@@ -303,6 +338,11 @@ public sealed class SessionRuntime : ISessionRuntime
             }
 
             var backend = _backendFactory(Backend);
+            if (!string.IsNullOrWhiteSpace(options.ResumeSessionId))
+            {
+                TryHydrateTranscript(options.ResumeSessionId);
+            }
+
             if (_rawLogPath is { } log && backend is ClaudeCodeBackend claude)
             {
                 claude.RawLine += (line, outgoing) =>

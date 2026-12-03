@@ -38,6 +38,37 @@ public sealed class DaemonSessionHost : ISessionHost
 
     public DaemonHelloPayload? ServerInfo { get; private set; }
 
+    /// <summary>Raised whenever the daemon pushes an updated Hub state snapshot.</summary>
+    public event Action<DaemonHubState, string?>? HubStateChanged;
+
+    public async Task<DaemonHubState> GetHubStateAsync(CancellationToken cancellationToken = default)
+    {
+        var resp = await SendAsync(new DaemonRequest { Method = "get_hub_state" }, cancellationToken).ConfigureAwait(false);
+        return resp.HubState ?? new DaemonHubState();
+    }
+
+    public async Task<DaemonSessionSyncInfo> GetSessionSyncStatusAsync(string backend, string sessionId, CancellationToken cancellationToken = default)
+    {
+        var resp = await SendAsync(new DaemonRequest { Method = "get_session_sync", Backend = backend, Key = sessionId }, cancellationToken).ConfigureAwait(false);
+        return resp.SessionSync ?? new DaemonSessionSyncInfo(0, "");
+    }
+
+    public async Task<DaemonHubState> ReloadHubAsync(CancellationToken cancellationToken = default)
+    {
+        var resp = await SendAsync(new DaemonRequest { Method = "hub_reload" }, cancellationToken).ConfigureAwait(false);
+        return resp.HubState ?? new DaemonHubState();
+    }
+
+    public async Task HubSyncNowAsync(CancellationToken cancellationToken = default)
+    {
+        await SendAsync(new DaemonRequest { Method = "hub_sync_now" }, cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task HubDeleteSessionAsync(string backend, string sessionId, CancellationToken cancellationToken = default)
+    {
+        await SendAsync(new DaemonRequest { Method = "hub_delete_session", Backend = backend, Key = sessionId }, cancellationToken).ConfigureAwait(false);
+    }
+
     public ISessionRuntime GetOrCreate(string key, string backend)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(key);
@@ -440,6 +471,10 @@ public sealed class DaemonSessionHost : ISessionHost
                     {
                         runtime.DeliverWireEvent(wire);
                     }
+                }
+                else if (frame.Kind == "hub_state" && frame.HubState is { } hubState)
+                {
+                    HubStateChanged?.Invoke(hubState, frame.SyncedSessionId);
                 }
             }
         }

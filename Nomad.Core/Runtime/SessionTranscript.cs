@@ -20,10 +20,13 @@ public sealed class SessionTranscript
     private readonly Dictionary<string, (MutableEntry Group, MutableStep Step)> _toolSteps = new(StringComparer.Ordinal);
     private MutableEntry? _openActivity;
     private int _generation;
+    private bool _historyLoaded;
 
     public int Generation { get { lock (_lock) return _generation; } }
 
     public int Count { get { lock (_lock) return _entries.Count; } }
+
+    public bool IsHistoryLoaded { get { lock (_lock) return _historyLoaded; } }
 
     /// <summary>
     /// Replaces the transcript with items loaded from disk (<see cref="SessionHistory"/>).
@@ -37,6 +40,7 @@ public sealed class SessionTranscript
             _toolSteps.Clear();
             _openActivity = null;
             _generation++;
+            _historyLoaded = true;
 
             foreach (var item in history.Items)
             {
