@@ -1007,7 +1007,8 @@ public static partial class LinkSupport
         }
         else if (target.Path is { } path)
         {
-            if (target.PreferFilesView && File.Exists(path) && Session(block) is { CanShowFiles: true, Folder: { } folder } session
+            if (target.PreferFilesView && File.Exists(path)
+                && Session(block) is { OpenChatFilesInNomad: true, CanShowFiles: true, Folder: { } folder } session
                 && IsInsideFolder(path, folder))
             {
                 session.OpenFile(path, target.Line);

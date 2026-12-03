@@ -1371,10 +1371,11 @@ public partial class SessionView : UserControl
         }
     }
 
-    // A file Claude sent: Markdown and plain-text files open natively inside Nomad; other files open in their default app.
+    // A file Claude sent: Markdown and plain-text files open natively inside Nomad when enabled; otherwise in their default app.
     private void OnSentFileTapped(object? sender, TappedEventArgs e)
     {
-        if ((sender as Control)?.DataContext is Infrastructure.Attachment { Path: { } path }
+        if (Vm?.OpenChatFilesInNomad != false
+            && (sender as Control)?.DataContext is Infrastructure.Attachment { Path: { } path }
             && FilePreview.KindOf(path) is FilePreviewKind.Markdown or FilePreviewKind.Text)
         {
             OpenDocPreview(path, FilePreview.KindOf(path));

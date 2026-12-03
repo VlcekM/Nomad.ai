@@ -2294,6 +2294,11 @@ public sealed partial class SessionViewModel : ObservableObject
     /// <summary>Whether a name in the chat (<c>ActionState.Held</c>) is declared in the folder's code.</summary>
     public bool KnowsSymbol(string reference) => CanShowFiles && Files.CodeSearch.Find(reference).Count > 0;
 
+    /// <summary>
+    /// Whether clicking a file or file link in chat opens it inside Nomad instead of its default app.
+    /// </summary>
+    public bool OpenChatFilesInNomad => _main.Settings.OpenChatFilesInNomad;
+
     /// <summary>Opens a file linked from chat in the Files view at the given one-based line.</summary>
     public void OpenFile(string path, int? line = null)
     {

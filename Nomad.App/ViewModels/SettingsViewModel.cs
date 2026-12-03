@@ -130,6 +130,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         FilesViewEnabled = s.FilesViewEnabled;
         FileTreeOnRight = s.FileTreeOnRight;
         FilesViewKey = s.FilesViewKey;
+        OpenChatFilesInNomad = s.OpenChatFilesInNomad;
         CompactModelPicker = s.CompactModelPicker;
         AutoArchiveHoursText = Math.Max(1, s.AutoArchiveHours).ToString(System.Globalization.CultureInfo.InvariantCulture);
         IncludePrereleases = s.IncludePrereleases;
@@ -750,6 +751,23 @@ public sealed partial class SettingsViewModel : ObservableObject
         FilesViewKey = key;
         _main.FilesViewKey = key;
     }
+
+    /// <summary>
+    /// Clicking a file or file link in chat opens it inside Nomad instead of its default app.
+    /// </summary>
+    [ObservableProperty]
+    public partial bool OpenChatFilesInNomad { get; set; } = true;
+
+    /// <summary>
+    /// Toggles <see cref="OpenChatFilesInNomad"/>.
+    /// </summary>
+    [RelayCommand]
+    private void ToggleOpenChatFilesInNomad() => OpenChatFilesInNomad = !OpenChatFilesInNomad;
+
+    /// <summary>
+    /// Saves <see cref="OpenChatFilesInNomad"/> when changed.
+    /// </summary>
+    partial void OnOpenChatFilesInNomadChanged(bool value) => Apply(s => s.OpenChatFilesInNomad = value, appearance: false);
 
     [ObservableProperty]
     public partial bool CompactModelPicker { get; set; }

@@ -797,6 +797,23 @@
                 </StackPanel>
                 <ComboBox Grid.Column="1" ItemsSource="{Binding EditorFontSizes}" SelectedItem="{Binding EditorFontSize}" />
               </Grid>
+
+              <TextBlock Text="Chat files" Classes="pagetitle" Margin="0,40,0,10" />
+
+              <Grid Classes="row" ColumnDefinitions="*,Auto">
+                <StackPanel VerticalAlignment="Center" Margin="0,12">
+                  <TextBlock Text="Open chat files in Nomad" Classes="rowlabel" />
+                  <TextBlock Text="Clicking a file or file link in chat opens it inside Nomad (in the built-in preview or Files view). Off: opens in the default app instead."
+                             Classes="rowhint" />
+                </StackPanel>
+                <Button Grid.Column="1" Theme="{StaticResource FlatButton}" Padding="6" VerticalAlignment="Center"
+                        AutomationProperties.Name="Open chat files in Nomad"
+                        Command="{Binding ToggleOpenChatFilesInNomadCommand}">
+                  <Border Classes="switch large" Classes.on="{Binding OpenChatFilesInNomad}">
+                    <Ellipse />
+                  </Border>
+                </Button>
+              </Grid>
             </StackPanel>
 
             <!-- Agents: the CLIs, subscription sign-in, new sessions' defaults, models -->

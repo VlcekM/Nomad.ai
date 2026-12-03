@@ -359,6 +359,11 @@ public sealed partial class NomadSettings
     /// <summary>The Files view's tree shows every file, build output (bin, obj) and dot folders too, as Visual Studio's "Show All Files".</summary>
     public bool ShowAllFiles { get; set; }
 
+    /// <summary>
+    /// Clicking a file or file link in chat opens it inside Nomad (in the built-in preview or Files view); off opens it in its default app.
+    /// </summary>
+    public bool OpenChatFilesInNomad { get; set; } = true;
+
     /// <summary>Side panel cards turned off in its menu ("Project", "Subagents", "Tasks", "Context", "Usage", "Mcp").</summary>
     public List<string> HiddenPanelCards { get; set; } = [];
     public List<string> RecentFolders { get; set; } = [];
