@@ -8,6 +8,7 @@ using Nomad.Core.Codex;
 using Nomad.Core.Git;
 using Nomad.Core.Hub;
 using Nomad.Core.OpenCode;
+using Nomad.Core.Runtime;
 using Nomad.Core.Sessions;
 using Nomad.Core.Settings;
 using Nomad.Core.Text;
@@ -55,11 +56,9 @@ public sealed partial class SessionViewModel : ObservableObject
     private readonly Dictionary<string, ToolGroupItem> _groupOfCall = new(StringComparer.Ordinal);
     private readonly Dictionary<(string MessageId, int Index), TranscriptItem> _blocks = [];
     private IAgentBackend? _backend;
+    private Action<SessionEventEnvelope>? _runtimeEventHandler;
     private ToolGroupItem? _openGroup;
     private bool _restartRequired;
-
-    // The system prompt file the running process started with, and when that file was last written.
-    private (string? Path, DateTime Written) _startedPrompt;
 
     // Rewind / fork: where the next process resumes (null: the whole transcript), and from which
     // session a fork starts. Kept until a prompt went out in a process started with them.
@@ -2105,7 +2104,8 @@ public sealed partial class SessionViewModel : ObservableObject
     /// at its next step, without stopping (Claude Code, Codex, Antigravity; OpenCode queues it). Not for a session watched on
     /// another PC or one the Claude app drives.
     /// </summary>
-    private bool CanSteer => _backend is ISteerableBackend && IsTurnRunning && !IsPhoneSession && !IsRelayViewer
+    private bool CanSteer => (_backend is ISessionRuntime runtime ? runtime.SupportsSteering : _backend is ISteerableBackend)
+        && IsTurnRunning && !IsPhoneSession && !IsRelayViewer
         && !_stopRequested && !_movingFolder && _pendingFolderMove is null;
 
     /// <summary>Whether Enter steers or queues changed (a Stop, a folder move): the hint and the Send tooltip say it again.</summary>
@@ -2144,7 +2144,7 @@ public sealed partial class SessionViewModel : ObservableObject
     /// </summary>
     private async Task BackgroundForWaitingPromptAsync()
     {
-        if (_waitingPrompts.Count == 0 || _foregroundShells.Count == 0 || _backend is not ClaudeCodeBackend { IsProcessRunning: true } claude)
+        if (_waitingPrompts.Count == 0 || _foregroundShells.Count == 0 || _backend is not ISessionRuntime { IsProcessRunning: true } runtime)
         {
             return;
         }
@@ -2153,7 +2153,7 @@ public sealed partial class SessionViewModel : ObservableObject
         {
             try
             {
-                if (await claude.BackgroundTaskAsync(call))
+                if (await runtime.BackgroundTaskAsync(call))
                 {
                     _foregroundShells.Remove(call);
                     _movedShells.Add(call);
@@ -2907,7 +2907,7 @@ public sealed partial class SessionViewModel : ObservableObject
 
     /// <summary>Renames the session inside its running Claude Code process; false when there is none or it refused.</summary>
     public async Task<bool> RenameProcessAsync(string title) =>
-        _backend is ClaudeCodeBackend { IsProcessRunning: true } claude && await claude.RenameAsync(title);
+        _backend is ISessionRuntime { IsProcessRunning: true } runtime && await runtime.RenameAsync(title);
 
     /// <summary>
     /// The shared new-session usage layout.
@@ -3595,6 +3595,7 @@ public sealed partial class SessionViewModel : ObservableObject
             return;
         }
 
+        var generation = backend is ISessionRuntime runtime ? runtime.ProcessGeneration : 0;
         _remoteSyncing = true;
         try
         {
@@ -3603,13 +3604,13 @@ public sealed partial class SessionViewModel : ObservableObject
                 var name = string.IsNullOrWhiteSpace(Title) ? "Nomad session" : Title;
                 var reattach = SessionId is { } id && _main.Settings.RemoteControlBridges.TryGetValue(id, out var bridge) ? bridge : null;
                 var info = await backend.SetRemoteControlAsync(true, name, reattach);
-                if (info?.SessionUrl is null && reattach is not null && ReferenceEquals(backend, _backend))
+                if (info?.SessionUrl is null && reattach is not null && IsSameBackendGeneration(backend, generation))
                 {
                     // The old claude.ai session is gone: start a fresh one.
                     info = await backend.SetRemoteControlAsync(true, name);
                 }
 
-                if (!ReferenceEquals(backend, _backend))
+                if (!IsSameBackendGeneration(backend, generation))
                 {
                     return;
                 }
@@ -3650,6 +3651,9 @@ public sealed partial class SessionViewModel : ObservableObject
             await SyncRemoteControlAsync();
         }
     }
+
+    private bool IsSameBackendGeneration(IAgentBackend backend, long generation) =>
+        ReferenceEquals(backend, _backend) && (backend is not ISessionRuntime runtime || runtime.ProcessGeneration == generation);
 
     private void RememberBridge()
     {
@@ -4010,41 +4014,118 @@ public sealed partial class SessionViewModel : ObservableObject
     {
         await AwaitWatchStartingAsync();
 
-        // The folder's system prompt changed (edited, or another file chosen) since the process started: the process holds
-        // the old one for good, so it restarts on the same conversation. Not while background work would die with it.
-        if (_backend is ClaudeCodeBackend { IsProcessRunning: true } or Nomad.Core.Codex.CodexBackend { IsProcessRunning: true }
-            && !_restartRequired && !HasBackgroundWork && PromptStamp() != _startedPrompt)
-        {
-            _restartRequired = true;
-        }
-
-        if (_backend is { IsProcessRunning: true } && !_restartRequired)
+        if (_backend is RelayBackend { IsProcessRunning: true } && !_restartRequired)
         {
             return;
         }
 
-        if (_backend is not null)
+        if (_backend is ISessionRuntime runningRuntime
+            && runningRuntime.IsProcessRunning
+            && !_restartRequired
+            && string.Equals(runningRuntime.Backend, Backend, StringComparison.Ordinal))
         {
-            var old = _backend;
-            _backend = null;
-            DetachRelay();
-            await old.DisposeAsync();
+            var restarted = await StartRuntimeAsync(runningRuntime, forceRestart: false);
+            if (restarted)
+            {
+                OnLocalProcessStarted(runningRuntime);
+            }
+
+            return;
         }
 
-        _restartRequired = false;
+        if (_backend is RelayBackend oldRelay)
+        {
+            _backend = null;
+            DetachRelay();
+            await oldRelay.DisposeAsync();
+        }
+
         if (await EnsureHubHostAsync() is { } relay)
         {
+            _restartRequired = false;
+            if (_backend is ISessionRuntime oldRuntime)
+            {
+                DetachRuntime(oldRuntime);
+                _backend = null;
+                DetachRelay();
+                await _main.SessionHost.RemoveAsync(ChatKey);
+            }
+
             await StartRelayAsync(relay);
             return;
         }
 
-        Folder ??= _main.CreateScratchFolder();
-        var backend = CreateBackend();
+        var forceRestart = _restartRequired;
+        _restartRequired = false;
 
-        // StartAsync can announce the session before its await completes (Codex and OpenCode do).
-        // Apply accepts only this backend's events, so register it before it can send any.
-        _backend = backend;
-        await StartBackendAsync(backend);
+        Folder ??= _main.CreateScratchFolder();
+        var runtime = _main.SessionHost.GetOrCreate(ChatKey, Backend);
+        if (!ReferenceEquals(_backend, runtime))
+        {
+            if (_backend is ISessionRuntime previous)
+            {
+                DetachRuntime(previous);
+                DetachRelay();
+                await previous.StopAsync();
+            }
+
+            AttachRuntime(runtime);
+        }
+
+        AttachRelay(runtime);
+        if (await StartRuntimeAsync(runtime, forceRestart))
+        {
+            OnLocalProcessStarted(runtime);
+        }
+    }
+
+    private void AttachRuntime(ISessionRuntime runtime)
+    {
+        _backend = runtime;
+        _runtimeEventHandler = env => EnqueueEvent(runtime, env.Event, env.ProcessGeneration);
+        runtime.EnvelopedEventReceived += _runtimeEventHandler;
+    }
+
+    private void DetachRuntime(ISessionRuntime runtime)
+    {
+        if (_runtimeEventHandler is { } handler)
+        {
+            runtime.EnvelopedEventReceived -= handler;
+            _runtimeEventHandler = null;
+        }
+    }
+
+    private async Task<bool> StartRuntimeAsync(ISessionRuntime runtime, bool forceRestart)
+    {
+        if (forceRestart)
+        {
+            runtime.RequestRestart();
+        }
+
+        try
+        {
+            return await runtime.EnsureStartedAsync(StartOptions(), HasBackgroundWork, IsForkSourceRunning);
+        }
+        catch
+        {
+            if (ReferenceEquals(_backend, runtime) && !runtime.IsProcessRunning)
+            {
+                DetachRuntime(runtime);
+                _backend = null;
+                DetachRelay();
+                _main.OnAliveChanged(this);
+            }
+
+            throw;
+        }
+    }
+
+    private void OnLocalProcessStarted(ISessionRuntime runtime)
+    {
+        if (_relay is null)
+        {
+            AttachRelay(runtime);
+        }
 
         ForgetBridgeProcess();
         LastActivityUtc = DateTime.UtcNow;
@@ -4057,23 +4138,10 @@ public sealed partial class SessionViewModel : ObservableObject
         }
     }
 
-    /// <summary>
-    /// Creates the session's backend, wired to Apply its events and to the relay.
-    /// </summary>
-    private IAgentBackend CreateBackend()
-    {
-        var backend = AgentBackends.Create(Backend);
-        if (_main.Dev.LogPath is { } log && backend is ClaudeCodeBackend claude)
-        {
-            claude.RawLine += (line, outgoing) => File.AppendAllText(log, (outgoing ? "> " : "< ") + line + Environment.NewLine);
-        }
+    private bool IsForkSourceRunning(string fromSessionId) =>
+        _main.IsRunningElsewhere(fromSessionId) || _main.OpenChats.Any(s => s.SessionId == fromSessionId && s.IsProcessRunning);
 
-        backend.EventReceived += e => EnqueueEvent(backend, e);
-        AttachRelay(backend);
-        return backend;
-    }
-
-    private readonly System.Collections.Concurrent.ConcurrentQueue<(IAgentBackend Source, AgentEvent Event)> _pendingEvents = new();
+    private readonly System.Collections.Concurrent.ConcurrentQueue<(IAgentBackend Source, long Generation, AgentEvent Event)> _pendingEvents = new();
     private int _drainScheduled;
     private bool _deferGroupRefresh;
     private static readonly TimeSpan EventDrainBudget = TimeSpan.FromMilliseconds(12);
@@ -4082,9 +4150,9 @@ public sealed partial class SessionViewModel : ObservableObject
     /// Queues a backend event for the UI thread and schedules a single Background-priority drain pass so bursts of
     /// streaming tokens are coalesced and never starve user input or window messages.
     /// </summary>
-    private void EnqueueEvent(IAgentBackend source, AgentEvent e)
+    private void EnqueueEvent(IAgentBackend source, AgentEvent e, long generation = 0)
     {
-        _pendingEvents.Enqueue((source, e));
+        _pendingEvents.Enqueue((source, generation, e));
         if (Interlocked.CompareExchange(ref _drainScheduled, 1, 0) == 0)
         {
             Dispatcher.UIThread.Post(DrainEvents, DispatcherPriority.Background);
@@ -4098,15 +4166,15 @@ public sealed partial class SessionViewModel : ObservableObject
         {
             if (next.Event is TextDeltaEvent td)
             {
-                Apply(next.Source, MergeTextDeltas(next.Source, td));
+                Apply(next.Source, next.Generation, MergeTextDeltas(next.Source, next.Generation, td));
             }
             else if (next.Event is ThinkingDeltaEvent thd)
             {
-                Apply(next.Source, MergeThinkingDeltas(next.Source, thd));
+                Apply(next.Source, next.Generation, MergeThinkingDeltas(next.Source, next.Generation, thd));
             }
             else
             {
-                Apply(next.Source, next.Event);
+                Apply(next.Source, next.Generation, next.Event);
             }
 
             if (System.Diagnostics.Stopwatch.GetElapsedTime(started) >= EventDrainBudget)
@@ -4122,11 +4190,12 @@ public sealed partial class SessionViewModel : ObservableObject
         }
     }
 
-    private TextDeltaEvent MergeTextDeltas(IAgentBackend source, TextDeltaEvent first)
+    private TextDeltaEvent MergeTextDeltas(IAgentBackend source, long generation, TextDeltaEvent first)
     {
         System.Text.StringBuilder? sb = null;
         while (_pendingEvents.TryPeek(out var peek)
             && ReferenceEquals(peek.Source, source)
+            && peek.Generation == generation
             && peek.Event is TextDeltaEvent more
             && more.Index == first.Index
             && more.MessageId == first.MessageId
@@ -4140,11 +4209,12 @@ public sealed partial class SessionViewModel : ObservableObject
         return sb is null ? first : first with { Text = sb.ToString() };
     }
 
-    private ThinkingDeltaEvent MergeThinkingDeltas(IAgentBackend source, ThinkingDeltaEvent first)
+    private ThinkingDeltaEvent MergeThinkingDeltas(IAgentBackend source, long generation, ThinkingDeltaEvent first)
     {
         System.Text.StringBuilder? sb = null;
         while (_pendingEvents.TryPeek(out var peek)
             && ReferenceEquals(peek.Source, source)
+            && peek.Generation == generation
             && peek.Event is ThinkingDeltaEvent more
             && more.Index == first.Index
             && more.MessageId == first.MessageId
@@ -4156,70 +4226,6 @@ public sealed partial class SessionViewModel : ObservableObject
         }
 
         return sb is null ? first : first with { Text = sb.ToString() };
-    }
-
-    /// <summary>
-    /// Starts the registered backend; if it fails, unregisters and disposes it, and rethrows.
-    /// </summary>
-    private async Task StartBackendAsync(IAgentBackend backend)
-    {
-        try
-        {
-            _startedPrompt = PromptStamp();
-
-            // Claude Code resumes a session with the system prompt it saved when the session started, not the file it is
-            // given and not what Nomad appends: when either is no longer the saved one, drop the saved copy so both apply.
-            // A fork resumes from the chat it came from, so that chat's saved copy counts, unless that chat is running now (its file
-            // is being written).
-            var options = StartOptions();
-            var from = SessionId ?? _forkFrom;
-            var running = SessionId is null && from is not null
-                && (_main.IsRunningElsewhere(from) || _main.OpenChats.Any(s => s.SessionId == from && s.IsProcessRunning));
-            if (backend is ClaudeCodeBackend && from is { } id && !running && _main.Store.FindTranscript(id) is { } transcript)
-            {
-                var promptFile = _startedPrompt.Path;
-                await Task.Run(() =>
-                {
-                    try
-                    {
-                        Nomad.Core.Sessions.PromptSnapshots.DropIfStale(transcript, promptFile is null ? null : File.ReadAllText(promptFile),
-                            ClaudeCodeBackend.AppendedSystemPrompt(options.SuggestNewChats));
-                    }
-                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-                    {
-                        // Left as it is: the session keeps the prompt it has.
-                    }
-                });
-            }
-
-            await backend.StartAsync(options);
-        }
-        catch
-        {
-            if (ReferenceEquals(_backend, backend))
-            {
-                _backend = null;
-                DetachRelay();
-                _main.OnAliveChanged(this);
-            }
-
-            await backend.DisposeAsync();
-            throw;
-        }
-    }
-
-    /// <summary>The folder's system prompt file for this session, and when it was last written.</summary>
-    private (string? Path, DateTime Written) PromptStamp()
-    {
-        var path = _main.Settings.SystemPromptFor(Folder, codex: IsCodex);
-        try
-        {
-            return (path, path is null ? default : File.GetLastWriteTimeUtc(path));
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            return (path, default);
-        }
     }
 
     /// <summary>
@@ -4257,13 +4263,25 @@ public sealed partial class SessionViewModel : ObservableObject
             _cancelFolderMove = _movingFolder;
         }
 
-        if (_backend is not null)
+        if (_backend is ISessionRuntime runtime)
+        {
+            DetachRuntime(runtime);
+            _backend = null;
+            ForgetBridgeProcess();
+            DetachRelay();
+            await _main.SessionHost.RemoveAsync(ChatKey);
+        }
+        else if (_backend is not null)
         {
             var b = _backend;
             _backend = null;
             ForgetBridgeProcess();
             DetachRelay();
             await b.DisposeAsync();
+        }
+        else
+        {
+            await _main.SessionHost.RemoveAsync(ChatKey);
         }
     }
 
@@ -4378,9 +4396,10 @@ public sealed partial class SessionViewModel : ObservableObject
         _main.OnAliveChanged(this);
     }
 
-    private void Apply(IAgentBackend source, AgentEvent e)
+    private void Apply(IAgentBackend source, long generation, AgentEvent e)
     {
-        if (!ReferenceEquals(source, _backend))
+        if (!ReferenceEquals(source, _backend)
+            || (source is ISessionRuntime runtime && runtime.ProcessGeneration != generation))
         {
             return; // A replaced process still draining.
         }
@@ -4757,6 +4776,11 @@ public sealed partial class SessionViewModel : ObservableObject
                         : $"{BackendName} exited (code {x.ExitCode}):\n{x.StderrTail}";
                     Items.Add(new ErrorItem(message));
                     ContentChanged?.Invoke();
+                }
+
+                if (_backend is ISessionRuntime exitedRuntime)
+                {
+                    DetachRuntime(exitedRuntime);
                 }
 
                 _backend = null;

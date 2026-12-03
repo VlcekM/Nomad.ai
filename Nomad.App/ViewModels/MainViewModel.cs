@@ -10,6 +10,7 @@ using Nomad.Core.Antigravity;
 using Nomad.Core.Git;
 using Nomad.Core.OpenCode;
 using Nomad.Core.Remote;
+using Nomad.Core.Runtime;
 using Nomad.Core.Sessions;
 using Nomad.Core.Settings;
 
@@ -69,6 +70,7 @@ public sealed partial class MainViewModel : ObservableObject
         UsageDashboard = new UsageDashboardViewModel(this);
         // The session list is kept beside the settings between runs, so a start re-reads only the transcripts that changed.
         Store = new SessionStore(cachePath: Path.Combine(settingsDirectory, "sessions-cache.json"));
+        SessionHost = new SessionHost(Store, dev.LogPath);
         IsSidebarOpen = !settings.SidebarCollapsed;
         PlanLabel = string.IsNullOrEmpty(settings.LastPlan) ? null : settings.LastPlan;
 
@@ -441,6 +443,9 @@ public sealed partial class MainViewModel : ObservableObject
     public DevOptions Dev { get; }
 
     public SessionStore Store { get; }
+
+    /// <summary>Owns all live headless session runtimes (in-process now, or backed by a daemon later).</summary>
+    public ISessionHost SessionHost { get; }
 
     /// <summary>Self-update (Velopack) and the GitHub release list.</summary>
     public UpdateService Updates { get; }
@@ -3744,6 +3749,7 @@ public sealed partial class MainViewModel : ObservableObject
         SaveDraft();
         var sessions = _open.Values.Append(Current).Distinct().ToList();
         await Task.WhenAll(sessions.Select(s => s.ShutdownAsync()).Concat(_servers.Values.Select(s => s.StopAsync())));
+        await SessionHost.ShutdownAllAsync();
     }
 
     public void Post(Action action) => Dispatcher.UIThread.Post(action);
