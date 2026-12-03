@@ -1548,6 +1548,7 @@ public partial class MainWindow : Window
         }
 
         await _vm.RefreshSessionsAsync();
+        await _vm.ReattachDaemonSessionsAsync();
         _ = _vm.ResumeInterruptedAsync();
 
         _vm.Updates.RequestExit = Exit;

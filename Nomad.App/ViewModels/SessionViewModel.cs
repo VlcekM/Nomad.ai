@@ -2495,7 +2495,7 @@ public sealed partial class SessionViewModel : ObservableObject
     /// <summary>
     /// Identifies this chat to the chat tools (list_chats, send_to_chat) for as long as the window has it.
     /// </summary>
-    public string ChatKey { get; } = Guid.NewGuid().ToString("N");
+    public string ChatKey { get; private set; } = Guid.NewGuid().ToString("N");
 
     /// <summary>
     /// A message from another chat (send_to_chat), handled as one typed here: sent now when this chat is idle (starting its
@@ -4252,6 +4252,91 @@ public sealed partial class SessionViewModel : ObservableObject
         CliPath = _main.Settings.CliPath,
         ExtraArguments = _main.Dev.ExtraCliArguments,
     };
+
+    /// <summary>
+    /// Reattaches this view model to a session already running inside an external daemon, replaying
+    /// any buffered in-flight turn events so streaming output and pending permissions resume seamlessly.
+    /// </summary>
+    public void AttachToRunningRuntime(ISessionRuntime runtime, SessionSnapshot snapshot)
+    {
+        ChatKey = runtime.Key;
+        if (!string.IsNullOrEmpty(snapshot.SessionId) && SessionId is null)
+        {
+            SessionId = snapshot.SessionId;
+            IsNew = false;
+        }
+
+        if (!string.IsNullOrEmpty(snapshot.WorkingDirectory) && Folder is null)
+        {
+            Folder = snapshot.WorkingDirectory;
+            Files.SetFolder(Folder);
+        }
+
+        if (!string.IsNullOrEmpty(snapshot.Model))
+        {
+            Model = snapshot.Model;
+        }
+
+        if (!string.IsNullOrEmpty(snapshot.PermissionMode))
+        {
+            PermissionMode = snapshot.PermissionMode;
+        }
+
+        AttachRuntime(runtime);
+        AttachRelay(runtime);
+        LastActivityUtc = snapshot.LastActivityUtc;
+        HasRun = true;
+        IsTurnRunning = snapshot.IsTurnRunning;
+        State = snapshot.IsTurnRunning ? AgentState.Running : AgentState.Idle;
+        if (snapshot.ContextTokens > 0)
+        {
+            SetContext(snapshot.ContextTokens);
+        }
+
+        if (snapshot.IsTurnRunning)
+        {
+            foreach (var env in snapshot.BufferedEvents)
+            {
+                Apply(runtime, env.ProcessGeneration, env.Event);
+            }
+        }
+
+        if (runtime is Nomad.Core.Runtime.Daemon.DaemonSessionRuntime daemonRuntime)
+        {
+            daemonRuntime.CompleteAttach();
+        }
+
+        foreach (var pending in snapshot.PendingPermissions)
+        {
+            var alreadyShown = Items.OfType<PermissionItem>().Any(i => i.Request.RequestId == pending.RequestId && !i.IsAnswered);
+            if (!alreadyShown)
+            {
+                var card = QuestionItem.CanShow(pending)
+                    ? new QuestionItem(pending, Folder, Answer)
+                    : new PermissionItem(pending, Folder, Answer);
+                Items.Add(card);
+                PendingPermission = card;
+            }
+        }
+
+        _main.OnAliveChanged(this);
+        ContentChanged?.Invoke();
+    }
+
+    /// <summary>
+    /// Detaches the desktop view model from an external daemon runtime on window close without
+    /// stopping the underlying agent process.
+    /// </summary>
+    public void DetachFromExternalHost()
+    {
+        if (_backend is ISessionRuntime runtime)
+        {
+            DetachRuntime(runtime);
+            _backend = null;
+            ForgetBridgeProcess();
+            DetachRelay();
+        }
+    }
 
     public async Task ShutdownAsync(bool cancelFolderMove = true)
     {

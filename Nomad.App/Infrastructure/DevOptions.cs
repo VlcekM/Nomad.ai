@@ -149,6 +149,12 @@ public sealed class DevOptions
         .. CliDebugPath is { } debug ? ["--debug-file", debug] : (string[])[],
     ];
 
+    /// <summary><c>--dev-daemon</c>: run live agent sessions in the external <c>Nomad.Daemon</c> background process.</summary>
+    public bool UseDaemon { get; private set; }
+
+    /// <summary><c>--dev-daemon-pipe &lt;name&gt;</c>: override the named pipe used for <c>Nomad.Daemon</c> (for isolated testing).</summary>
+    public string? DaemonPipeName { get; private set; }
+
     /// <summary>The CLI writes its debug log here (<c>--debug-file</c>).</summary>
     public string? CliDebugPath { get; private set; }
 
@@ -222,6 +228,8 @@ public sealed class DevOptions
                 case "--dev-releases-repo": o.ReleasesRepository = Next(); break;
                 case "--dev-settings": o.SettingsPath = Path.GetFullPath(Next()); break;
                 case "--dev-lean": o.Lean = true; break;
+                case "--dev-daemon": o.UseDaemon = true; break;
+                case "--dev-daemon-pipe": o.DaemonPipeName = Next(); break;
                 case "--dev-log": o.LogPath = Path.GetFullPath(Next()); break;
                 case "--dev-cli-debug": o.CliDebugPath = Path.GetFullPath(Next()); break;
                 case "--dev-phone": o.Phone = true; break;

@@ -8,6 +8,9 @@ namespace Nomad.Core.Runtime;
 /// </summary>
 public interface ISessionHost : IAsyncDisposable
 {
+    /// <summary>True when live agent processes live in an external daemon that survives desktop window close.</summary>
+    bool IsExternalHost { get; }
+
     /// <summary>Returns the existing runtime for <paramref name="key"/>, or creates one for <paramref name="backend"/>.</summary>
     ISessionRuntime GetOrCreate(string key, string backend);
 
@@ -23,6 +26,12 @@ public interface ISessionHost : IAsyncDisposable
     /// <summary>Stops and removes the runtime registered under <paramref name="key"/>, if any.</summary>
     Task RemoveAsync(string key);
 
-    /// <summary>Stops and disposes all live runtimes owned by this host.</summary>
+    /// <summary>
+    /// Detaches the desktop app on normal window close. For an in-process host this stops all live
+    /// runtimes; for an external daemon host this only closes the client connection so active chats keep running.
+    /// </summary>
+    Task DetachAsync();
+
+    /// <summary>Stops and disposes all live runtimes owned by this host (and stops the daemon when external).</summary>
     Task ShutdownAllAsync();
 }

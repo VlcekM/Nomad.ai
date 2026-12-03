@@ -24,6 +24,8 @@ public sealed class SessionHost : ISessionHost
         _backendFactory = backendFactory ?? AgentBackends.Create;
     }
 
+    public bool IsExternalHost => false;
+
     public ISessionRuntime GetOrCreate(string key, string backend)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(key);
@@ -85,6 +87,8 @@ public sealed class SessionHost : ISessionHost
             await runtime.DisposeAsync().ConfigureAwait(false);
         }
     }
+
+    public Task DetachAsync() => ShutdownAllAsync();
 
     public async Task ShutdownAllAsync()
     {

@@ -328,6 +328,31 @@
               </Grid>
               <Border Classes="rowline" />
 
+              <Grid Classes="row" ColumnDefinitions="*,Auto" IsVisible="{Binding IsDaemonAvailable}">
+                <StackPanel VerticalAlignment="Center" Margin="0,12">
+                  <TextBlock Text="Background daemon (experimental)" Classes="rowlabel" />
+                  <TextBlock Text="Runs live agent sessions in a separate Nomad.Daemon background process so closing or restarting the desktop window keeps active chats running. Takes effect on next restart."
+                             Classes="rowhint" />
+                </StackPanel>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                  <Button Theme="{StaticResource FlatButton}"
+                          Padding="10,6"
+                          IsVisible="{Binding IsDaemonRunning}"
+                          Command="{Binding StopDaemonCommand}">
+                    <TextBlock Text="Stop daemon" />
+                  </Button>
+                  <Button Theme="{StaticResource FlatButton}"
+                          Padding="6"
+                          VerticalAlignment="Center"
+                          Command="{Binding ToggleUseBackgroundDaemonCommand}">
+                    <Border Classes="switch large" Classes.on="{Binding UseBackgroundDaemon}">
+                      <Ellipse />
+                    </Border>
+                  </Button>
+                </StackPanel>
+              </Grid>
+              <Border Classes="rowline" IsVisible="{Binding IsDaemonAvailable}" />
+
               <Grid Classes="row" ColumnDefinitions="*,Auto">
                 <StackPanel VerticalAlignment="Center" Margin="0,12">
                   <TextBlock Text="Notifications" Classes="rowlabel" />

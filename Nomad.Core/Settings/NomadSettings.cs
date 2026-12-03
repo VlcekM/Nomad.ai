@@ -83,6 +83,9 @@ public sealed partial class NomadSettings
     /// <summary>Closing the window hides it to the notification area instead; the tray icon's menu (or the app menu) exits.</summary>
     public bool CloseToTray { get; set; }
 
+    /// <summary>Run live agent processes in the separate Nomad.Daemon background host so desktop restarts keep chats alive (opt-in).</summary>
+    public bool UseBackgroundDaemon { get; set; }
+
     /// <summary>A Windows notification when a session finishes or needs an answer while Nomad.ai is in the background.</summary>
     public bool NotifyWhenDone { get; set; } = true;
 
