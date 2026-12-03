@@ -6,6 +6,7 @@ using System.Text.Json.Serialization.Metadata;
 using Nomad.Core.Agents;
 using Nomad.Core.Hub;
 using Nomad.Core.Protocol;
+using Nomad.Core.Sessions;
 
 namespace Nomad.Core.Runtime.Daemon;
 
@@ -83,6 +84,8 @@ public sealed record DaemonSessionSummary
     public long ContextTokens { get; init; }
     public string? PendingFolderMove { get; init; }
     public List<PermissionRequest> PendingPermissions { get; init; } = [];
+    public List<SessionQueueItem> QueuedPrompts { get; init; } = [];
+    public ActiveGoal? Goal { get; init; }
     public long CurrentSequence { get; init; }
 
     public static DaemonSessionSummary FromSnapshot(SessionSnapshot s) => new()
@@ -102,6 +105,8 @@ public sealed record DaemonSessionSummary
         ContextTokens = s.ContextTokens,
         PendingFolderMove = s.PendingFolderMove,
         PendingPermissions = [.. s.PendingPermissions],
+        QueuedPrompts = [.. s.QueuedPrompts],
+        Goal = s.Goal,
         CurrentSequence = s.CurrentSequence,
     };
 
@@ -125,6 +130,8 @@ public sealed record DaemonSessionSummary
             ContextTokens = ContextTokens,
             PendingFolderMove = PendingFolderMove,
             PendingPermissions = PendingPermissions,
+            QueuedPrompts = QueuedPrompts,
+            Goal = Goal,
             CurrentSequence = CurrentSequence,
             OldestBufferedSequence = oldestBufferedSequence > 0 ? oldestBufferedSequence : CurrentSequence,
             BufferTruncated = bufferTruncated,
@@ -262,6 +269,8 @@ public static class DaemonEventCodec
 [JsonSerializable(typeof(PromptImage))]
 [JsonSerializable(typeof(PermissionRequest))]
 [JsonSerializable(typeof(PermissionDecision))]
+[JsonSerializable(typeof(SessionQueueItem))]
+[JsonSerializable(typeof(ActiveGoal))]
 [JsonSerializable(typeof(RemoteControlInfo))]
 [JsonSerializable(typeof(SessionStartedEvent))]
 [JsonSerializable(typeof(AccountInfoEvent))]

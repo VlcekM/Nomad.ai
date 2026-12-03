@@ -17,17 +17,24 @@ public sealed class SessionRuntime : ISessionRuntime
     private readonly string? _rawLogPath;
     private readonly Lock _stateLock = new();
     private readonly Lock _rawLogLock = new();
+    private readonly Lock _goalLock = new();
     private readonly SemaphoreSlim _startGate = new(1, 1);
 
     private readonly List<SessionEventEnvelope> _buffer = [];
     private readonly List<PermissionRequest> _pendingPermissions = [];
+    private readonly List<SessionQueueItem> _queue = [];
+    private readonly GoalTracker _goalTracker = new();
 
     private IAgentBackend? _inner;
     private CancellationTokenSource _agentToolsStop = new();
     private bool _restartRequired;
     private bool _disposed;
+    private bool _endGoalOnStop;
+    private bool _endingGoal;
+    private long _goalEndGeneration;
     private long _stopGeneration;
     private (string? Path, DateTime Written) _startedPrompt;
+    private ActiveGoal? _activeGoal;
 
     private string? _sessionId;
     private string? _workingDirectory;
@@ -58,6 +65,18 @@ public sealed class SessionRuntime : ISessionRuntime
     public string Key { get; }
 
     public string Backend { get; }
+
+    /// <summary>Headless transcript projection for phone/browser serving without Avalonia.</summary>
+    public SessionTranscript Transcript { get; } = new();
+
+    /// <summary>
+    /// When true, queued prompts added via <see cref="EnqueuePrompt"/> are sent automatically when a
+    /// running turn finishes normally. Enabled by <c>Nomad.Daemon</c> when running headless.
+    /// </summary>
+    public bool AutoDrainQueueWhenIdle { get; set; }
+
+    /// <summary>Latest active Claude Code <c>/goal</c> read from the transcript, or null.</summary>
+    public ActiveGoal? Goal { get { lock (_stateLock) return _activeGoal; } }
 
     public string DisplayName
     {
@@ -391,13 +410,215 @@ public sealed class SessionRuntime : ISessionRuntime
         }
     }
 
+    /// <summary>
+    /// Atomically queues <paramref name="text"/> if a turn is running, or sends it immediately if idle.
+    /// Returns true if queued behind a running turn, false if sent immediately.
+    /// </summary>
+    public async Task<bool> EnqueueOrSendAsync(
+        string text,
+        IReadOnlyList<PromptImage>? images = null,
+        string? from = null,
+        CancellationToken cancellationToken = default)
+    {
+        lock (_stateLock)
+        {
+            if (_isTurnRunning)
+            {
+                _queue.Add(new SessionQueueItem(Guid.NewGuid().ToString("N"), text, images, from));
+                return true;
+            }
+        }
+
+        await SendPromptCoreAsync(text, null, images, from, cancellationToken).ConfigureAwait(false);
+        return false;
+    }
+
+    public SessionQueueItem EnqueuePrompt(string text, IReadOnlyList<PromptImage>? images = null, string? from = null)
+    {
+        var item = new SessionQueueItem(Guid.NewGuid().ToString("N"), text, images, from);
+        lock (_stateLock)
+        {
+            _queue.Add(item);
+        }
+
+        return item;
+    }
+
+    public bool RemoveQueuedPrompt(string id)
+    {
+        lock (_stateLock)
+        {
+            return _queue.RemoveAll(q => string.Equals(q.Id, id, StringComparison.Ordinal)) > 0;
+        }
+    }
+
+    public bool EditQueuedPrompt(string id, string text)
+    {
+        lock (_stateLock)
+        {
+            var idx = _queue.FindIndex(q => string.Equals(q.Id, id, StringComparison.Ordinal));
+            if (idx < 0)
+            {
+                return false;
+            }
+
+            _queue[idx] = _queue[idx] with { Text = text };
+            return true;
+        }
+    }
+
+    public IReadOnlyList<SessionQueueItem> GetQueuedPrompts()
+    {
+        lock (_stateLock)
+        {
+            return _queue.ToList();
+        }
+    }
+
+    /// <summary>Refreshes <see cref="Goal"/> incrementally from the Claude Code transcript file.</summary>
+    public ActiveGoal? RefreshGoal()
+    {
+        lock (_goalLock)
+        {
+            if (Backend != AgentBackends.ClaudeCode || SessionId is not { } id || _store?.FindTranscript(id) is not { } file)
+            {
+                lock (_stateLock)
+                {
+                    _activeGoal = null;
+                }
+
+                return null;
+            }
+
+            try
+            {
+                var goal = _goalTracker.Update(file);
+                lock (_stateLock)
+                {
+                    _activeGoal = goal;
+                }
+
+                return goal;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                return Goal;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Ends an active Claude Code <c>/goal</c>: records a notice, interrupts the running turn if any,
+    /// and sends <c>/goal clear</c> once idle.
+    /// </summary>
+    public async Task<string> EndGoalFromAgentAsync(string reason, CancellationToken cancellationToken = default)
+    {
+        var goal = RefreshGoal();
+        if (goal is null)
+        {
+            throw new ChatMessageException("This chat has no active goal, so there is nothing to end.");
+        }
+
+        bool isRunning;
+        long gen;
+        lock (_stateLock)
+        {
+            if (_endingGoal)
+            {
+                return "The goal is already being ended. End your turn now.";
+            }
+
+            _endingGoal = true;
+            _goalEndGeneration++;
+            gen = _goalEndGeneration;
+            isRunning = _isTurnRunning;
+            if (isRunning)
+            {
+                _endGoalOnStop = true;
+            }
+        }
+
+        Transcript.RecordNotice("Claude ended its goal: " + reason.ReplaceLineEndings(" ").Trim());
+
+        if (isRunning)
+        {
+            _ = Task.Run(async () =>
+            {
+                await Task.Delay(TimeSpan.FromSeconds(2), CancellationToken.None).ConfigureAwait(false);
+                bool shouldInterrupt;
+                lock (_stateLock)
+                {
+                    shouldInterrupt = _endGoalOnStop && _goalEndGeneration == gen && _isTurnRunning;
+                }
+
+                if (shouldInterrupt)
+                {
+                    await InterruptAsync(CancellationToken.None).ConfigureAwait(false);
+                }
+            }, CancellationToken.None);
+
+            return "Nomad will stop this turn in about two seconds and send /goal clear, which ends the goal. Do not write anything more; end your turn now.";
+        }
+
+        if (!IsProcessRunning)
+        {
+            lock (_stateLock)
+            {
+                _endingGoal = false;
+            }
+
+            throw new ChatMessageException("The chat is not running right now; ask the user to send /goal clear.");
+        }
+
+        await SendGoalClearAsync(cancellationToken).ConfigureAwait(false);
+        return "Sent /goal clear to end the goal.";
+    }
+
+    private async Task SendGoalClearAsync(CancellationToken cancellationToken = default)
+    {
+        lock (_stateLock)
+        {
+            _endGoalOnStop = false;
+            _goalEndGeneration++;
+        }
+
+        try
+        {
+            if (GetInner() is { IsProcessRunning: true })
+            {
+                await SendPromptAsync("/goal clear", cancellationToken: cancellationToken).ConfigureAwait(false);
+            }
+        }
+        catch (Exception)
+        {
+        }
+        finally
+        {
+            lock (_stateLock)
+            {
+                _endingGoal = false;
+            }
+
+            RefreshGoal();
+        }
+    }
+
     public Task SendPromptAsync(
         string text,
         string? uuid = null,
         IReadOnlyList<PromptImage>? images = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        SendPromptCoreAsync(text, uuid, images, from: null, cancellationToken);
+
+    private Task SendPromptCoreAsync(
+        string text,
+        string? uuid,
+        IReadOnlyList<PromptImage>? images,
+        string? from,
+        CancellationToken cancellationToken)
     {
         var backend = RequireInner();
+        Transcript.RecordUserPrompt(text, from);
         return backend.SendPromptAsync(text, uuid, images, cancellationToken);
     }
 
@@ -412,6 +633,7 @@ public sealed class SessionRuntime : ISessionRuntime
             throw new InvalidOperationException($"{DisplayName} does not support steering a running turn.");
         }
 
+        Transcript.RecordUserPrompt(text);
         return steerable.SteerAsync(text, images, uuid, cancellationToken);
     }
 
@@ -424,6 +646,8 @@ public sealed class SessionRuntime : ISessionRuntime
         {
             _pendingPermissions.RemoveAll(p => string.Equals(p.RequestId, request.RequestId, StringComparison.Ordinal));
         }
+
+        Transcript.MarkPermissionAnswered(request.RequestId, decision.Choice == PermissionChoice.Deny ? "Denied" : "Allowed");
 
         if (GetInner() is { } backend)
         {
@@ -502,7 +726,11 @@ public sealed class SessionRuntime : ISessionRuntime
             _inner = null;
             _restartRequired = false;
             _isTurnRunning = false;
+            _endGoalOnStop = false;
+            _endingGoal = false;
+            _goalEndGeneration++;
             _pendingPermissions.Clear();
+            _queue.Clear();
             _pendingFolderMove = null;
             _buffer.Clear();
         }
@@ -563,6 +791,8 @@ public sealed class SessionRuntime : ISessionRuntime
                 ContextTokens = _contextTokens,
                 PendingFolderMove = _pendingFolderMove,
                 PendingPermissions = _pendingPermissions.ToList(),
+                QueuedPrompts = _queue.ToList(),
+                Goal = _activeGoal,
                 CurrentSequence = _sequence,
                 OldestBufferedSequence = oldest,
                 BufferTruncated = truncated,
@@ -604,6 +834,10 @@ public sealed class SessionRuntime : ISessionRuntime
     private void OnInnerEvent(IAgentBackend source, AgentEvent e)
     {
         SessionEventEnvelope envelope;
+        bool triggerGoalClear = false;
+        SessionQueueItem? nextQueued = null;
+        bool refreshGoal = false;
+
         lock (_stateLock)
         {
             if (!ReferenceEquals(source, _inner))
@@ -683,11 +917,27 @@ public sealed class SessionRuntime : ISessionRuntime
                         _contextTokens = completed.Result.ContextTokens;
                     }
 
+                    refreshGoal = Backend == AgentBackends.ClaudeCode;
+                    if (_endGoalOnStop)
+                    {
+                        _endGoalOnStop = false;
+                        triggerGoalClear = true;
+                    }
+                    else if (AutoDrainQueueWhenIdle && !completed.Result.Interrupted && !completed.Result.IsError && _queue.Count > 0)
+                    {
+                        nextQueued = _queue[0];
+                        _queue.RemoveAt(0);
+                    }
+
                     break;
 
                 case ProcessExitedEvent:
                     _isTurnRunning = false;
+                    _endGoalOnStop = false;
+                    _endingGoal = false;
+                    _goalEndGeneration++;
                     _pendingPermissions.Clear();
+                    _queue.Clear();
                     _pendingFolderMove = null;
                     _inner = null;
                     _buffer.Clear();
@@ -703,8 +953,33 @@ public sealed class SessionRuntime : ISessionRuntime
             }
         }
 
+        Transcript.Apply(e);
         EventReceived?.Invoke(e);
         EnvelopedEventReceived?.Invoke(envelope);
+
+        if (refreshGoal)
+        {
+            _ = Task.Run(RefreshGoal);
+        }
+
+        if (triggerGoalClear)
+        {
+            _ = Task.Run(() => SendGoalClearAsync());
+        }
+        else if (nextQueued is { } queued)
+        {
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    await SendPromptCoreAsync(queued.Text, null, queued.Images, queued.From, CancellationToken.None).ConfigureAwait(false);
+                }
+                catch (Exception ex)
+                {
+                    Transcript.RecordNotice("Could not deliver queued message: " + ex.Message);
+                }
+            });
+        }
     }
 
     private static (string? Path, DateTime Written) PromptStamp(string? path)

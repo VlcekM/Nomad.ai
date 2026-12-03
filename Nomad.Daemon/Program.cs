@@ -160,15 +160,24 @@ internal static class Program
 
             try
             {
-                if (targetRuntime.IsTurnRunning)
+                if (targetRuntime.IsTurnRunning && targetRuntime.CanSteer)
                 {
-                    if (!targetRuntime.CanSteer)
-                    {
-                        throw new ChatMessageException($"\"{target}\" is busy in a turn and cannot accept a mid-turn message right now.");
-                    }
-
                     await targetRuntime.SteerAsync(envelope, null, Guid.NewGuid().ToString()).ConfigureAwait(false);
                     return $"Delivered into \"{target}\"'s running turn: it reads it at its next step.";
+                }
+
+                if (targetRuntime is SessionRuntime sr)
+                {
+                    sr.AutoDrainQueueWhenIdle = true;
+                    var queued = await sr.EnqueueOrSendAsync(envelope, from: senderInfo?.Title).ConfigureAwait(false);
+                    return queued
+                        ? $"Queued for \"{target}\": it is in a turn and gets the message when that ends."
+                        : $"Delivered to \"{target}\", which is working on it now.";
+                }
+
+                if (targetRuntime.IsTurnRunning)
+                {
+                    throw new ChatMessageException($"\"{target}\" is busy in a turn and cannot accept a mid-turn message right now.");
                 }
 
                 await targetRuntime.SendPromptAsync(envelope).ConfigureAwait(false);
@@ -184,8 +193,15 @@ internal static class Program
             }
         }
 
-        public Task<string> EndGoalAsync(string? callerKey, string reason) =>
-            throw new ChatMessageException("Ending a /goal from a daemon-hosted tool is not wired yet; ask the user to send /goal clear.");
+        public async Task<string> EndGoalAsync(string? callerKey, string reason)
+        {
+            if (string.IsNullOrWhiteSpace(callerKey) || host.Find(callerKey) is not SessionRuntime runtime)
+            {
+                throw new ChatMessageException("Nomad can't find this chat to end its goal. Tell the user to send /goal clear.");
+            }
+
+            return await runtime.EndGoalFromAgentAsync(reason).ConfigureAwait(false);
+        }
 
         private bool TryCountSend(string callerKey)
         {
