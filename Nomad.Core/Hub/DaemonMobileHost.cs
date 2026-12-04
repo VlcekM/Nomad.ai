@@ -1131,12 +1131,20 @@ public sealed class DaemonMobileHost : IAsyncDisposable
                 new("high", "High"),
                 new("xhigh", "Extra high"),
             },
-            AgentBackends.Antigravity => new List<ChatChoice>
-            {
-                new("low", "Low"),
-                new("medium", "Medium"),
-                new("high", "High"),
-            },
+            AgentBackends.Antigravity => model is "gemini-4-neon" or "gemini-4-hydrogen"
+                ? new List<ChatChoice>
+                {
+                    new("low", "Low"),
+                    new("medium", "Medium"),
+                    new("high", "High"),
+                    new("max", "Max"),
+                }
+                : new List<ChatChoice>
+                {
+                    new("low", "Low"),
+                    new("medium", "Medium"),
+                    new("high", "High"),
+                },
             _ => [],
         };
 
@@ -1146,11 +1154,13 @@ public sealed class DaemonMobileHost : IAsyncDisposable
         {
             if (!string.IsNullOrWhiteSpace(id) && seenModels.Add(id))
             {
-                models.Add(new ChatChoice(id, string.IsNullOrWhiteSpace(name) ? id : name));
+                var label = string.IsNullOrWhiteSpace(name) || string.Equals(name, id, StringComparison.Ordinal)
+                    ? FormatModelName(id)
+                    : name;
+                models.Add(new ChatChoice(id, label));
             }
         }
 
-        AddModel(model);
         switch (backend)
         {
             case AgentBackends.ClaudeCode:
@@ -1176,6 +1186,8 @@ public sealed class DaemonMobileHost : IAsyncDisposable
                 break;
         }
 
+        AddModel(model);
+
         return new ChatSettings(
             Model: model ?? DefaultModelFor(backend, settings),
             Models: models,
@@ -1185,6 +1197,54 @@ public sealed class DaemonMobileHost : IAsyncDisposable
             Modes: modes,
             Title: title,
             Pinned: pinned);
+    }
+
+    private static string FormatModelName(string id)
+    {
+        if (string.IsNullOrWhiteSpace(id))
+        {
+            return "Default model";
+        }
+
+        var slash = id.IndexOf('/');
+        if (slash >= 0 && slash + 1 < id.Length)
+        {
+            return id[(slash + 1)..];
+        }
+
+        if (id.StartsWith("gemini-", StringComparison.OrdinalIgnoreCase))
+        {
+            var parts = id.Split('-', StringSplitOptions.RemoveEmptyEntries);
+            return string.Join(" ", parts.Select(p => char.ToUpperInvariant(p[0]) + p[1..]));
+        }
+
+        if (id.StartsWith("gpt", StringComparison.OrdinalIgnoreCase))
+        {
+            var rest = id[3..].Split('-', StringSplitOptions.RemoveEmptyEntries);
+            return "GPT" + (rest.Length > 0 ? "-" + string.Join("-", rest.Select(p => char.IsLetter(p[0]) ? char.ToUpperInvariant(p[0]) + p[1..] : p)) : "");
+        }
+
+        var match = System.Text.RegularExpressions.Regex.Match(
+            id,
+            @"^(?:claude-)?([a-z]+)(?:-(\d+)(?:-(\d{1,2})(?!\d))?)?",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        if (match.Success)
+        {
+            var family = match.Groups[1].Value;
+            var label = char.ToUpperInvariant(family[0]) + family[1..].ToLowerInvariant();
+            if (match.Groups[2].Success)
+            {
+                label += " " + match.Groups[2].Value;
+                if (match.Groups[3].Success)
+                {
+                    label += "." + match.Groups[3].Value;
+                }
+            }
+
+            return label;
+        }
+
+        return id;
     }
 
     private static string? DefaultModelFor(string backend, NomadSettings settings) => backend switch
