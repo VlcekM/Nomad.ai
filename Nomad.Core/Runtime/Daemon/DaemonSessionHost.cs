@@ -161,21 +161,29 @@ public sealed class DaemonSessionHost : ISessionHost
             _readCts = cts;
             _readLoop = Task.Run(() => ReadLoopAsync(pipe, cts.Token), CancellationToken.None);
 
-            var hello = await SendCoreAsync(new DaemonRequest { Method = "hello" }, cancellationToken).ConfigureAwait(false);
-            if (hello.Hello is not { } info)
+            try
+            {
+                var hello = await SendCoreAsync(new DaemonRequest { Method = "hello" }, cancellationToken).ConfigureAwait(false);
+                if (hello.Hello is not { } info)
+                {
+                    await ClosePipeAsync().ConfigureAwait(false);
+                    throw new InvalidOperationException("Nomad.Daemon did not return a handshake response.");
+                }
+
+                if (info.ProtocolVersion != DaemonProtocol.ProtocolVersion)
+                {
+                    await ClosePipeAsync().ConfigureAwait(false);
+                    throw new InvalidOperationException(
+                        $"Nomad.Daemon protocol version {info.ProtocolVersion} does not match expected version {DaemonProtocol.ProtocolVersion}. Restart the daemon to update it.");
+                }
+
+                ServerInfo = info;
+            }
+            catch
             {
                 await ClosePipeAsync().ConfigureAwait(false);
-                throw new InvalidOperationException("Nomad.Daemon did not return a handshake response.");
+                throw;
             }
-
-            if (info.ProtocolVersion != DaemonProtocol.ProtocolVersion)
-            {
-                await ClosePipeAsync().ConfigureAwait(false);
-                throw new InvalidOperationException(
-                    $"Nomad.Daemon protocol version {info.ProtocolVersion} does not match expected version {DaemonProtocol.ProtocolVersion}. Restart the daemon to update it.");
-            }
-
-            ServerInfo = info;
         }
         finally
         {

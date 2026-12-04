@@ -40,6 +40,7 @@ public sealed class SessionRuntime : ISessionRuntime
     private bool _remoteControl;
     private string? _remoteControlStatus;
     private bool _isTurnRunning;
+    private bool _sendInFlight;
     private long _processGeneration;
     private DateTime _lastActivityUtc = DateTime.UtcNow;
     private long _contextTokens;
@@ -337,6 +338,10 @@ public sealed class SessionRuntime : ISessionRuntime
             {
                 TryHydrateTranscript(options.ResumeSessionId);
             }
+            else
+            {
+                Transcript.MarkHistoryLoaded();
+            }
 
             if (_rawLogPath is { } log && backend is ClaudeCodeBackend claude)
             {
@@ -460,15 +465,27 @@ public sealed class SessionRuntime : ISessionRuntime
     {
         lock (_stateLock)
         {
-            if (_isTurnRunning)
+            if (_isTurnRunning || _sendInFlight)
             {
                 _queue.Add(new SessionQueueItem(Guid.NewGuid().ToString("N"), text, images, from));
                 return true;
             }
+
+            _sendInFlight = true;
         }
 
-        await SendPromptCoreAsync(text, null, images, from, cancellationToken).ConfigureAwait(false);
-        return false;
+        try
+        {
+            await SendPromptCoreAsync(text, null, images, from, cancellationToken).ConfigureAwait(false);
+            return false;
+        }
+        finally
+        {
+            lock (_stateLock)
+            {
+                _sendInFlight = false;
+            }
+        }
     }
 
     public SessionQueueItem EnqueuePrompt(string text, IReadOnlyList<PromptImage>? images = null, string? from = null)
@@ -557,7 +574,13 @@ public sealed class SessionRuntime : ISessionRuntime
             _pendingPermissions.RemoveAll(p => string.Equals(p.RequestId, request.RequestId, StringComparison.Ordinal));
         }
 
-        Transcript.MarkPermissionAnswered(request.RequestId, decision.Choice == PermissionChoice.Deny ? "Denied" : "Allowed");
+        var answerLabel = decision.Choice switch
+        {
+            PermissionChoice.AllowForSession => "Allowed for session",
+            PermissionChoice.Allow => decision.UpdatedInput is not null ? "Answered" : "Allowed",
+            _ => "Denied",
+        };
+        Transcript.MarkPermissionAnswered(request.RequestId, answerLabel);
 
         if (GetInner() is { } backend)
         {
@@ -718,6 +741,9 @@ public sealed class SessionRuntime : ISessionRuntime
             _inner = null;
             _restartRequired = false;
             _isTurnRunning = false;
+            _sendInFlight = false;
+            _remoteControl = false;
+            _remoteControlStatus = null;
             _pendingPermissions.Clear();
             _queue.Clear();
             _pendingFolderMove = null;
@@ -828,6 +854,7 @@ public sealed class SessionRuntime : ISessionRuntime
     {
         SessionEventEnvelope envelope;
         SessionQueueItem? nextQueued = null;
+        IAgentBackend? exitedBackend = null;
 
         lock (_stateLock)
         {
@@ -902,13 +929,18 @@ public sealed class SessionRuntime : ISessionRuntime
 
                 case TurnCompletedEvent completed:
                     _isTurnRunning = false;
+                    _sendInFlight = false;
                     _pendingPermissions.Clear();
                     if (completed.Result.ContextTokens > 0)
                     {
                         _contextTokens = completed.Result.ContextTokens;
                     }
 
-                    if (AutoDrainQueueWhenIdle && !completed.Result.Interrupted && !completed.Result.IsError && _queue.Count > 0)
+                    if (completed.Result.Interrupted || completed.Result.IsError)
+                    {
+                        _queue.Clear();
+                    }
+                    else if (AutoDrainQueueWhenIdle && _queue.Count > 0)
                     {
                         nextQueued = _queue[0];
                         _queue.RemoveAt(0);
@@ -918,9 +950,13 @@ public sealed class SessionRuntime : ISessionRuntime
 
                 case ProcessExitedEvent:
                     _isTurnRunning = false;
+                    _sendInFlight = false;
+                    _remoteControl = false;
+                    _remoteControlStatus = null;
                     _pendingPermissions.Clear();
                     _queue.Clear();
                     _pendingFolderMove = null;
+                    exitedBackend = _inner;
                     _inner = null;
                     _buffer.Clear();
                     break;
@@ -938,6 +974,20 @@ public sealed class SessionRuntime : ISessionRuntime
         Transcript.Apply(e);
         EventReceived?.Invoke(e);
         EnvelopedEventReceived?.Invoke(envelope);
+
+        if (exitedBackend is not null)
+        {
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    await exitedBackend.DisposeAsync().ConfigureAwait(false);
+                }
+                catch (Exception)
+                {
+                }
+            });
+        }
 
         if (nextQueued is { } queued)
         {

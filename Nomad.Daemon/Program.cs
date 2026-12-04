@@ -41,10 +41,20 @@ internal static class Program
 
                     break;
                 case "--settings":
-                    settingsPath = Path.GetFullPath(Next());
+                    var settingsCandidate = Next();
+                    if (!string.IsNullOrWhiteSpace(settingsCandidate))
+                    {
+                        settingsPath = Path.GetFullPath(settingsCandidate);
+                    }
+
                     break;
                 case "--log":
-                    rawLogPath = Path.GetFullPath(Next());
+                    var logCandidate = Next();
+                    if (!string.IsNullOrWhiteSpace(logCandidate))
+                    {
+                        rawLogPath = Path.GetFullPath(logCandidate);
+                    }
+
                     break;
             }
         }

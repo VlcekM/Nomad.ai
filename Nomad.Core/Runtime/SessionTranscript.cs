@@ -28,6 +28,15 @@ public sealed class SessionTranscript
 
     public bool IsHistoryLoaded { get { lock (_lock) return _historyLoaded; } }
 
+    /// <summary>Marks history as loaded for a brand-new session so lazy hydration never re-merges its own disk transcript.</summary>
+    public void MarkHistoryLoaded()
+    {
+        lock (_lock)
+        {
+            _historyLoaded = true;
+        }
+    }
+
     /// <summary>
     /// Replaces the transcript with items loaded from disk (<see cref="SessionHistory"/>).
     /// </summary>

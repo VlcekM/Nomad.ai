@@ -390,6 +390,11 @@ public sealed class DaemonMobileHost : IAsyncDisposable
             throw new InvalidOperationException("This PC isn't sharing its chats right now.");
         }
 
+        if (!IsSafeSessionId(id))
+        {
+            throw new InvalidOperationException("Invalid chat identifier.");
+        }
+
         var settings = _getSettings();
         var normalized = AgentBackends.Normalize(backend);
         var thinkingInFull = settings.ShowThinking;
@@ -598,6 +603,11 @@ public sealed class DaemonMobileHost : IAsyncDisposable
         if (!_enabled())
         {
             return new ChatInputResult(false, "This PC isn't sharing its chats right now.");
+        }
+
+        if (!IsSafeSessionId(id))
+        {
+            return new ChatInputResult(false, "Invalid chat identifier.");
         }
 
         var normalizedBackend = AgentBackends.Normalize(backend);
@@ -888,6 +898,7 @@ public sealed class DaemonMobileHost : IAsyncDisposable
                 if (runtime is not null)
                 {
                     await runtime.StopAsync().ConfigureAwait(false);
+                    await _host.RemoveAsync(runtime.Key).ConfigureAwait(false);
                 }
 
                 if (normalizedBackend == AgentBackends.Antigravity)
@@ -907,7 +918,7 @@ public sealed class DaemonMobileHost : IAsyncDisposable
                         {
                             File.Delete(file);
                         }
-                        catch (IOException)
+                        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                         {
                             return new ChatInputResult(false, "Couldn't delete that chat's file on the PC.");
                         }
@@ -1028,6 +1039,11 @@ public sealed class DaemonMobileHost : IAsyncDisposable
         if (!_enabled())
         {
             throw new InvalidOperationException("This PC isn't sharing its chats right now.");
+        }
+
+        if (!IsSafeSessionId(id))
+        {
+            throw new InvalidOperationException("Invalid chat identifier.");
         }
 
         var settings = _getSettings();
@@ -1345,6 +1361,11 @@ public sealed class DaemonMobileHost : IAsyncDisposable
             throw new InvalidOperationException("This PC isn't sharing its chats right now.");
         }
 
+        if (!IsSafeSessionId(id))
+        {
+            throw new InvalidOperationException("Invalid chat identifier.");
+        }
+
         var normalized = AgentBackends.Normalize(backend);
         SessionTranscript? transcript = FindLiveRuntime(normalized, id)?.Transcript;
         if (transcript is null)
@@ -1565,6 +1586,25 @@ public sealed class DaemonMobileHost : IAsyncDisposable
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
         }
+    }
+
+    private static bool IsSafeSessionId(string? id)
+    {
+        if (string.IsNullOrWhiteSpace(id) || id is "." or "..")
+        {
+            return false;
+        }
+
+        if (id.Contains("..", StringComparison.Ordinal)
+            || id.Contains('/')
+            || id.Contains('\\')
+            || id.Contains(':'))
+        {
+            return false;
+        }
+
+        var invalid = Path.GetInvalidFileNameChars();
+        return id.IndexOfAny(invalid) < 0;
     }
 
     private static string Clip(string text, int max) =>
