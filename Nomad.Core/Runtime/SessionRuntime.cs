@@ -33,7 +33,12 @@ public sealed class SessionRuntime : ISessionRuntime
     private string? _sessionId;
     private string? _workingDirectory;
     private string? _model;
+    private string? _effort;
     private string? _permissionMode;
+    private bool _fastMode;
+    private bool _ultracode;
+    private bool _remoteControl;
+    private string? _remoteControlStatus;
     private bool _isTurnRunning;
     private long _processGeneration;
     private DateTime _lastActivityUtc = DateTime.UtcNow;
@@ -360,7 +365,10 @@ public sealed class SessionRuntime : ISessionRuntime
                 _startedPrompt = promptStamp;
                 _workingDirectory = options.WorkingDirectory;
                 _model = options.Model ?? _model;
+                _effort = options.Effort ?? _effort;
                 _permissionMode = options.PermissionMode ?? _permissionMode;
+                _fastMode = options.FastMode;
+                _ultracode = options.Ultracode;
                 if (!options.ForkSession && !string.IsNullOrEmpty(options.ResumeSessionId))
                 {
                     _sessionId ??= options.ResumeSessionId;
@@ -563,30 +571,100 @@ public sealed class SessionRuntime : ISessionRuntime
         return GetInner() is { } backend ? backend.InterruptAsync(cancellationToken) : Task.CompletedTask;
     }
 
-    public Task<bool> SetModelAsync(string model, CancellationToken cancellationToken = default) =>
-        GetInner() is { IsProcessRunning: true } backend
-            ? backend.SetModelAsync(model, cancellationToken)
-            : Task.FromResult(false);
+    public async Task<bool> SetModelAsync(string model, CancellationToken cancellationToken = default)
+    {
+        if (GetInner() is not { IsProcessRunning: true } backend)
+        {
+            return false;
+        }
 
-    public Task<bool> SetPermissionModeAsync(string mode, CancellationToken cancellationToken = default) =>
-        GetInner() is { IsProcessRunning: true } backend
-            ? backend.SetPermissionModeAsync(mode, cancellationToken)
-            : Task.FromResult(false);
+        var ok = await backend.SetModelAsync(model, cancellationToken).ConfigureAwait(false);
+        if (ok)
+        {
+            lock (_stateLock)
+            {
+                _model = model;
+            }
+        }
 
-    public Task<bool> SetEffortAsync(string? effort, CancellationToken cancellationToken = default) =>
-        GetInner() is { IsProcessRunning: true } backend
-            ? backend.SetEffortAsync(effort, cancellationToken)
-            : Task.FromResult(false);
+        return ok;
+    }
 
-    public Task<bool> SetFastModeAsync(bool enabled, CancellationToken cancellationToken = default) =>
-        GetInner() is { IsProcessRunning: true } backend
-            ? backend.SetFastModeAsync(enabled, cancellationToken)
-            : Task.FromResult(false);
+    public async Task<bool> SetPermissionModeAsync(string mode, CancellationToken cancellationToken = default)
+    {
+        if (GetInner() is not { IsProcessRunning: true } backend)
+        {
+            return false;
+        }
 
-    public Task<bool> SetWorkflowSettingsAsync(bool? ultracode, string? size, CancellationToken cancellationToken = default) =>
-        GetInner() is { IsProcessRunning: true } backend
-            ? backend.SetWorkflowSettingsAsync(ultracode, size, cancellationToken)
-            : Task.FromResult(false);
+        var ok = await backend.SetPermissionModeAsync(mode, cancellationToken).ConfigureAwait(false);
+        if (ok)
+        {
+            lock (_stateLock)
+            {
+                _permissionMode = mode;
+            }
+        }
+
+        return ok;
+    }
+
+    public async Task<bool> SetEffortAsync(string? effort, CancellationToken cancellationToken = default)
+    {
+        if (GetInner() is not { IsProcessRunning: true } backend)
+        {
+            return false;
+        }
+
+        var ok = await backend.SetEffortAsync(effort, cancellationToken).ConfigureAwait(false);
+        if (ok)
+        {
+            lock (_stateLock)
+            {
+                _effort = effort;
+            }
+        }
+
+        return ok;
+    }
+
+    public async Task<bool> SetFastModeAsync(bool enabled, CancellationToken cancellationToken = default)
+    {
+        if (GetInner() is not { IsProcessRunning: true } backend)
+        {
+            return false;
+        }
+
+        var ok = await backend.SetFastModeAsync(enabled, cancellationToken).ConfigureAwait(false);
+        if (ok)
+        {
+            lock (_stateLock)
+            {
+                _fastMode = enabled;
+            }
+        }
+
+        return ok;
+    }
+
+    public async Task<bool> SetWorkflowSettingsAsync(bool? ultracode, string? size, CancellationToken cancellationToken = default)
+    {
+        if (GetInner() is not { IsProcessRunning: true } backend)
+        {
+            return false;
+        }
+
+        var ok = await backend.SetWorkflowSettingsAsync(ultracode, size, cancellationToken).ConfigureAwait(false);
+        if (ok && ultracode.HasValue)
+        {
+            lock (_stateLock)
+            {
+                _ultracode = ultracode.Value;
+            }
+        }
+
+        return ok;
+    }
 
     public Task<bool> StopTaskAsync(string taskId, CancellationToken cancellationToken = default) =>
         GetInner() is { IsProcessRunning: true } backend
@@ -608,14 +686,26 @@ public sealed class SessionRuntime : ISessionRuntime
             ? backend.GenerateTitleAsync(description, persist, cancellationToken)
             : Task.FromResult<string?>(null);
 
-    public Task<RemoteControlInfo?> SetRemoteControlAsync(
+    public async Task<RemoteControlInfo?> SetRemoteControlAsync(
         bool enabled,
         string? name,
         string? reattachSessionId = null,
-        CancellationToken cancellationToken = default) =>
-        GetInner() is { IsProcessRunning: true } backend
-            ? backend.SetRemoteControlAsync(enabled, name, reattachSessionId, cancellationToken)
-            : Task.FromResult<RemoteControlInfo?>(null);
+        CancellationToken cancellationToken = default)
+    {
+        if (GetInner() is not { IsProcessRunning: true } backend)
+        {
+            return null;
+        }
+
+        var info = await backend.SetRemoteControlAsync(enabled, name, reattachSessionId, cancellationToken).ConfigureAwait(false);
+        lock (_stateLock)
+        {
+            _remoteControl = enabled && info is not null;
+            _remoteControlStatus = _remoteControl ? info?.SessionUrl ?? "On" : null;
+        }
+
+        return info;
+    }
 
     public async Task StopAsync()
     {
@@ -680,7 +770,12 @@ public sealed class SessionRuntime : ISessionRuntime
                 SessionId = _sessionId ?? inner?.SessionId,
                 WorkingDirectory = _workingDirectory,
                 Model = _model,
+                Effort = _effort,
                 PermissionMode = _permissionMode,
+                FastMode = _fastMode,
+                Ultracode = _ultracode,
+                RemoteControl = _remoteControl,
+                RemoteControlStatus = _remoteControlStatus,
                 IsProcessRunning = inner?.IsProcessRunning == true,
                 IsTurnRunning = _isTurnRunning,
                 SupportsSteering = inner is ISteerableBackend,

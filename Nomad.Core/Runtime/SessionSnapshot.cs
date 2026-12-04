@@ -21,7 +21,12 @@ public sealed record SessionSnapshot
     public string? SessionId { get; init; }
     public string? WorkingDirectory { get; init; }
     public string? Model { get; init; }
+    public string? Effort { get; init; }
     public string? PermissionMode { get; init; }
+    public bool FastMode { get; init; }
+    public bool Ultracode { get; init; }
+    public bool RemoteControl { get; init; }
+    public string? RemoteControlStatus { get; init; }
     public bool IsProcessRunning { get; init; }
     public bool IsTurnRunning { get; init; }
     public bool SupportsSteering { get; init; }

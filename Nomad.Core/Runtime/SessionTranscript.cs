@@ -114,7 +114,15 @@ public sealed class SessionTranscript
                     break;
 
                 case HistoryThinking th when !string.IsNullOrWhiteSpace(th.Text):
-                    AddThinkingStepLocked(th.Text);
+                    if (_openActivity is not null)
+                    {
+                        AddThinkingStepLocked(th.Text);
+                    }
+                    else
+                    {
+                        _entries.Add(new MutableEntry("thinking", th.Text));
+                    }
+
                     break;
 
                 case HistoryToolCall tc:
@@ -383,7 +391,7 @@ public sealed class SessionTranscript
             for (var i = start; i < end; i++)
             {
                 var m = _entries[i];
-                if (m.Kind == "thinking" && !thinkingInFull)
+                if (m.Kind == "thinking" && string.IsNullOrWhiteSpace(m.Text))
                 {
                     continue;
                 }

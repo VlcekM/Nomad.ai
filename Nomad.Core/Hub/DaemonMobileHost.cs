@@ -691,8 +691,15 @@ public sealed class DaemonMobileHost : IAsyncDisposable
                     return new ChatInputResult(false, "Start the chat before changing its effort.");
                 }
 
-                var ok = await runtime.SetEffortAsync(input.Choice).ConfigureAwait(false);
-                return new ChatInputResult(ok, ok ? "Effort changed." : "Couldn't change the effort.");
+                try
+                {
+                    var ok = await runtime.SetEffortAsync(input.Choice).ConfigureAwait(false);
+                    return new ChatInputResult(ok, ok ? "Effort changed." : "Couldn't change the effort.");
+                }
+                catch (InvalidOperationException ex)
+                {
+                    return new ChatInputResult(false, ex.Message);
+                }
             }
 
             case "mode":
@@ -754,6 +761,17 @@ public sealed class DaemonMobileHost : IAsyncDisposable
                 if (runtime is not null)
                 {
                     renamed = await runtime.RenameAsync(title).ConfigureAwait(false);
+                }
+
+                if (!renamed && normalizedBackend == AgentBackends.Antigravity)
+                {
+                    renamed = _mutateSettings(s =>
+                    {
+                        if (s.AntigravitySessions.TryGetValue(id, out var existing))
+                        {
+                            s.AntigravitySessions[id] = existing with { Title = title };
+                        }
+                    });
                 }
 
                 if (!renamed && _store.FindTranscript(id) is { } file && File.Exists(file))
@@ -852,6 +870,47 @@ public sealed class DaemonMobileHost : IAsyncDisposable
                     _ = runtime.StopAsync();
                     return new ChatInputResult(true, "Making it idle.");
                 }
+            }
+
+            case "delete":
+            {
+                if (runtime is not null)
+                {
+                    await runtime.StopAsync().ConfigureAwait(false);
+                }
+
+                if (normalizedBackend == AgentBackends.Antigravity)
+                {
+                    _mutateSettings(s =>
+                    {
+                        s.AntigravitySessions.Remove(id);
+                        s.PinnedSessions.Remove(id);
+                        s.ArchivedSessions.Remove(id);
+                    });
+                }
+                else
+                {
+                    if (_store.FindTranscript(id) is { } file && File.Exists(file))
+                    {
+                        try
+                        {
+                            File.Delete(file);
+                        }
+                        catch (IOException)
+                        {
+                            return new ChatInputResult(false, "Couldn't delete that chat's file on the PC.");
+                        }
+                    }
+
+                    _mutateSettings(s =>
+                    {
+                        s.PinnedSessions.Remove(id);
+                        s.ArchivedSessions.Remove(id);
+                    });
+                }
+
+                InvalidateBoard();
+                return new ChatInputResult(true, "Deleted.");
             }
 
             default:
@@ -968,9 +1027,11 @@ public sealed class DaemonMobileHost : IAsyncDisposable
         var title = ResolveTitle(normalized, id, snap?.WorkingDirectory, settings);
 
         var currentModel = snap?.Model ?? DefaultModelFor(normalized, settings);
-        var currentEffort = currentModel is not null && settings.EffortByModel.TryGetValue(currentModel, out var modelEffort)
-            ? modelEffort
-            : settings.DefaultEffort;
+        var currentEffort = !string.IsNullOrWhiteSpace(snap?.Effort)
+            ? snap.Effort
+            : currentModel is not null && settings.EffortByModel.TryGetValue(currentModel, out var modelEffort)
+                ? modelEffort
+                : settings.DefaultEffort;
 
         return Task.FromResult(BuildChatSettings(normalized, currentModel, currentEffort, snap?.PermissionMode, title, pinned, settings));
     }
@@ -1073,6 +1134,11 @@ public sealed class DaemonMobileHost : IAsyncDisposable
             Model = chat.Model ?? DefaultModelFor(backend, settings),
             Effort = chat.Effort ?? settings.DefaultEffort,
             PermissionMode = chat.Mode ?? settings.DefaultPermissionMode,
+            PromptSuggestions = settings.PromptSuggestions,
+            SuggestNewChats = settings.SuggestsNewChatsIn(folder),
+            WorkflowSize = settings.WorkflowSize,
+            ThinkingDisplay = settings.ShowThinking ? "full" : null,
+            SystemPromptFile = settings.SystemPromptFor(folder, codex: backend == AgentBackends.Codex),
             ChatKey = key,
         };
 
@@ -1320,8 +1386,13 @@ public sealed class DaemonMobileHost : IAsyncDisposable
             WorkingDirectory = folder,
             ResumeSessionId = sessionId,
             Model = existing?.Model ?? DefaultModelFor(backend, settings),
-            Effort = settings.DefaultEffort,
+            Effort = existing?.GetSnapshot().Effort ?? settings.DefaultEffort,
             PermissionMode = existing?.PermissionMode ?? settings.DefaultPermissionMode,
+            PromptSuggestions = settings.PromptSuggestions,
+            SuggestNewChats = settings.SuggestsNewChatsIn(folder),
+            WorkflowSize = settings.WorkflowSize,
+            ThinkingDisplay = settings.ShowThinking ? "full" : null,
+            SystemPromptFile = settings.SystemPromptFor(folder, codex: backend == AgentBackends.Codex),
             ChatKey = runtime.Key,
         };
 
