@@ -750,6 +750,9 @@
                       <Button Theme="{StaticResource MenuItemButton}" Click="OnExitClick">
                         <TextBlock Text="Exit" />
                       </Button>
+                      <Button Theme="{StaticResource MenuItemButton}" Click="OnQuitAndStopAllClick" IsVisible="{Binding IsDaemonMode}">
+                        <TextBlock Text="Quit Nomad and stop all chats" />
+                      </Button>
                     </StackPanel>
                   </Flyout>
                 </Button.Flyout>

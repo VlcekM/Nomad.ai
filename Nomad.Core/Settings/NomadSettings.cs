@@ -83,6 +83,13 @@ public sealed partial class NomadSettings
     /// <summary>Closing the window hides it to the notification area instead; the tray icon's menu (or the app menu) exits.</summary>
     public bool CloseToTray { get; set; }
 
+    /// <summary>
+    /// Host active agent processes in a standalone background <c>Nomad.Daemon</c> process so live
+    /// turns and phone/browser access survive desktop window restarts and updates. Defaults on for
+    /// Windows when <c>Nomad.Daemon.exe</c> is bundled; opt-out returns to single-process mode.
+    /// </summary>
+    public bool UseBackgroundDaemon { get; set; } = OperatingSystem.IsWindows();
+
     /// <summary>A Windows notification when a session finishes or needs an answer while Nomad.ai is in the background.</summary>
     public bool NotifyWhenDone { get; set; } = true;
 
@@ -568,32 +575,58 @@ public static class SettingsStore
     public static string DefaultPath =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Nomad", "settings.json");
 
-    public static NomadSettings Load(string? path = null)
+    public static NomadSettings Load(string? path = null) =>
+        TryLoad(path, out var loaded) && loaded is not null ? loaded : new NomadSettings();
+
+    /// <summary>
+    /// Attempts to load settings without masking transient I/O or parse errors as empty defaults.
+    /// Returns <c>true</c> with a default instance only when the file does not exist yet.
+    /// </summary>
+    public static bool TryLoad(string? path, out NomadSettings? settings)
     {
         path ??= DefaultPath;
         try
         {
-            if (File.Exists(path))
+            if (!File.Exists(path))
             {
-                var json = File.ReadAllText(path);
-                return JsonSerializer.Deserialize(json, SettingsJsonContext.Default.NomadSettings) ?? new NomadSettings();
+                settings = new NomadSettings();
+                return true;
             }
+
+            var json = File.ReadAllText(path);
+            settings = JsonSerializer.Deserialize(json, SettingsJsonContext.Default.NomadSettings);
+            return settings is not null;
         }
         catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
         {
-            // A broken settings file falls back to defaults; it is overwritten on the next save.
+            settings = null;
+            return false;
         }
-
-        return new NomadSettings();
     }
 
     public static void Save(NomadSettings settings, string? path = null)
     {
         path ??= DefaultPath;
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        var temp = path + ".tmp";
-        File.WriteAllText(temp, JsonSerializer.Serialize(settings, SettingsJsonContext.Default.NomadSettings));
-        File.Move(temp, path, overwrite: true);
+        var temp = $"{path}.{Environment.ProcessId}.{Guid.NewGuid():N}.tmp";
+        try
+        {
+            File.WriteAllText(temp, JsonSerializer.Serialize(settings, SettingsJsonContext.Default.NomadSettings));
+            File.Move(temp, path, overwrite: true);
+        }
+        finally
+        {
+            try
+            {
+                if (File.Exists(temp))
+                {
+                    File.Delete(temp);
+                }
+            }
+            catch (IOException)
+            {
+            }
+        }
     }
 }
 
