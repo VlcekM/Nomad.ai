@@ -198,6 +198,32 @@ public sealed class DaemonTransportTests
         Assert.Equal("Screenshot", file.Caption);
     }
 
+    [Fact]
+    public async Task DaemonSessionHostReconnectsCleanlyAfterBrokenPipeWithoutThrowingOnDispose()
+    {
+        var pipeName = "nomad-daemon-reconnect-" + Guid.NewGuid().ToString("N");
+        await using var client = new DaemonSessionHost(pipeName);
+
+        await using (var serverHost1 = new SessionHost())
+        await using (var server1 = new DaemonPipeServer(serverHost1, pipeName))
+        {
+            server1.Start();
+            await client.ConnectAsync().WaitAsync(TimeSpan.FromSeconds(3));
+            Assert.NotNull(client.ServerInfo);
+        }
+
+        // Server 1 is now disposed (pipe broken). Starting server 2 on the same pipe and reconnecting
+        // must cleanly dispose the broken StreamWriter without throwing IO_PipeBroken.
+        await Task.Delay(100);
+        await using var serverHost2 = new SessionHost();
+        await using var server2 = new DaemonPipeServer(serverHost2, pipeName);
+        server2.Start();
+
+        await client.ConnectAsync().WaitAsync(TimeSpan.FromSeconds(3));
+        var hub = await client.GetHubStateAsync().WaitAsync(TimeSpan.FromSeconds(3));
+        Assert.NotNull(hub);
+    }
+
     private sealed class FakeDaemonBackend : IAgentBackend, ISteerableBackend
     {
         public string DisplayName => "Fake Daemon";

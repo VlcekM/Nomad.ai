@@ -326,7 +326,18 @@ public sealed class DaemonSessionHost : ISessionHost
     internal async Task<DaemonResponse> SendAsync(DaemonRequest request, CancellationToken cancellationToken)
     {
         await ConnectAsync(cancellationToken).ConfigureAwait(false);
-        return await SendCoreAsync(request, cancellationToken).ConfigureAwait(false);
+        try
+        {
+            return await SendCoreAsync(request, cancellationToken).ConfigureAwait(false);
+        }
+        catch (IOException) when (!_disposed && !_expectedClose)
+        {
+            // Pipe broke between ConnectAsync and WriteLineAsync (for example, daemon restarted);
+            // drop the dead pipe, reconnect once, and retry.
+            await ClosePipeAsync().ConfigureAwait(false);
+            await ConnectAsync(cancellationToken).ConfigureAwait(false);
+            return await SendCoreAsync(request, cancellationToken).ConfigureAwait(false);
+        }
     }
 
     private async Task<DaemonResponse> SendCoreAsync(DaemonRequest request, CancellationToken cancellationToken)
@@ -497,6 +508,34 @@ public sealed class DaemonSessionHost : ISessionHost
         }
         finally
         {
+            // NamedPipeClientStream.IsConnected can stay true after server EOF until a write fails;
+            // clear the dead pipe immediately so the next ConnectAsync establishes a fresh connection.
+            if (ReferenceEquals(_pipe, pipe))
+            {
+                await _writeGate.WaitAsync().ConfigureAwait(false);
+                try
+                {
+                    if (ReferenceEquals(_pipe, pipe))
+                    {
+                        var deadWriter = _writer;
+                        _writer = null;
+                        _pipe = null;
+                        if (deadWriter is not null)
+                        {
+                            try { deadWriter.Dispose(); }
+                            catch (Exception ex) when (ex is IOException or ObjectDisposedException) { }
+                        }
+
+                        try { pipe.Dispose(); }
+                        catch (Exception ex) when (ex is IOException or ObjectDisposedException) { }
+                    }
+                }
+                finally
+                {
+                    _writeGate.Release();
+                }
+            }
+
             foreach (var (id, tcs) in _pending.ToArray())
             {
                 if (_pending.TryRemove(id, out var removed))
@@ -529,10 +568,32 @@ public sealed class DaemonSessionHost : ISessionHost
         await _writeGate.WaitAsync().ConfigureAwait(false);
         try
         {
-            _writer?.Dispose();
+            var writer = _writer;
+            var pipe = _pipe;
             _writer = null;
-            _pipe?.Dispose();
             _pipe = null;
+
+            if (writer is not null)
+            {
+                try
+                {
+                    writer.Dispose();
+                }
+                catch (Exception ex) when (ex is IOException or ObjectDisposedException)
+                {
+                }
+            }
+
+            if (pipe is not null)
+            {
+                try
+                {
+                    pipe.Dispose();
+                }
+                catch (Exception ex) when (ex is IOException or ObjectDisposedException)
+                {
+                }
+            }
         }
         finally
         {
