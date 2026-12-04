@@ -71,7 +71,7 @@ public sealed partial class MainViewModel : ObservableObject
         UsageDashboard = new UsageDashboardViewModel(this);
         // The session list is kept beside the settings between runs, so a start re-reads only the transcripts that changed.
         Store = new SessionStore(cachePath: Path.Combine(settingsDirectory, "sessions-cache.json"));
-        if ((settings.UseBackgroundDaemon && DaemonLauncher.FindExecutable() is not null) || dev.UseDaemon)
+        if ((settings.UseBackgroundDaemon && !dev.IsActive && DaemonLauncher.FindExecutable() is not null) || dev.UseDaemon)
         {
             var pipeName = string.IsNullOrWhiteSpace(dev.DaemonPipeName) ? DaemonProtocol.DefaultPipeName() : dev.DaemonPipeName;
             SessionHost = new DaemonSessionHost(
@@ -3821,7 +3821,9 @@ public sealed partial class MainViewModel : ObservableObject
         }
     }
 
-    public async Task ShutdownAsync()
+    public bool IsDaemonMode => SessionHost.IsExternalHost;
+
+    public async Task ShutdownAsync(bool stopDaemon = false)
     {
         _shuttingDown = true;
         _idleTimer.Stop();
@@ -3838,7 +3840,14 @@ public sealed partial class MainViewModel : ObservableObject
             }
 
             await Task.WhenAll(_servers.Values.Select(s => s.StopAsync()));
-            await SessionHost.DetachAsync();
+            if (stopDaemon)
+            {
+                await SessionHost.ShutdownAllAsync();
+            }
+            else
+            {
+                await SessionHost.DetachAsync();
+            }
         }
         else
         {

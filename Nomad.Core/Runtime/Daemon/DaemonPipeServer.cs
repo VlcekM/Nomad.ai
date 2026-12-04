@@ -61,6 +61,52 @@ public sealed class DaemonPipeServer : IAsyncDisposable
         }
     }
 
+    public bool BroadcastNotify(string key, string? sessionId, string title, string message)
+    {
+        if (Volatile.Read(ref _disposed) != 0)
+        {
+            return false;
+        }
+
+        var frame = new DaemonServerFrame
+        {
+            Kind = "notify",
+            Notify = new DaemonNotifyPayload(key, sessionId, title, message),
+        };
+
+        var delivered = false;
+        foreach (var (_, client) in _clients)
+        {
+            client.PostFrame(frame);
+            delivered = true;
+        }
+
+        return delivered;
+    }
+
+    public bool BroadcastShowFile(string key, string? sessionId, string path, string? caption)
+    {
+        if (Volatile.Read(ref _disposed) != 0)
+        {
+            return false;
+        }
+
+        var frame = new DaemonServerFrame
+        {
+            Kind = "show_file",
+            ShowFile = new DaemonShowFilePayload(key, sessionId, path, caption),
+        };
+
+        var delivered = false;
+        foreach (var (_, client) in _clients)
+        {
+            client.PostFrame(frame);
+            delivered = true;
+        }
+
+        return delivered;
+    }
+
     public string PipeName => _pipeName;
 
     public void Start()

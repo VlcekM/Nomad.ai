@@ -41,6 +41,12 @@ public sealed class DaemonSessionHost : ISessionHost
     /// <summary>Raised whenever the daemon pushes an updated Hub state snapshot.</summary>
     public event Action<DaemonHubState, string?>? HubStateChanged;
 
+    /// <summary>Raised when a daemon-hosted chat calls <c>notify</c>.</summary>
+    public event Action<DaemonNotifyPayload>? NotifyRequested;
+
+    /// <summary>Raised when a daemon-hosted chat calls <c>send_file</c>.</summary>
+    public event Action<DaemonShowFilePayload>? ShowFileRequested;
+
     public async Task<DaemonHubState> GetHubStateAsync(CancellationToken cancellationToken = default)
     {
         var resp = await SendAsync(new DaemonRequest { Method = "get_hub_state" }, cancellationToken).ConfigureAwait(false);
@@ -475,6 +481,14 @@ public sealed class DaemonSessionHost : ISessionHost
                 else if (frame.Kind == "hub_state" && frame.HubState is { } hubState)
                 {
                     HubStateChanged?.Invoke(hubState, frame.SyncedSessionId);
+                }
+                else if (frame.Kind == "notify" && frame.Notify is { } notify)
+                {
+                    NotifyRequested?.Invoke(notify);
+                }
+                else if (frame.Kind == "show_file" && frame.ShowFile is { } showFile)
+                {
+                    ShowFileRequested?.Invoke(showFile);
                 }
             }
         }

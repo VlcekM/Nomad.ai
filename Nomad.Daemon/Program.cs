@@ -73,14 +73,16 @@ internal static class Program
         };
 
         await using var host = new SessionHost(store, rawLogPath);
+        var desk = new DaemonAgentDesk(host);
         ChatTools.Directory = new DaemonChatDirectory(host);
-        AgentTools.Desk = new DaemonAgentDesk(host);
+        AgentTools.Desk = desk;
         ChatBridge.Listen();
 
         await using var hub = new DaemonHubService(host, store, settingsPath);
         await hub.StartAsync().ConfigureAwait(false);
 
         await using var server = new DaemonPipeServer(host, pipeName, onShutdownRequested: () => shutdownCts.Cancel(), hub: hub);
+        desk.Server = server;
         server.Start();
 
         try
@@ -98,6 +100,8 @@ internal static class Program
 
     private sealed class DaemonAgentDesk(ISessionHost host) : IAgentDesk
     {
+        public DaemonPipeServer? Server { get; set; }
+
         public Task<DeskChat?> FindAsync(string? callerKey)
         {
             if (string.IsNullOrWhiteSpace(callerKey) || host.Find(callerKey) is not { } runtime)
@@ -110,10 +114,32 @@ internal static class Program
             return Task.FromResult<DeskChat?>(new DeskChat(info, runtime.PermissionMode ?? "default", runtime.AgentToolsStopped));
         }
 
-        public Task ShowFileAsync(string callerKey, string path, string? caption) => Task.CompletedTask;
+        public Task ShowFileAsync(string callerKey, string path, string? caption)
+        {
+            var runtime = host.Find(callerKey);
+            if (runtime is SessionRuntime sr)
+            {
+                var label = string.IsNullOrWhiteSpace(caption) ? Path.GetFileName(path) : $"{caption} ({Path.GetFileName(path)})";
+                sr.Transcript.RecordNotice($"Sent file: {label}");
+            }
 
-        public Task<string> NotifyAsync(string callerKey, string title, string message) =>
-            Task.FromResult("recorded by the daemon (desktop toast notifications from daemon-hosted chats are not wired yet).");
+            Server?.BroadcastShowFile(callerKey, runtime?.SessionId, path, caption);
+            return Task.CompletedTask;
+        }
+
+        public Task<string> NotifyAsync(string callerKey, string title, string message)
+        {
+            var runtime = host.Find(callerKey);
+            if (runtime is SessionRuntime sr)
+            {
+                sr.Transcript.RecordNotice($"Notification — {title}: {message}");
+            }
+
+            var delivered = Server?.BroadcastNotify(callerKey, runtime?.SessionId, title, message) == true;
+            return Task.FromResult(delivered
+                ? "a Windows notification on the PC, and a line in this chat (which the phone view and the phone app show)."
+                : "recorded in the chat by the daemon (no desktop Nomad window is currently open to show a Windows toast).");
+        }
     }
 
     private sealed class DaemonChatDirectory(ISessionHost host) : IChatDirectory

@@ -171,6 +171,33 @@ public sealed class DaemonTransportTests
         }
     }
 
+    [Fact]
+    public async Task DaemonPipeForwardsNotifyAndShowFileToConnectedDesktopClients()
+    {
+        var pipeName = "nomad-daemon-notify-" + Guid.NewGuid().ToString("N");
+        await using var serverHost = new SessionHost();
+        await using var server = new DaemonPipeServer(serverHost, pipeName);
+        server.Start();
+
+        await using var client = new DaemonSessionHost(pipeName);
+        var notifyTcs = new TaskCompletionSource<DaemonNotifyPayload>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var fileTcs = new TaskCompletionSource<DaemonShowFilePayload>(TaskCreationOptions.RunContinuationsAsynchronously);
+        client.NotifyRequested += p => notifyTcs.TrySetResult(p);
+        client.ShowFileRequested += p => fileTcs.TrySetResult(p);
+
+        await client.ConnectAsync().WaitAsync(TimeSpan.FromSeconds(3));
+
+        Assert.True(server.BroadcastNotify("k1", "s1", "Done", "Build finished."));
+        Assert.True(server.BroadcastShowFile("k1", "s1", "C:/temp/out.png", "Screenshot"));
+
+        var notify = await notifyTcs.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        var file = await fileTcs.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        Assert.Equal("Done", notify.Title);
+        Assert.Equal("Build finished.", notify.Message);
+        Assert.Equal("C:/temp/out.png", file.Path);
+        Assert.Equal("Screenshot", file.Caption);
+    }
+
     private sealed class FakeDaemonBackend : IAgentBackend, ISteerableBackend
     {
         public string DisplayName => "Fake Daemon";
