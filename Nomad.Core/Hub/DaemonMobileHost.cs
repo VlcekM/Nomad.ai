@@ -1196,8 +1196,27 @@ public sealed class DaemonMobileHost : IAsyncDisposable
         _ => null,
     };
 
-    private Task<ChatFile> SentFileAsync(string backend, string id, ChatFileRequest request, string slot) =>
-        throw new InvalidOperationException("Sent file downloads require the desktop Nomad window.");
+    private async Task<ChatFile> SentFileAsync(string backend, string id, ChatFileRequest request, string slot)
+    {
+        if (!_enabled())
+        {
+            throw new InvalidOperationException("This PC isn't sharing its chats right now.");
+        }
+
+        var normalized = AgentBackends.Normalize(backend);
+        SessionTranscript? transcript = FindLiveRuntime(normalized, id)?.Transcript;
+        if (transcript is null)
+        {
+            transcript = await LoadClosedTranscriptAsync(normalized, id, _getSettings()).ConfigureAwait(false);
+        }
+
+        if (transcript is null || !transcript.TryGetSentFilePath(request.Index, request.Number, request.Generation, request.Name, out var path))
+        {
+            throw new InvalidOperationException("That file is no longer in the chat; open the chat again.");
+        }
+
+        return await Task.Run(() => _sentFiles.Offer(path, slot, request.MaxSize, request.Fresh)).ConfigureAwait(false);
+    }
 
     // ------------------------------------------------------------------ helpers
 

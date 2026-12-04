@@ -119,8 +119,7 @@ internal static class Program
             var runtime = host.Find(callerKey);
             if (runtime is SessionRuntime sr)
             {
-                var label = string.IsNullOrWhiteSpace(caption) ? Path.GetFileName(path) : $"{caption} ({Path.GetFileName(path)})";
-                sr.Transcript.RecordNotice($"Sent file: {label}");
+                sr.Transcript.RecordSentFile(path, caption);
             }
 
             Server?.BroadcastShowFile(callerKey, runtime?.SessionId, path, caption);

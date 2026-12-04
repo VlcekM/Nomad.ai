@@ -153,6 +153,53 @@ public sealed class SessionTranscript
         }
     }
 
+    public void RecordSentFile(string path, string? caption)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return;
+        }
+
+        var name = Path.GetFileName(path);
+        var ext = Path.GetExtension(name);
+        var isImage = ext.Equals(".png", StringComparison.OrdinalIgnoreCase)
+            || ext.Equals(".jpg", StringComparison.OrdinalIgnoreCase)
+            || ext.Equals(".jpeg", StringComparison.OrdinalIgnoreCase)
+            || ext.Equals(".gif", StringComparison.OrdinalIgnoreCase)
+            || ext.Equals(".webp", StringComparison.OrdinalIgnoreCase)
+            || ext.Equals(".bmp", StringComparison.OrdinalIgnoreCase);
+
+        var text = string.IsNullOrWhiteSpace(caption) ? name : $"{caption}: {name}";
+        var files = new ChatSentFiles(caption ?? "", [new ChatSentFile(name, isImage)]);
+
+        lock (_lock)
+        {
+            CloseActivityLocked();
+            _entries.Add(new MutableEntry("notice", text, Files: files, SentPaths: [path], TimeUtc: DateTime.UtcNow));
+        }
+    }
+
+    public bool TryGetSentFilePath(int index, int number, int generation, string name, out string path)
+    {
+        lock (_lock)
+        {
+            if (_generation == generation
+                && index >= 0
+                && index < _entries.Count
+                && _entries[index].SentPaths is { } paths
+                && number >= 0
+                && number < paths.Count
+                && string.Equals(Path.GetFileName(paths[number]), name, StringComparison.Ordinal))
+            {
+                path = paths[number];
+                return true;
+            }
+        }
+
+        path = "";
+        return false;
+    }
+
     public void MarkPermissionAnswered(string requestId, string answerSummary)
     {
         lock (_lock)
@@ -357,6 +404,7 @@ public sealed class SessionTranscript
                     From: m.From,
                     Card: m.Card,
                     Steps: steps,
+                    Files: m.Files,
                     TimeUtc: m.TimeUtc));
             }
 
@@ -474,6 +522,8 @@ public sealed class SessionTranscript
         string? From = null,
         ChatCard? Card = null,
         List<MutableStep>? Steps = null,
+        ChatSentFiles? Files = null,
+        IReadOnlyList<string>? SentPaths = null,
         DateTime? TimeUtc = null)
     {
         private readonly StringBuilder _text = new(text);
@@ -483,6 +533,8 @@ public sealed class SessionTranscript
         public string? From { get; } = From;
         public ChatCard? Card { get; set; } = Card;
         public List<MutableStep>? Steps { get; } = Steps;
+        public ChatSentFiles? Files { get; } = Files;
+        public IReadOnlyList<string>? SentPaths { get; } = SentPaths;
         public DateTime? TimeUtc { get; set; } = TimeUtc;
 
         public void AppendText(string delta) => _text.Append(delta);
