@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Text.Json;
 using Nomad.Core.Agents;
+using Nomad.Core.Antigravity;
 using Nomad.Core.Protocol;
 using Nomad.Core.Runtime;
 using Nomad.Core.Sessions;
@@ -90,8 +91,6 @@ public sealed class DaemonMobileHost : IAsyncDisposable
         client.NewChatOptionsRequested = NewChatOptionsAsync;
         client.StartRequested = StartAsync;
         client.FileRequested = SentFileAsync;
-        client.PcSettingsRequested = () => Task.FromResult(PcSettings());
-        client.PcSettingChangeRequested = (id, value, _) => Task.FromResult(ChangePcSetting(id, value));
         client.ConnectionChanged += OnConnectionChanged;
 
         _ = Task.Run(SweepPhoneFiles);
@@ -115,8 +114,6 @@ public sealed class DaemonMobileHost : IAsyncDisposable
         _client.NewChatOptionsRequested = null;
         _client.StartRequested = null;
         _client.FileRequested = null;
-        _client.PcSettingsRequested = null;
-        _client.PcSettingChangeRequested = null;
 
         await _cts.CancelAsync().ConfigureAwait(false);
         try
@@ -229,7 +226,6 @@ public sealed class DaemonMobileHost : IAsyncDisposable
             var waiting = RuntimeWaiting(snap);
             var lastLine = runtime.Transcript.GetLastLine();
             var queued = snap.QueuedPrompts;
-            var stamp = PhoneQueue.Stamp(queued.Select(q => (q.Id, q.Text, q.Images?.Count ?? 0)));
 
             result.Add(new BoardChat(
                 Backend: runtime.Backend,
@@ -241,14 +237,23 @@ public sealed class DaemonMobileHost : IAsyncDisposable
                 Waiting: waiting,
                 LastLine: Clip(lastLine, 200),
                 LastActivityUtc: snap.LastActivityUtc,
-                Queued: queued.Count,
-                QueueStamp: stamp,
-                Pinned: pinned.Contains(id)));
+                Queued: queued.Count));
         }
 
-        foreach (var closed in GetRecentClosedSessions(settings))
+        var unpinnedAdded = 0;
+        var closedSessions = GetRecentClosedSessions(settings)
+            .OrderByDescending(c => pinned.Contains(c.SessionId))
+            .ThenByDescending(c => c.LastActivityUtc);
+
+        foreach (var closed in closedSessions)
         {
             if (liveIds.Contains(closed.SessionId) || archived.Contains(closed.SessionId))
+            {
+                continue;
+            }
+
+            var isPinned = pinned.Contains(closed.SessionId);
+            if (!isPinned && unpinnedAdded >= ClosedShown)
             {
                 continue;
             }
@@ -263,12 +268,11 @@ public sealed class DaemonMobileHost : IAsyncDisposable
                 Waiting: null,
                 LastLine: "",
                 LastActivityUtc: closed.LastActivityUtc,
-                Queued: 0,
-                Pinned: pinned.Contains(closed.SessionId)));
+                Queued: 0));
 
-            if (result.Count >= liveIds.Count + ClosedShown)
+            if (!isPinned)
             {
-                break;
+                unpinnedAdded++;
             }
         }
 
@@ -372,7 +376,7 @@ public sealed class DaemonMobileHost : IAsyncDisposable
 
     // ------------------------------------------------------------------ transcript pages
 
-    private Task<ChatPage> PageAsync(string backend, string id, int? before, int limit)
+    private async Task<ChatPage> PageAsync(string backend, string id, int? before, int limit)
     {
         if (!_enabled())
         {
@@ -380,51 +384,109 @@ public sealed class DaemonMobileHost : IAsyncDisposable
         }
 
         var settings = _getSettings();
+        var normalized = AgentBackends.Normalize(backend);
         var thinkingInFull = settings.ShowThinking;
 
-        if (FindLiveRuntime(backend, id) is { } runtime)
+        if (FindLiveRuntime(normalized, id) is { } runtime)
         {
-            runtime.TryHydrateTranscript(id);
+            if (!runtime.Transcript.IsHistoryLoaded)
+            {
+                await HydrateRuntimeTranscriptAsync(runtime, normalized, id, settings).ConfigureAwait(false);
+            }
+
             var snap = runtime.GetSnapshot();
-            var queued = snap.QueuedPrompts
-                .Select(q => new ChatQueued(
-                    q.Id,
-                    Clip(q.Text, PhoneQueue.MaxText),
-                    q.Images is { Count: > 0 } ? (q.Images.Count == 1 ? "1 image" : $"{q.Images.Count} images") : null,
-                    q.From,
-                    q.Text.Length > PhoneQueue.MaxText))
-                .ToList();
-
-            ChatContext? ctx = snap.ContextTokens > 0
-                ? BuildContext(snap.ContextTokens, runtime.Backend)
-                : null;
-
-            return Task.FromResult(runtime.Transcript.GetPage(
+            return runtime.Transcript.GetPage(
                 before,
                 limit,
                 RuntimeState(snap),
-                queued.Count,
-                thinkingInFull,
-                queued,
-                ctx,
-                snap.Goal));
+                snap.QueuedPrompts.Count,
+                thinkingInFull);
         }
 
-        var closed = LoadClosedTranscript(id);
+        var closed = await LoadClosedTranscriptAsync(normalized, id, settings).ConfigureAwait(false);
         if (closed is not null)
         {
-            return Task.FromResult(closed.GetPage(before, limit, "closed", 0, thinkingInFull));
-        }
-
-        if (AgentBackends.Normalize(backend) == AgentBackends.Antigravity
-            && settings.AntigravitySessions.ContainsKey(id))
-        {
-            var placeholder = new SessionTranscript();
-            placeholder.RecordNotice("This chat is closed on the PC. Send a prompt or make it alive to resume it.");
-            return Task.FromResult(placeholder.GetPage(before, limit, "closed", 0, thinkingInFull));
+            return closed.GetPage(before, limit, "closed", 0, thinkingInFull);
         }
 
         throw new InvalidOperationException("That chat is no longer available on this PC.");
+    }
+
+    private async Task HydrateRuntimeTranscriptAsync(SessionRuntime runtime, string backend, string sessionId, NomadSettings settings)
+    {
+        try
+        {
+            if (backend == AgentBackends.Antigravity)
+            {
+                var folder = runtime.WorkingDirectory
+                    ?? (settings.AntigravitySessions.TryGetValue(sessionId, out var agy) ? agy.WorkingDirectory : null)
+                    ?? settings.LastFolder
+                    ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+                var history = await AntigravityHistory.LoadAsync(sessionId, folder).ConfigureAwait(false);
+                runtime.Transcript.LoadHistoryIfUnloaded(history);
+                return;
+            }
+
+            var file = _store.FindTranscript(sessionId);
+            if (file is not null && File.Exists(file))
+            {
+                var history = SessionStore.LoadHistory(file);
+                runtime.Transcript.LoadHistoryIfUnloaded(history);
+            }
+        }
+        catch (Exception)
+        {
+        }
+    }
+
+    private async Task<SessionTranscript?> LoadClosedTranscriptAsync(string backend, string sessionId, NomadSettings settings)
+    {
+        if (backend == AgentBackends.Antigravity)
+        {
+            var cacheKey = "agy:" + sessionId;
+            lock (_cacheLock)
+            {
+                if (_closedTranscripts.TryGetValue(cacheKey, out var cached)
+                    && DateTime.UtcNow - cached.WriteUtc < TimeSpan.FromMinutes(2))
+                {
+                    return cached.Transcript;
+                }
+            }
+
+            try
+            {
+                var folder = (settings.AntigravitySessions.TryGetValue(sessionId, out var agy) ? agy.WorkingDirectory : null)
+                    ?? settings.LastFolder
+                    ?? Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+                var history = await AntigravityHistory.LoadAsync(sessionId, folder).ConfigureAwait(false);
+                var transcript = new SessionTranscript();
+                transcript.LoadHistory(history);
+                CacheClosedTranscript(cacheKey, DateTime.UtcNow, transcript);
+                return transcript;
+            }
+            catch (Exception)
+            {
+                return null;
+            }
+        }
+
+        return LoadClosedTranscript(sessionId);
+    }
+
+    private void CacheClosedTranscript(string key, DateTime stamp, SessionTranscript transcript)
+    {
+        lock (_cacheLock)
+        {
+            _closedTranscripts[key] = (stamp, transcript);
+            _closedLru.Remove(key);
+            _closedLru.AddLast(key);
+            while (_closedLru.Count > MaxCachedTranscripts)
+            {
+                var oldest = _closedLru.First!.Value;
+                _closedLru.RemoveFirst();
+                _closedTranscripts.Remove(oldest);
+            }
+        }
     }
 
     private SessionTranscript? LoadClosedTranscript(string sessionId)
@@ -478,18 +540,6 @@ public sealed class DaemonMobileHost : IAsyncDisposable
         {
             return null;
         }
-    }
-
-    private static ChatContext BuildContext(long tokens, string backend)
-    {
-        long window = backend switch
-        {
-            AgentBackends.Codex => 272_000,
-            _ => 1_000_000,
-        };
-        var fraction = Math.Clamp((double)tokens / window, 0, 1);
-        var pct = (int)Math.Round(fraction * 100);
-        return new ChatContext(fraction, $"{pct}% used · {tokens / 1000}k / {window / 1000}k");
     }
 
     // ------------------------------------------------------------------ input handling
@@ -606,17 +656,6 @@ public sealed class DaemonMobileHost : IAsyncDisposable
                 return new ChatInputResult(true, "Stopping.");
             }
 
-            case "endgoal":
-            {
-                if (runtime is null || runtime.Goal is null)
-                {
-                    return new ChatInputResult(false, "It has no goal to end.");
-                }
-
-                _ = runtime.EndGoalFromAgentAsync("Ended from phone.");
-                return new ChatInputResult(true, "Ending the goal.");
-            }
-
             case "answer":
             {
                 if (runtime is null)
@@ -694,44 +733,6 @@ public sealed class DaemonMobileHost : IAsyncDisposable
                 var on = input.Choice == "on";
                 _ = runtime.SetRemoteControlAsync(on, name: null);
                 return new ChatInputResult(true, $"Remote Control {(on ? "on" : "off")}.");
-            }
-
-            case "queued-edit" or "queued-remove":
-            {
-                if (runtime is null || string.IsNullOrWhiteSpace(input.QueuedId))
-                {
-                    return new ChatInputResult(false, "That message has already left the queue.");
-                }
-
-                if (input.Kind == "queued-remove" || string.IsNullOrWhiteSpace(input.Text))
-                {
-                    var removed = runtime.RemoveQueuedPrompt(input.QueuedId);
-                    return removed
-                        ? new ChatInputResult(true, "Removed from the queue.")
-                        : new ChatInputResult(false, "That message has already left the queue.");
-                }
-
-                var edited = runtime.EditQueuedPrompt(input.QueuedId, input.Text);
-                return edited
-                    ? new ChatInputResult(true, "Changed in the queue.")
-                    : new ChatInputResult(false, "That message has already left the queue.");
-            }
-
-            case "send-now":
-            {
-                if (runtime is null || runtime.GetQueuedPrompts().Count == 0)
-                {
-                    return new ChatInputResult(false, "Nothing is queued.");
-                }
-
-                runtime.AutoDrainQueueWhenIdle = true;
-                var working = runtime.IsTurnRunning;
-                if (working)
-                {
-                    _ = runtime.InterruptAsync();
-                }
-
-                return new ChatInputResult(true, working ? "Stopping it to send the queue now." : "Sending the queue now.");
             }
 
             case "rename":
@@ -821,8 +822,18 @@ public sealed class DaemonMobileHost : IAsyncDisposable
                         return new ChatInputResult(true, "It is alive already.");
                     }
 
-                    _ = EnsureResumedRuntimeAsync(normalizedBackend, id);
-                    return new ChatInputResult(true, "Making it alive.");
+                    var startTask = EnsureResumedRuntimeAsync(normalizedBackend, id);
+                    if (await Task.WhenAny(startTask, Task.Delay(TimeSpan.FromSeconds(3))).ConfigureAwait(false) != startTask)
+                    {
+                        _ = startTask.ContinueWith(static t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted);
+                        return new ChatInputResult(true, "Making it alive.");
+                    }
+
+                    var started = await startTask.ConfigureAwait(false);
+                    InvalidateBoard();
+                    return started is { IsProcessRunning: true }
+                        ? new ChatInputResult(true, "Alive.")
+                        : new ChatInputResult(false, "Couldn't start that chat on this PC.");
                 }
                 else
                 {
@@ -949,7 +960,12 @@ public sealed class DaemonMobileHost : IAsyncDisposable
         var pinned = settings.PinnedSessions.Contains(id);
         var title = ResolveTitle(normalized, id, snap?.WorkingDirectory, settings);
 
-        return Task.FromResult(BuildChatSettings(normalized, snap?.Model, null, snap?.PermissionMode, title, pinned, settings));
+        var currentModel = snap?.Model ?? DefaultModelFor(normalized, settings);
+        var currentEffort = currentModel is not null && settings.EffortByModel.TryGetValue(currentModel, out var modelEffort)
+            ? modelEffort
+            : settings.DefaultEffort;
+
+        return Task.FromResult(BuildChatSettings(normalized, currentModel, currentEffort, snap?.PermissionMode, title, pinned, settings));
     }
 
     private Task<NewChatOptions> NewChatOptionsAsync()
@@ -1092,20 +1108,71 @@ public sealed class DaemonMobileHost : IAsyncDisposable
             new("bypassPermissions", "Bypass permissions"),
         };
 
-        var efforts = backend == AgentBackends.ClaudeCode
-            ? new List<ChatChoice> { new("low", "Low"), new("medium", "Medium"), new("high", "High"), new("max", "Max") }
-            : [];
+        var efforts = backend switch
+        {
+            AgentBackends.ClaudeCode => new List<ChatChoice>
+            {
+                new("low", "Low"),
+                new("medium", "Medium"),
+                new("high", "High"),
+                new("max", "Max"),
+            },
+            AgentBackends.Codex => new List<ChatChoice>
+            {
+                new("low", "Low"),
+                new("medium", "Medium"),
+                new("high", "High"),
+                new("xhigh", "Extra high"),
+            },
+            AgentBackends.Antigravity => new List<ChatChoice>
+            {
+                new("low", "Low"),
+                new("medium", "Medium"),
+                new("high", "High"),
+            },
+            _ => [],
+        };
 
         var models = new List<ChatChoice>();
-        if (!string.IsNullOrWhiteSpace(model))
+        var seenModels = new HashSet<string>(StringComparer.Ordinal);
+        void AddModel(string? id, string? name = null)
         {
-            models.Add(new ChatChoice(model, model));
+            if (!string.IsNullOrWhiteSpace(id) && seenModels.Add(id))
+            {
+                models.Add(new ChatChoice(id, string.IsNullOrWhiteSpace(name) ? id : name));
+            }
+        }
+
+        AddModel(model);
+        switch (backend)
+        {
+            case AgentBackends.ClaudeCode:
+                foreach (var m in settings.ClaudeModels)
+                {
+                    AddModel(m.Id, m.Name);
+                }
+
+                break;
+            case AgentBackends.Antigravity:
+                foreach (var m in settings.AntigravityModels)
+                {
+                    AddModel(m);
+                }
+
+                break;
+            case AgentBackends.OpenCode:
+                foreach (var m in settings.OpenCodeFavorites)
+                {
+                    AddModel(m);
+                }
+
+                break;
         }
 
         return new ChatSettings(
             Model: model ?? DefaultModelFor(backend, settings),
             Models: models,
-            Effort: effort,
+            Effort: effort ?? settings.DefaultEffort,
             Efforts: efforts,
             Mode: mode ?? settings.DefaultPermissionMode,
             Modes: modes,
@@ -1124,43 +1191,6 @@ public sealed class DaemonMobileHost : IAsyncDisposable
 
     private Task<ChatFile> SentFileAsync(string backend, string id, ChatFileRequest request, string slot) =>
         throw new InvalidOperationException("Sent file downloads require the desktop Nomad window.");
-
-    private IReadOnlyList<PcSetting> PcSettings()
-    {
-        var s = _getSettings();
-        return
-        [
-            new PcSetting("show-thinking", "Transcript", "Show thinking in full", "Write out agent thinking instead of folding it.", s.ShowThinking ? "on" : "off"),
-            new PcSetting("hub-relay", "Hub", "Stream live sessions", "Share this PC's chats with phones and browsers.", s.HubRelay ? "on" : "off"),
-        ];
-    }
-
-    private ChatInputResult ChangePcSetting(string id, string value)
-    {
-        if (value is not ("on" or "off"))
-        {
-            return new ChatInputResult(false, "Invalid setting value.");
-        }
-
-        var on = value == "on";
-        switch (id)
-        {
-            case "show-thinking":
-                return _mutateSettings(s => s.ShowThinking = on)
-                    ? new ChatInputResult(true, on ? "Showing thinking in full." : "Folding thinking.")
-                    : new ChatInputResult(false, "Couldn't save settings on the PC right now. Try again.");
-            case "hub-relay":
-                if (!_mutateSettings(s => s.HubRelay = on))
-                {
-                    return new ChatInputResult(false, "Couldn't save settings on the PC right now. Try again.");
-                }
-
-                InvalidateBoard();
-                return new ChatInputResult(true, on ? "Streaming live sessions." : "Stopped streaming live sessions.");
-            default:
-                return new ChatInputResult(false, "That setting can't be changed while the desktop window is closed.");
-        }
-    }
 
     // ------------------------------------------------------------------ helpers
 

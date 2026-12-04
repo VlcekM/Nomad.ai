@@ -32,7 +32,6 @@ public sealed record SessionSnapshot
     public string? PendingFolderMove { get; init; }
     public IReadOnlyList<PermissionRequest> PendingPermissions { get; init; } = [];
     public IReadOnlyList<SessionQueueItem> QueuedPrompts { get; init; } = [];
-    public ActiveGoal? Goal { get; init; }
     public long CurrentSequence { get; init; }
 
     /// <summary>Sequence number of the oldest event still retained in the buffer (or <see cref="CurrentSequence"/> when empty).</summary>

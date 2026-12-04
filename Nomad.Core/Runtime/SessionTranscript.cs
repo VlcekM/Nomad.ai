@@ -41,42 +41,80 @@ public sealed class SessionTranscript
             _openActivity = null;
             _generation++;
             _historyLoaded = true;
+            AppendHistoryLocked(history);
+        }
+    }
 
-            foreach (var item in history.Items)
+    /// <summary>
+    /// Hydrates prior disk history once without discarding live events that already arrived during
+    /// the current session.
+    /// </summary>
+    public bool LoadHistoryIfUnloaded(SessionHistory history)
+    {
+        lock (_lock)
+        {
+            if (_historyLoaded)
             {
-                switch (item)
-                {
-                    case HistoryUserMessage u:
-                        CloseActivityLocked();
-                        _entries.Add(new MutableEntry("user", u.Text, TimeUtc: u.TimestampUtc));
-                        break;
-
-                    case HistoryAssistantText t when !string.IsNullOrWhiteSpace(t.Text):
-                        CloseActivityLocked();
-                        _entries.Add(new MutableEntry("assistant", t.Text, TimeUtc: t.TimestampUtc));
-                        break;
-
-                    case HistoryThinking th when !string.IsNullOrWhiteSpace(th.Text):
-                        AddThinkingStepLocked(th.Text);
-                        break;
-
-                    case HistoryToolCall tc:
-                        AddToolCallLocked(tc.ToolUseId, tc.Name, tc.Input);
-                        break;
-
-                    case HistoryToolResult tr:
-                        CompleteToolCallLocked(tr.ToolUseId, tr.IsError);
-                        break;
-
-                    case HistoryNotice n when !string.IsNullOrWhiteSpace(n.Text):
-                        CloseActivityLocked();
-                        _entries.Add(new MutableEntry("notice", n.Text));
-                        break;
-                }
+                return false;
             }
 
-            CloseActivityLocked();
+            if (_entries.Count == 0)
+            {
+                _generation++;
+                _historyLoaded = true;
+                AppendHistoryLocked(history);
+                return true;
+            }
+
+            var existingLive = _entries.ToList();
+            var existingActivity = _openActivity;
+            _entries.Clear();
+            _openActivity = null;
+            AppendHistoryLocked(history);
+            _entries.AddRange(existingLive);
+            _openActivity = existingActivity;
+            _generation++;
+            _historyLoaded = true;
+            return true;
         }
+    }
+
+    private void AppendHistoryLocked(SessionHistory history)
+    {
+        foreach (var item in history.Items)
+        {
+            switch (item)
+            {
+                case HistoryUserMessage u:
+                    CloseActivityLocked();
+                    _entries.Add(new MutableEntry("user", u.Text, TimeUtc: u.TimestampUtc));
+                    break;
+
+                case HistoryAssistantText t when !string.IsNullOrWhiteSpace(t.Text):
+                    CloseActivityLocked();
+                    _entries.Add(new MutableEntry("assistant", t.Text, TimeUtc: t.TimestampUtc));
+                    break;
+
+                case HistoryThinking th when !string.IsNullOrWhiteSpace(th.Text):
+                    AddThinkingStepLocked(th.Text);
+                    break;
+
+                case HistoryToolCall tc:
+                    AddToolCallLocked(tc.ToolUseId, tc.Name, tc.Input);
+                    break;
+
+                case HistoryToolResult tr:
+                    CompleteToolCallLocked(tr.ToolUseId, tr.IsError);
+                    break;
+
+                case HistoryNotice n when !string.IsNullOrWhiteSpace(n.Text):
+                    CloseActivityLocked();
+                    _entries.Add(new MutableEntry("notice", n.Text));
+                    break;
+            }
+        }
+
+        CloseActivityLocked();
     }
 
     public void RecordUserPrompt(string text, string? from = null)
@@ -268,10 +306,7 @@ public sealed class SessionTranscript
         int limit,
         string state,
         int queued,
-        bool thinkingInFull = false,
-        IReadOnlyList<ChatQueued>? queuedPrompts = null,
-        ChatContext? context = null,
-        ActiveGoal? goal = null)
+        bool thinkingInFull = false)
     {
         lock (_lock)
         {
@@ -314,11 +349,7 @@ public sealed class SessionTranscript
                 Entries: pageEntries,
                 Generation: _generation,
                 Loading: false,
-                ThinkingInFull: thinkingInFull,
-                QueuedPrompts: queuedPrompts,
-                Context: context,
-                Goal: goal?.Condition,
-                GoalReason: goal?.LastReason);
+                ThinkingInFull: thinkingInFull);
         }
     }
 

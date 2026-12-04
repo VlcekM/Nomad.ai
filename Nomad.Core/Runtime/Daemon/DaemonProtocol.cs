@@ -113,7 +113,6 @@ public sealed record DaemonSessionSummary
     public string? PendingFolderMove { get; init; }
     public List<PermissionRequest> PendingPermissions { get; init; } = [];
     public List<SessionQueueItem> QueuedPrompts { get; init; } = [];
-    public ActiveGoal? Goal { get; init; }
     public long CurrentSequence { get; init; }
 
     public static DaemonSessionSummary FromSnapshot(SessionSnapshot s) => new()
@@ -134,7 +133,6 @@ public sealed record DaemonSessionSummary
         PendingFolderMove = s.PendingFolderMove,
         PendingPermissions = [.. s.PendingPermissions],
         QueuedPrompts = [.. s.QueuedPrompts],
-        Goal = s.Goal,
         CurrentSequence = s.CurrentSequence,
     };
 
@@ -159,7 +157,6 @@ public sealed record DaemonSessionSummary
             PendingFolderMove = PendingFolderMove,
             PendingPermissions = PendingPermissions,
             QueuedPrompts = QueuedPrompts,
-            Goal = Goal,
             CurrentSequence = CurrentSequence,
             OldestBufferedSequence = oldestBufferedSequence > 0 ? oldestBufferedSequence : CurrentSequence,
             BufferTruncated = bufferTruncated,
@@ -306,7 +303,6 @@ public static class DaemonEventCodec
 [JsonSerializable(typeof(PermissionRequest))]
 [JsonSerializable(typeof(PermissionDecision))]
 [JsonSerializable(typeof(SessionQueueItem))]
-[JsonSerializable(typeof(ActiveGoal))]
 [JsonSerializable(typeof(RemoteControlInfo))]
 [JsonSerializable(typeof(SessionStartedEvent))]
 [JsonSerializable(typeof(AccountInfoEvent))]

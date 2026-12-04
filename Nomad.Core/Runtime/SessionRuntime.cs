@@ -17,24 +17,18 @@ public sealed class SessionRuntime : ISessionRuntime
     private readonly string? _rawLogPath;
     private readonly Lock _stateLock = new();
     private readonly Lock _rawLogLock = new();
-    private readonly Lock _goalLock = new();
     private readonly SemaphoreSlim _startGate = new(1, 1);
 
     private readonly List<SessionEventEnvelope> _buffer = [];
     private readonly List<PermissionRequest> _pendingPermissions = [];
     private readonly List<SessionQueueItem> _queue = [];
-    private readonly GoalTracker _goalTracker = new();
 
     private IAgentBackend? _inner;
     private CancellationTokenSource _agentToolsStop = new();
     private bool _restartRequired;
     private bool _disposed;
-    private bool _endGoalOnStop;
-    private bool _endingGoal;
-    private long _goalEndGeneration;
     private long _stopGeneration;
     private (string? Path, DateTime Written) _startedPrompt;
-    private ActiveGoal? _activeGoal;
 
     private string? _sessionId;
     private string? _workingDirectory;
@@ -74,9 +68,6 @@ public sealed class SessionRuntime : ISessionRuntime
     /// running turn finishes normally. Enabled by <c>Nomad.Daemon</c> when running headless.
     /// </summary>
     public bool AutoDrainQueueWhenIdle { get; set; }
-
-    /// <summary>Latest active Claude Code <c>/goal</c> read from the transcript, or null.</summary>
-    public ActiveGoal? Goal { get { lock (_stateLock) return _activeGoal; } }
 
     public string DisplayName
     {
@@ -248,7 +239,7 @@ public sealed class SessionRuntime : ISessionRuntime
     /// </summary>
     public bool TryHydrateTranscript(string? explicitSessionId = null)
     {
-        if (Transcript.IsHistoryLoaded || Transcript.Count > 0 || _store is null)
+        if (Transcript.IsHistoryLoaded || _store is null)
         {
             return false;
         }
@@ -268,8 +259,7 @@ public sealed class SessionRuntime : ISessionRuntime
             }
 
             var history = SessionStore.LoadHistory(file);
-            Transcript.LoadHistory(history);
-            return true;
+            return Transcript.LoadHistoryIfUnloaded(history);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -515,134 +505,6 @@ public sealed class SessionRuntime : ISessionRuntime
         }
     }
 
-    /// <summary>Refreshes <see cref="Goal"/> incrementally from the Claude Code transcript file.</summary>
-    public ActiveGoal? RefreshGoal()
-    {
-        lock (_goalLock)
-        {
-            if (Backend != AgentBackends.ClaudeCode || SessionId is not { } id || _store?.FindTranscript(id) is not { } file)
-            {
-                lock (_stateLock)
-                {
-                    _activeGoal = null;
-                }
-
-                return null;
-            }
-
-            try
-            {
-                var goal = _goalTracker.Update(file);
-                lock (_stateLock)
-                {
-                    _activeGoal = goal;
-                }
-
-                return goal;
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                return Goal;
-            }
-        }
-    }
-
-    /// <summary>
-    /// Ends an active Claude Code <c>/goal</c>: records a notice, interrupts the running turn if any,
-    /// and sends <c>/goal clear</c> once idle.
-    /// </summary>
-    public async Task<string> EndGoalFromAgentAsync(string reason, CancellationToken cancellationToken = default)
-    {
-        var goal = RefreshGoal();
-        if (goal is null)
-        {
-            throw new ChatMessageException("This chat has no active goal, so there is nothing to end.");
-        }
-
-        bool isRunning;
-        long gen;
-        lock (_stateLock)
-        {
-            if (_endingGoal)
-            {
-                return "The goal is already being ended. End your turn now.";
-            }
-
-            _endingGoal = true;
-            _goalEndGeneration++;
-            gen = _goalEndGeneration;
-            isRunning = _isTurnRunning;
-            if (isRunning)
-            {
-                _endGoalOnStop = true;
-            }
-        }
-
-        Transcript.RecordNotice("Claude ended its goal: " + reason.ReplaceLineEndings(" ").Trim());
-
-        if (isRunning)
-        {
-            _ = Task.Run(async () =>
-            {
-                await Task.Delay(TimeSpan.FromSeconds(2), CancellationToken.None).ConfigureAwait(false);
-                bool shouldInterrupt;
-                lock (_stateLock)
-                {
-                    shouldInterrupt = _endGoalOnStop && _goalEndGeneration == gen && _isTurnRunning;
-                }
-
-                if (shouldInterrupt)
-                {
-                    await InterruptAsync(CancellationToken.None).ConfigureAwait(false);
-                }
-            }, CancellationToken.None);
-
-            return "Nomad will stop this turn in about two seconds and send /goal clear, which ends the goal. Do not write anything more; end your turn now.";
-        }
-
-        if (!IsProcessRunning)
-        {
-            lock (_stateLock)
-            {
-                _endingGoal = false;
-            }
-
-            throw new ChatMessageException("The chat is not running right now; ask the user to send /goal clear.");
-        }
-
-        await SendGoalClearAsync(cancellationToken).ConfigureAwait(false);
-        return "Sent /goal clear to end the goal.";
-    }
-
-    private async Task SendGoalClearAsync(CancellationToken cancellationToken = default)
-    {
-        lock (_stateLock)
-        {
-            _endGoalOnStop = false;
-            _goalEndGeneration++;
-        }
-
-        try
-        {
-            if (GetInner() is { IsProcessRunning: true })
-            {
-                await SendPromptAsync("/goal clear", cancellationToken: cancellationToken).ConfigureAwait(false);
-            }
-        }
-        catch (Exception)
-        {
-        }
-        finally
-        {
-            lock (_stateLock)
-            {
-                _endingGoal = false;
-            }
-
-            RefreshGoal();
-        }
-    }
-
     public Task SendPromptAsync(
         string text,
         string? uuid = null,
@@ -766,9 +628,6 @@ public sealed class SessionRuntime : ISessionRuntime
             _inner = null;
             _restartRequired = false;
             _isTurnRunning = false;
-            _endGoalOnStop = false;
-            _endingGoal = false;
-            _goalEndGeneration++;
             _pendingPermissions.Clear();
             _queue.Clear();
             _pendingFolderMove = null;
@@ -832,7 +691,6 @@ public sealed class SessionRuntime : ISessionRuntime
                 PendingFolderMove = _pendingFolderMove,
                 PendingPermissions = _pendingPermissions.ToList(),
                 QueuedPrompts = _queue.ToList(),
-                Goal = _activeGoal,
                 CurrentSequence = _sequence,
                 OldestBufferedSequence = oldest,
                 BufferTruncated = truncated,
@@ -874,9 +732,7 @@ public sealed class SessionRuntime : ISessionRuntime
     private void OnInnerEvent(IAgentBackend source, AgentEvent e)
     {
         SessionEventEnvelope envelope;
-        bool triggerGoalClear = false;
         SessionQueueItem? nextQueued = null;
-        bool refreshGoal = false;
 
         lock (_stateLock)
         {
@@ -957,13 +813,7 @@ public sealed class SessionRuntime : ISessionRuntime
                         _contextTokens = completed.Result.ContextTokens;
                     }
 
-                    refreshGoal = Backend == AgentBackends.ClaudeCode;
-                    if (_endGoalOnStop)
-                    {
-                        _endGoalOnStop = false;
-                        triggerGoalClear = true;
-                    }
-                    else if (AutoDrainQueueWhenIdle && !completed.Result.Interrupted && !completed.Result.IsError && _queue.Count > 0)
+                    if (AutoDrainQueueWhenIdle && !completed.Result.Interrupted && !completed.Result.IsError && _queue.Count > 0)
                     {
                         nextQueued = _queue[0];
                         _queue.RemoveAt(0);
@@ -973,9 +823,6 @@ public sealed class SessionRuntime : ISessionRuntime
 
                 case ProcessExitedEvent:
                     _isTurnRunning = false;
-                    _endGoalOnStop = false;
-                    _endingGoal = false;
-                    _goalEndGeneration++;
                     _pendingPermissions.Clear();
                     _queue.Clear();
                     _pendingFolderMove = null;
@@ -997,16 +844,7 @@ public sealed class SessionRuntime : ISessionRuntime
         EventReceived?.Invoke(e);
         EnvelopedEventReceived?.Invoke(envelope);
 
-        if (refreshGoal)
-        {
-            _ = Task.Run(RefreshGoal);
-        }
-
-        if (triggerGoalClear)
-        {
-            _ = Task.Run(() => SendGoalClearAsync());
-        }
-        else if (nextQueued is { } queued)
+        if (nextQueued is { } queued)
         {
             _ = Task.Run(async () =>
             {

@@ -29,10 +29,8 @@ public sealed class SessionTranscriptTests
         transcript.MarkPermissionAnswered("req-7", "Allowed");
         transcript.Apply(new TurnCompletedEvent(new TurnResult()));
 
-        var page = transcript.GetPage(before: null, limit: 20, state: "idle", queued: 0, goal: new ActiveGoal("Ship it", "Tests pending"));
+        var page = transcript.GetPage(before: null, limit: 20, state: "idle", queued: 0);
         Assert.Equal("idle", page.State);
-        Assert.Equal("Ship it", page.Goal);
-        Assert.Equal("Tests pending", page.GoalReason);
         Assert.Equal(4, page.Entries.Count);
         Assert.Equal("user", page.Entries[0].Kind);
         Assert.Equal("Phone", page.Entries[0].From);
