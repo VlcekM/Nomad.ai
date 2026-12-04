@@ -235,9 +235,9 @@ public sealed partial class UpdateService : ObservableObject
             return;
         }
 
-        if (_main.HasRunningTurns)
+        // In single-process mode, running turns' CLIs would die with Nomad; in daemon mode they survive the restart.
+        if (!_main.IsDaemonMode && _main.HasRunningTurns)
         {
-            // Not now: the running turns' CLIs would die with Nomad. Checked every second until none runs.
             RestartQueued = true;
             Status = $"Nomad.ai restarts into {AvailableVersion} when the running turn has finished.";
             _idleWait ??= new DispatcherTimer(TimeSpan.FromSeconds(1), DispatcherPriority.Background, (_, _) =>
