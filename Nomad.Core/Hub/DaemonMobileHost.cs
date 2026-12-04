@@ -63,6 +63,7 @@ public sealed class DaemonMobileHost : IAsyncDisposable
     private readonly Lock _closedListLock = new();
     private List<SessionSummary> _closedCache = [];
     private DateTime _closedScannedUtc;
+    private bool _storeCacheWarmed;
 
     private volatile string? _lastBoard;
     private bool _disposed;
@@ -292,7 +293,13 @@ public sealed class DaemonMobileHost : IAsyncDisposable
         var combined = new List<SessionSummary>();
         try
         {
-            combined.AddRange(_store.LoadCache());
+            if (!_storeCacheWarmed)
+            {
+                _storeCacheWarmed = true;
+                _store.LoadCache();
+            }
+
+            combined.AddRange(_store.Scan());
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
