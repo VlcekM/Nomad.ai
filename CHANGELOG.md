@@ -3,6 +3,10 @@
 Released with tags `v<version>` by `.github/workflows/release.yml`, which needs a non-empty `## v<version>` section here.
 Newest first: the newest heading is also the version of local builds (`Directory.Build.props`).
 
+## v3.4.0
+
+- Desktop: new setting (Settings › Files › Chat files, on by default) to disable opening files and file links from chat inside Nomad so they open in their default app instead.
+
 ## v3.3.2
 
 - Antigravity: inline thinking now follows the Show thinking switch in the + menu (off by default, like Claude Code) instead of always being expanded.
