@@ -71,6 +71,24 @@ public sealed class SessionTranscript
             _entries.Clear();
             _openActivity = null;
             AppendHistoryLocked(history);
+
+            if (existingLive.Count > 0 && existingLive[0].Kind == "user")
+            {
+                var livePrompt = existingLive[0].Text.Trim();
+                for (var i = _entries.Count - 1; i >= 0; i--)
+                {
+                    if (_entries[i].Kind == "user")
+                    {
+                        if (string.Equals(_entries[i].Text.Trim(), livePrompt, StringComparison.Ordinal))
+                        {
+                            _entries.RemoveRange(i, _entries.Count - i);
+                        }
+
+                        break;
+                    }
+                }
+            }
+
             _entries.AddRange(existingLive);
             _openActivity = existingActivity;
             _generation++;
