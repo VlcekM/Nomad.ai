@@ -745,7 +745,18 @@ public sealed class DaemonMobileHost : IAsyncDisposable
                 }
 
                 var on = input.Choice == "on";
-                _ = runtime.SetRemoteControlAsync(on, name: null);
+                if (on)
+                {
+                    var settings = _getSettings();
+                    var title = ResolveTitle(normalizedBackend, id, runtime.WorkingDirectory, settings);
+                    _ = EnableRemoteControlAsync(runtime, id, title, settings);
+                }
+                else
+                {
+                    _ = runtime.SetRemoteControlAsync(false, name: null);
+                    _mutateSettings(s => s.RemoteControlBridges.Remove(id));
+                }
+
                 return new ChatInputResult(true, $"Remote Control {(on ? "on" : "off")}.");
             }
 
@@ -1145,6 +1156,11 @@ public sealed class DaemonMobileHost : IAsyncDisposable
         try
         {
             await runtime.EnsureStartedAsync(options).ConfigureAwait(false);
+            if (backend == AgentBackends.ClaudeCode && settings.RemoteControlByDefault)
+            {
+                _ = EnableRemoteControlAsync(runtime, runtime.SessionId, null, settings);
+            }
+
             await runtime.EnqueueOrSendAsync(prompt, from: from).ConfigureAwait(false);
         }
         catch (Exception ex)
@@ -1397,7 +1413,39 @@ public sealed class DaemonMobileHost : IAsyncDisposable
         };
 
         await runtime.EnsureStartedAsync(options).ConfigureAwait(false);
+        if (backend == AgentBackends.ClaudeCode && settings.RemoteControlByDefault)
+        {
+            var title = ResolveTitle(backend, sessionId, folder, settings);
+            _ = EnableRemoteControlAsync(runtime, sessionId, title, settings);
+        }
+
         return runtime;
+    }
+
+    private async Task EnableRemoteControlAsync(SessionRuntime runtime, string? sessionId, string? title, NomadSettings settings)
+    {
+        try
+        {
+            var name = string.IsNullOrWhiteSpace(title) ? "Nomad session" : title;
+            var reattach = sessionId is { Length: > 0 } sid && settings.RemoteControlBridges.TryGetValue(sid, out var bridge)
+                ? bridge
+                : null;
+            var info = await runtime.SetRemoteControlAsync(true, name, reattach, _cts.Token).ConfigureAwait(false);
+            if (info?.SessionUrl is null && reattach is not null)
+            {
+                info = await runtime.SetRemoteControlAsync(true, name, null, _cts.Token).ConfigureAwait(false);
+            }
+
+            var effectiveId = runtime.SessionId ?? sessionId;
+            if (info?.BridgeSessionId is { Length: > 0 } newBridge && !string.IsNullOrWhiteSpace(effectiveId))
+            {
+                _mutateSettings(s => s.RememberBridge(effectiveId, newBridge));
+            }
+        }
+        catch (Exception)
+        {
+            // Best-effort: never fail a chat start or resume if Remote Control cannot attach.
+        }
     }
 
     private static string PhoneFilesFolder =>
