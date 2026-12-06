@@ -516,6 +516,8 @@ public partial class MainWindow : Window
 
     private void OnExitClick(object? sender, RoutedEventArgs e) => Exit();
 
+    private void OnQuitAndStopAllClick(object? sender, RoutedEventArgs e) => ExitAndStopAll();
+
     /// <summary>Quits for real (the app menu's Exit, the tray's, an update's restart), even with "close to tray" on.</summary>
     public void Exit()
     {
@@ -523,7 +525,16 @@ public partial class MainWindow : Window
         Close();
     }
 
+    /// <summary>Quits Nomad and stops the background daemon along with every active chat.</summary>
+    public void ExitAndStopAll()
+    {
+        _stopDaemonOnExit = true;
+        _exiting = true;
+        Close();
+    }
+
     private bool _exiting;
+    private bool _stopDaemonOnExit;
 
     private void ToggleMaximize() =>
         WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
@@ -1292,12 +1303,20 @@ public partial class MainWindow : Window
         open.Click += (_, _) => ShowFromTray();
         var exit = new NativeMenuItem("Exit");
         exit.Click += (_, _) => Exit();
+        var menu = new NativeMenu { Items = { open, new NativeMenuItemSeparator(), exit } };
+        if (_vm.IsDaemonMode)
+        {
+            var quitAll = new NativeMenuItem("Quit Nomad and stop all chats");
+            quitAll.Click += (_, _) => ExitAndStopAll();
+            menu.Items.Add(quitAll);
+        }
+
         _tray = new TrayIcon
         {
             Icon = Icon,
             ToolTipText = "Nomad.ai",
             IsVisible = _vm.Settings.CloseToTray,
-            Menu = new NativeMenu { Items = { open, new NativeMenuItemSeparator(), exit } },
+            Menu = menu,
         };
         _tray.Clicked += (_, _) => ShowFromTray();
         TrayIcon.SetIcons(app, [_tray]);
@@ -1391,9 +1410,9 @@ public partial class MainWindow : Window
         SavePlacement();
         _vm.SaveSettings();
 
-        // Remote Control servers need a moment to unregister their folders (Ctrl+C); killed, claude.ai
-        // keeps the folders "served" and the next start has to wait. So close once they stopped.
-        if (_vm.HasPhoneServers && !_shutDown)
+        // Remote Control servers need a moment to unregister their folders (Ctrl+C), and "Quit Nomad and stop all chats"
+        // needs time to send shutdown_daemon over the pipe before the desktop process exits.
+        if ((_vm.HasPhoneServers || _stopDaemonOnExit) && !_shutDown)
         {
             e.Cancel = true;
             Hide();
@@ -1401,7 +1420,10 @@ public partial class MainWindow : Window
             return;
         }
 
-        _ = _vm.ShutdownAsync();
+        if (!_shutDown)
+        {
+            _ = _vm.ShutdownAsync(stopDaemon: _stopDaemonOnExit);
+        }
 
         // A downloaded update is applied by Velopack's updater once Nomad has exited.
         _vm.Updates.OnExit();
@@ -1426,6 +1448,7 @@ public partial class MainWindow : Window
         else
         {
             _exiting = false;
+            _stopDaemonOnExit = false;
         }
     }
 
@@ -1510,7 +1533,7 @@ public partial class MainWindow : Window
     {
         try
         {
-            await _vm.ShutdownAsync().WaitAsync(TimeSpan.FromSeconds(10));
+            await _vm.ShutdownAsync(stopDaemon: _stopDaemonOnExit).WaitAsync(TimeSpan.FromSeconds(10));
         }
         catch (TimeoutException)
         {
@@ -1548,6 +1571,7 @@ public partial class MainWindow : Window
         }
 
         await _vm.RefreshSessionsAsync();
+        await _vm.ReattachDaemonSessionsAsync();
         _ = _vm.ResumeInterruptedAsync();
 
         _vm.Updates.RequestExit = Exit;

@@ -62,6 +62,23 @@ public partial class App : Application
             Nomad.Core.Agents.ChatTools.Directory = new ChatDirectory(vm);
             Nomad.Core.Agents.AgentTools.Desk = new AgentDesk(vm);
             Nomad.Core.Agents.ChatBridge.Listen();
+            if (vm.SessionHost is Nomad.Core.Runtime.Daemon.DaemonSessionHost daemonHost)
+            {
+                static SessionViewModel? FindChat(MainViewModel main, string key, string? sessionId) =>
+                    main.ReachableChats.FirstOrDefault(s => s.ChatKey == key)
+                    ?? (sessionId is not null ? main.ReachableChats.FirstOrDefault(s => s.SessionId == sessionId) : null);
+
+                daemonHost.NotifyRequested += payload => Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+                {
+                    var chat = FindChat(vm, payload.Key, payload.SessionId);
+                    chat?.ShowNotification(payload.Title, payload.Message);
+                    Infrastructure.WindowsToast.Show(payload.Title, payload.Message, chat?.SessionId ?? payload.SessionId);
+                });
+                daemonHost.ShowFileRequested += payload => Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+                {
+                    FindChat(vm, payload.Key, payload.SessionId)?.ShowSentFile(payload.Path, payload.Caption);
+                });
+            }
             var window = new MainWindow(vm);
             desktop.MainWindow = window;
             desktop.ShutdownMode = ShutdownMode.OnMainWindowClose;

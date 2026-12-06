@@ -121,6 +121,8 @@ public sealed partial class SettingsViewModel : ObservableObject
         SleepAfterHoursText = Math.Clamp(s.SleepAfterHours, 1, NomadSettings.MaxSleepAfterHours).ToString(System.Globalization.CultureInfo.InvariantCulture);
         RememberWindowPlacement = s.RememberWindowPlacement;
         CloseToTray = s.CloseToTray;
+        UseBackgroundDaemon = s.UseBackgroundDaemon;
+        _ = RefreshDaemonRunningAsync();
         AutoAssignIssuesOnFix = s.AutoAssignIssuesOnFix;
         FixIssuePrompt = s.FixIssuePrompt ?? "";
         NotifyWhenDone = s.NotifyWhenDone;
@@ -608,6 +610,77 @@ public sealed partial class SettingsViewModel : ObservableObject
         {
             _main.OnCloseToTrayChanged();
         }
+    }
+
+    [ObservableProperty]
+    public partial bool UseBackgroundDaemon { get; set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsDaemonAvailable))]
+    public partial bool IsDaemonRunning { get; set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasDaemonStatusMessage))]
+    public partial string? DaemonStatusMessage { get; set; }
+
+    public bool HasDaemonStatusMessage => !string.IsNullOrWhiteSpace(DaemonStatusMessage);
+
+    public bool IsDaemonAvailable =>
+        Nomad.Core.Runtime.Daemon.DaemonLauncher.FindExecutable() is not null
+        || _main.SessionHost.IsExternalHost
+        || IsDaemonRunning;
+
+    [RelayCommand]
+    private void ToggleUseBackgroundDaemon() => UseBackgroundDaemon = !UseBackgroundDaemon;
+
+    partial void OnUseBackgroundDaemonChanged(bool value) =>
+        Apply(s => s.UseBackgroundDaemon = value, appearance: false);
+
+    private async Task RefreshDaemonRunningAsync()
+    {
+        var pipeName = string.IsNullOrWhiteSpace(_main.Dev.DaemonPipeName)
+            ? Nomad.Core.Runtime.Daemon.DaemonProtocol.DefaultPipeName()
+            : _main.Dev.DaemonPipeName;
+        IsDaemonRunning = await Nomad.Core.Runtime.Daemon.DaemonSessionHost.IsDaemonRunningAsync(pipeName);
+        if (IsDaemonRunning)
+        {
+            DaemonStatusMessage = null;
+        }
+    }
+
+    [RelayCommand]
+    private async Task StopDaemonAsync()
+    {
+        DaemonStatusMessage = "Stopping background daemon...";
+        var pipeName = string.IsNullOrWhiteSpace(_main.Dev.DaemonPipeName)
+            ? Nomad.Core.Runtime.Daemon.DaemonProtocol.DefaultPipeName()
+            : _main.Dev.DaemonPipeName;
+
+        if (_main.SessionHost.IsExternalHost)
+        {
+            await _main.SessionHost.ShutdownAllAsync();
+        }
+        else
+        {
+            await Nomad.Core.Runtime.Daemon.DaemonSessionHost.TryStopRunningDaemonAsync(pipeName);
+        }
+
+        // Wait briefly for the daemon to finish stopping its child processes and close its pipe.
+        var deadline = DateTime.UtcNow.AddSeconds(5);
+        while (DateTime.UtcNow < deadline)
+        {
+            IsDaemonRunning = await Nomad.Core.Runtime.Daemon.DaemonSessionHost.IsDaemonRunningAsync(pipeName);
+            if (!IsDaemonRunning)
+            {
+                break;
+            }
+
+            await Task.Delay(200);
+        }
+
+        DaemonStatusMessage = IsDaemonRunning
+            ? "Could not stop the background daemon."
+            : "Background daemon stopped.";
     }
 
     /// <summary>

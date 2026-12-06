@@ -84,6 +84,8 @@ jobs:
           # NativeAOT links with Visual Studio's C++ tools, which the runner has. -p:Version overrides the default
           # version (CHANGELOG.md's newest heading, Directory.Build.props).
           dotnet publish Nomad.App -c Release -r win-x64 -p:Version="$VERSION" -o pub
+          # Bundle the standalone Windows background daemon beside Nomad.ai.exe so desktop restarts/updates keep sessions alive.
+          dotnet publish Nomad.Daemon -c Release -r win-x64 -p:Version="$VERSION" -o pub/daemon
           # --runtime: an x64 package (vpk assumes x86 without it). The changelog section goes into the package too: the
           # update prompt shows it when GitHub can't be asked.
           vpk pack --packId Nomad --packVersion "$VERSION" --packTitle "Nomad.ai" --packDir pub --mainExe Nomad.ai.exe \
