@@ -11,6 +11,9 @@ namespace Nomad.Core.Tests;
 /// </summary>
 public sealed class SessionTranscriptTests
 {
+    /// <summary>
+    /// A live turn is projected into user, assistant, activity and permission entries, and an answered permission is marked as such.
+    /// </summary>
     [Fact]
     public void ProjectsLiveTurnIntoChatEntriesAndMarksPermissionAnswered()
     {
@@ -48,6 +51,9 @@ public sealed class SessionTranscriptTests
         Assert.Equal("Checking files.", transcript.GetLastLine());
     }
 
+    /// <summary>
+    /// A prompt is sent at once when idle and queued when busy, keeps its sender when drained, and the queue is cleared when the process exits.
+    /// </summary>
     [Fact]
     public async Task EnqueueOrSendIsAtomicAndPreservesSenderAndClearsOnExit()
     {
@@ -85,6 +91,9 @@ public sealed class SessionTranscriptTests
         Assert.Empty(runtime.GetQueuedPrompts());
     }
 
+    /// <summary>
+    /// A queued (and edited) prompt is sent when the running turn completes.
+    /// </summary>
     [Fact]
     public async Task AutoDrainQueueSendsNextPromptWhenTurnCompletes()
     {
@@ -108,14 +117,39 @@ public sealed class SessionTranscriptTests
         Assert.Empty(runtime.GetQueuedPrompts());
     }
 
+    /// <summary>
+    /// A backend that reports each prompt it is sent to a callback and emits only the events a test hands it.
+    /// </summary>
     private sealed class QueueFakeBackend(Action<string> onPrompt) : IAgentBackend
     {
+        /// <summary>
+        /// The name shown for the backend.
+        /// </summary>
         public string DisplayName => "Fake";
+
+        /// <summary>
+        /// A fixed session id.
+        /// </summary>
         public string? SessionId => "s-queue";
+
+        /// <summary>
+        /// Whether the fake process was started and not stopped or disposed.
+        /// </summary>
         public bool IsProcessRunning { get; private set; }
+
+        /// <summary>
+        /// Whether a turn started and has not completed.
+        /// </summary>
         public bool IsTurnRunning { get; private set; }
+
+        /// <summary>
+        /// Raised for each event passed to <see cref="Emit"/>.
+        /// </summary>
         public event Action<AgentEvent>? EventReceived;
 
+        /// <summary>
+        /// Updates the fake's turn state from the event and raises it.
+        /// </summary>
         public void Emit(AgentEvent e)
         {
             if (e is TurnStartedEvent) IsTurnRunning = true;
@@ -123,29 +157,101 @@ public sealed class SessionTranscriptTests
             EventReceived?.Invoke(e);
         }
 
+        /// <summary>
+        /// Marks the process running.
+        /// </summary>
         public Task StartAsync(AgentStartOptions options, CancellationToken cancellationToken = default)
         {
             IsProcessRunning = true;
             return Task.CompletedTask;
         }
 
-        public Task SendPromptAsync(string text, string? uuid = null, IReadOnlyList<PromptImage>? images = null, CancellationToken cancellationToken = default)
+        /// <summary>
+        /// Hands the prompt text to the callback.
+        /// </summary>
+        public Task SendPromptAsync(
+            string text,
+            string? uuid = null,
+            IReadOnlyList<PromptImage>? images = null,
+            CancellationToken cancellationToken = default)
         {
             onPrompt(text);
             return Task.CompletedTask;
         }
 
-        public Task RespondAsync(PermissionRequest request, PermissionDecision decision, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        /// <summary>
+        /// Does nothing.
+        /// </summary>
+        public Task RespondAsync(PermissionRequest request, PermissionDecision decision, CancellationToken cancellationToken = default) =>
+            Task.CompletedTask;
+
+        /// <summary>
+        /// Does nothing.
+        /// </summary>
         public Task InterruptAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
+
+        /// <summary>
+        /// Accepts the model.
+        /// </summary>
         public Task<bool> SetModelAsync(string model, CancellationToken cancellationToken = default) => Task.FromResult(true);
+
+        /// <summary>
+        /// Accepts the mode.
+        /// </summary>
         public Task<bool> SetPermissionModeAsync(string mode, CancellationToken cancellationToken = default) => Task.FromResult(true);
+
+        /// <summary>
+        /// Accepts the effort.
+        /// </summary>
         public Task<bool> SetEffortAsync(string? effort, CancellationToken cancellationToken = default) => Task.FromResult(true);
+
+        /// <summary>
+        /// Accepts the setting.
+        /// </summary>
         public Task<bool> SetFastModeAsync(bool enabled, CancellationToken cancellationToken = default) => Task.FromResult(true);
-        public Task<bool> SetWorkflowSettingsAsync(bool? ultracode, string? size, CancellationToken cancellationToken = default) => Task.FromResult(true);
+
+        /// <summary>
+        /// Accepts the settings.
+        /// </summary>
+        public Task<bool> SetWorkflowSettingsAsync(bool? ultracode, string? size, CancellationToken cancellationToken = default) =>
+            Task.FromResult(true);
+
+        /// <summary>
+        /// Accepts the stop.
+        /// </summary>
         public Task<bool> StopTaskAsync(string taskId, CancellationToken cancellationToken = default) => Task.FromResult(true);
-        public Task<string?> GenerateTitleAsync(string description, bool persist, CancellationToken cancellationToken = default) => Task.FromResult<string?>(null);
-        public Task<RemoteControlInfo?> SetRemoteControlAsync(bool enabled, string? name, string? reattachSessionId = null, CancellationToken cancellationToken = default) => Task.FromResult<RemoteControlInfo?>(null);
-        public Task StopAsync() { IsProcessRunning = false; return Task.CompletedTask; }
-        public ValueTask DisposeAsync() { IsProcessRunning = false; return ValueTask.CompletedTask; }
+
+        /// <summary>
+        /// Offers no title.
+        /// </summary>
+        public Task<string?> GenerateTitleAsync(string description, bool persist, CancellationToken cancellationToken = default) =>
+            Task.FromResult<string?>(null);
+
+        /// <summary>
+        /// Offers no remote control.
+        /// </summary>
+        public Task<RemoteControlInfo?> SetRemoteControlAsync(
+            bool enabled,
+            string? name,
+            string? reattachSessionId = null,
+            CancellationToken cancellationToken = default) => Task.FromResult<RemoteControlInfo?>(null);
+
+        /// <summary>
+        /// Marks the process stopped.
+        /// </summary>
+        public Task StopAsync()
+        {
+            IsProcessRunning = false;
+            return Task.CompletedTask;
+        }
+
+        /// <summary>
+        /// Marks the process stopped.
+        /// </summary>
+        public ValueTask DisposeAsync()
+        {
+            IsProcessRunning = false;
+            return ValueTask.CompletedTask;
+        }
     }
 }

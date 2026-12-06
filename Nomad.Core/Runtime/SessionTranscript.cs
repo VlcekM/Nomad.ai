@@ -13,22 +13,102 @@ namespace Nomad.Core.Runtime;
 /// </summary>
 public sealed class SessionTranscript
 {
+    #region State
+
+    /// <summary>
+    /// The longest entry text, in characters, that a page returns; longer text is clipped.
+    /// </summary>
     private const int MaxText = 12_000;
+
+    /// <summary>
+    /// The answer shown on a permission card whose request is no longer pending.
+    /// </summary>
+    private const string WithdrawnAnswer = "Request withdrawn";
+
+    /// <summary>
+    /// Guards every field below.
+    /// </summary>
     private readonly Lock _lock = new();
+
+    /// <summary>
+    /// The transcript entries in display order.
+    /// </summary>
     private readonly List<MutableEntry> _entries = [];
+
+    /// <summary>
+    /// The streamed assistant or thinking entry of each content block, by message id and block index.
+    /// </summary>
     private readonly Dictionary<(string MessageId, int Index), MutableEntry> _blocks = [];
+
+    /// <summary>
+    /// The activity group and step of each tool call, by tool use id.
+    /// </summary>
     private readonly Dictionary<string, (MutableEntry Group, MutableStep Step)> _toolSteps = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// The activity entry that collects consecutive tool calls and thinking, or null when none is open.
+    /// </summary>
     private MutableEntry? _openActivity;
+
+    /// <summary>
+    /// Incremented whenever entry indexes change meaning, so clients can drop stale indexes.
+    /// </summary>
     private int _generation;
+
+    /// <summary>
+    /// Whether the disk history has been merged in.
+    /// </summary>
     private bool _historyLoaded;
 
-    public int Generation { get { lock (_lock) return _generation; } }
+    /// <summary>
+    /// Incremented whenever the entry list is rebuilt, so clients can drop stale indexes.
+    /// </summary>
+    public int Generation
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return _generation;
+            }
+        }
+    }
 
-    public int Count { get { lock (_lock) return _entries.Count; } }
+    /// <summary>
+    /// The number of entries in the transcript.
+    /// </summary>
+    public int Count
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return _entries.Count;
+            }
+        }
+    }
 
-    public bool IsHistoryLoaded { get { lock (_lock) return _historyLoaded; } }
+    /// <summary>
+    /// Whether the disk history has been merged in.
+    /// </summary>
+    public bool IsHistoryLoaded
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return _historyLoaded;
+            }
+        }
+    }
 
-    /// <summary>Marks history as loaded for a brand-new session so lazy hydration never re-merges its own disk transcript.</summary>
+    #endregion
+
+    #region History
+
+    /// <summary>
+    /// Marks history as loaded for a brand-new session so lazy hydration never re-merges its own disk transcript.
+    /// </summary>
     public void MarkHistoryLoaded()
     {
         lock (_lock)
@@ -62,10 +142,7 @@ public sealed class SessionTranscript
     {
         lock (_lock)
         {
-            if (_historyLoaded)
-            {
-                return false;
-            }
+            if (_historyLoaded) return false;
 
             if (_entries.Count == 0)
             {
@@ -80,23 +157,7 @@ public sealed class SessionTranscript
             _entries.Clear();
             _openActivity = null;
             AppendHistoryLocked(history);
-
-            if (existingLive.Count > 0 && existingLive[0].Kind == "user")
-            {
-                var livePrompt = existingLive[0].Text.Trim();
-                for (var i = _entries.Count - 1; i >= 0; i--)
-                {
-                    if (_entries[i].Kind == "user")
-                    {
-                        if (string.Equals(_entries[i].Text.Trim(), livePrompt, StringComparison.Ordinal))
-                        {
-                            _entries.RemoveRange(i, _entries.Count - i);
-                        }
-
-                        break;
-                    }
-                }
-            }
+            RemoveReplayedPromptLocked(existingLive);
 
             _entries.AddRange(existingLive);
             _openActivity = existingActivity;
@@ -106,6 +167,30 @@ public sealed class SessionTranscript
         }
     }
 
+    /// <summary>
+    /// Drops the tail of the loaded history that starts at the same user prompt as the first live entry, since the live entries replay it.
+    /// </summary>
+    private void RemoveReplayedPromptLocked(List<MutableEntry> existingLive)
+    {
+        if (existingLive.Count == 0 || existingLive[0].Kind != "user") return;
+
+        var livePrompt = existingLive[0].Text.Trim();
+        for (var i = _entries.Count - 1; i >= 0; i--)
+        {
+            if (_entries[i].Kind != "user") continue;
+
+            if (string.Equals(_entries[i].Text.Trim(), livePrompt, StringComparison.Ordinal))
+            {
+                _entries.RemoveRange(i, _entries.Count - i);
+            }
+
+            return;
+        }
+    }
+
+    /// <summary>
+    /// Appends one entry per history item, folding tool calls and thinking into activity groups.
+    /// </summary>
     private void AppendHistoryLocked(SessionHistory history)
     {
         foreach (var item in history.Items)
@@ -123,15 +208,7 @@ public sealed class SessionTranscript
                     break;
 
                 case HistoryThinking th when !string.IsNullOrWhiteSpace(th.Text):
-                    if (_openActivity is not null)
-                    {
-                        AddThinkingStepLocked(th.Text);
-                    }
-                    else
-                    {
-                        _entries.Add(new MutableEntry("thinking", th.Text));
-                    }
-
+                    AddHistoryThinkingLocked(th.Text);
                     break;
 
                 case HistoryToolCall tc:
@@ -152,6 +229,28 @@ public sealed class SessionTranscript
         CloseActivityLocked();
     }
 
+    /// <summary>
+    /// Adds thinking from disk as a step of the open activity, or as an entry of its own when none is open.
+    /// </summary>
+    private void AddHistoryThinkingLocked(string text)
+    {
+        if (_openActivity is not null)
+        {
+            AddThinkingStepLocked(text);
+        }
+        else
+        {
+            _entries.Add(new MutableEntry("thinking", text));
+        }
+    }
+
+    #endregion
+
+    #region Recording
+
+    /// <summary>
+    /// Adds a prompt typed on this PC or a connected client.
+    /// </summary>
     public void RecordUserPrompt(string text, string? from = null)
     {
         lock (_lock)
@@ -161,6 +260,9 @@ public sealed class SessionTranscript
         }
     }
 
+    /// <summary>
+    /// Adds a notice line.
+    /// </summary>
     public void RecordNotice(string text)
     {
         lock (_lock)
@@ -170,22 +272,15 @@ public sealed class SessionTranscript
         }
     }
 
+    /// <summary>
+    /// Adds a notice for a file the agent sent to the user, remembering its path for later download.
+    /// </summary>
     public void RecordSentFile(string path, string? caption)
     {
-        if (string.IsNullOrWhiteSpace(path))
-        {
-            return;
-        }
+        if (string.IsNullOrWhiteSpace(path)) return;
 
         var name = Path.GetFileName(path);
-        var ext = Path.GetExtension(name);
-        var isImage = ext.Equals(".png", StringComparison.OrdinalIgnoreCase)
-            || ext.Equals(".jpg", StringComparison.OrdinalIgnoreCase)
-            || ext.Equals(".jpeg", StringComparison.OrdinalIgnoreCase)
-            || ext.Equals(".gif", StringComparison.OrdinalIgnoreCase)
-            || ext.Equals(".webp", StringComparison.OrdinalIgnoreCase)
-            || ext.Equals(".bmp", StringComparison.OrdinalIgnoreCase);
-
+        var isImage = IsImageExtension(Path.GetExtension(name));
         var text = string.IsNullOrWhiteSpace(caption) ? name : $"{caption}: {name}";
         var files = new ChatSentFiles(caption ?? "", [new ChatSentFile(name, isImage)]);
 
@@ -196,6 +291,9 @@ public sealed class SessionTranscript
         }
     }
 
+    /// <summary>
+    /// Finds the path of a sent file by the entry index, file number and name a client asked for.
+    /// </summary>
     public bool TryGetSentFilePath(int index, int number, int generation, string name, out string path)
     {
         lock (_lock)
@@ -217,149 +315,260 @@ public sealed class SessionTranscript
         return false;
     }
 
+    /// <summary>
+    /// Marks the pending permission card of a request as answered.
+    /// </summary>
     public void MarkPermissionAnswered(string requestId, string answerSummary)
     {
         lock (_lock)
         {
-            for (var i = _entries.Count - 1; i >= 0; i--)
+            MarkPermissionAnsweredLocked(requestId, answerSummary);
+        }
+    }
+
+    /// <summary>
+    /// Whether the extension is one of the image types a client can preview.
+    /// </summary>
+    private static bool IsImageExtension(string ext) =>
+        ext.Equals(".png", StringComparison.OrdinalIgnoreCase)
+        || ext.Equals(".jpg", StringComparison.OrdinalIgnoreCase)
+        || ext.Equals(".jpeg", StringComparison.OrdinalIgnoreCase)
+        || ext.Equals(".gif", StringComparison.OrdinalIgnoreCase)
+        || ext.Equals(".webp", StringComparison.OrdinalIgnoreCase)
+        || ext.Equals(".bmp", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Marks the newest pending permission card of a request as answered.
+    /// </summary>
+    private void MarkPermissionAnsweredLocked(string requestId, string summary)
+    {
+        for (var i = _entries.Count - 1; i >= 0; i--)
+        {
+            if (_entries[i].Card is { Pending: true } card && string.Equals(card.Id, requestId, StringComparison.Ordinal))
             {
-                if (_entries[i].Card is { Pending: true } card && string.Equals(card.Id, requestId, StringComparison.Ordinal))
-                {
-                    _entries[i].Card = card with { Pending = false, Answer = answerSummary };
-                    break;
-                }
+                _entries[i].Card = card with { Pending = false, Answer = summary };
+                break;
             }
         }
     }
 
+    #endregion
+
+    #region Live events
+
+    /// <summary>
+    /// Folds one agent event into the transcript.
+    /// </summary>
     public void Apply(AgentEvent e)
     {
         lock (_lock)
         {
-            switch (e)
+            ApplyLocked(e);
+        }
+    }
+
+    /// <summary>
+    /// Routes an agent event to the step that records it; events of sub-agents (with a parent tool use) are ignored.
+    /// </summary>
+    private void ApplyLocked(AgentEvent e)
+    {
+        switch (e)
+        {
+            case RemotePromptEvent remote when !TaskNotification.TryParse(remote.Text, out _):
+                CloseActivityLocked();
+                _entries.Add(new MutableEntry("user", remote.Text, From: "Remote", TimeUtc: DateTime.UtcNow));
+                break;
+
+            case BlockStartedEvent b when b.ParentToolUseId is null:
+                StartBlockLocked(b);
+                break;
+
+            case TextDeltaEvent td when td.ParentToolUseId is null:
+                AppendBlockDeltaLocked("assistant", td.MessageId, td.Index, td.Text);
+                break;
+
+            case ThinkingDeltaEvent thd when thd.ParentToolUseId is null:
+                AppendBlockDeltaLocked("thinking", thd.MessageId, thd.Index, thd.Text);
+                break;
+
+            case BlockCompletedEvent bc when bc.ParentToolUseId is null:
+                CompleteBlockLocked(bc);
+                break;
+
+            case ToolCallEvent call when call.ParentToolUseId is null:
+                AddToolCallLocked(call.ToolUseId, call.Name, call.Input);
+                break;
+
+            case ToolResultEvent result when result.ParentToolUseId is null:
+                CompleteToolCallLocked(result.ToolUseId, result.IsError);
+                break;
+
+            case PermissionRequestedEvent p:
+                AddPermissionCardLocked(p.Request);
+                break;
+
+            case PermissionCancelledEvent pc:
+                MarkPermissionAnsweredLocked(pc.RequestId, WithdrawnAnswer);
+                break;
+
+            case CommandOutputEvent cmd:
+                CloseActivityLocked();
+                _entries.Add(new MutableEntry("notice", cmd.Text));
+                break;
+
+            case AgentErrorEvent err:
+                CloseActivityLocked();
+                _entries.Add(new MutableEntry("error", err.Message));
+                break;
+
+            case TurnCompletedEvent done:
+                CompleteTurnLocked(done);
+                break;
+        }
+    }
+
+    /// <summary>
+    /// Starts the entry of a text or thinking block, or the step of a tool-use block.
+    /// </summary>
+    private void StartBlockLocked(BlockStartedEvent b)
+    {
+        if (b.Kind == AgentBlockKind.Text)
+        {
+            StartBlockEntryLocked("assistant", b.MessageId, b.Index);
+        }
+        else if (b.Kind == AgentBlockKind.Thinking)
+        {
+            StartBlockEntryLocked("thinking", b.MessageId, b.Index);
+        }
+        else if (b.Kind == AgentBlockKind.ToolUse && b.ToolUseId is { } id && b.ToolName is { } name)
+        {
+            AddToolCallLocked(id, name, default);
+        }
+    }
+
+    /// <summary>
+    /// Adds an empty entry for a streamed block and registers it so its deltas find it.
+    /// </summary>
+    private MutableEntry StartBlockEntryLocked(string kind, string messageId, int index)
+    {
+        CloseActivityLocked();
+
+        var entry = new MutableEntry(kind, "");
+        _entries.Add(entry);
+        _blocks[(messageId, index)] = entry;
+        return entry;
+    }
+
+    /// <summary>
+    /// Appends streamed text to the entry of its block, starting the entry when the block start was missed.
+    /// </summary>
+    private void AppendBlockDeltaLocked(string kind, string messageId, int index, string text)
+    {
+        if (!_blocks.TryGetValue((messageId, index), out var entry))
+        {
+            entry = StartBlockEntryLocked(kind, messageId, index);
+        }
+
+        entry.AppendText(text);
+    }
+
+    /// <summary>
+    /// Replaces the streamed text of a block with its final text.
+    /// </summary>
+    private void CompleteBlockLocked(BlockCompletedEvent bc)
+    {
+        if (_blocks.TryGetValue((bc.MessageId, bc.Index), out var completed) && bc.Text is { } finalText)
+            completed.SetText(finalText);
+    }
+
+    /// <summary>
+    /// Adds a card asking the user to allow a tool call or answer questions.
+    /// </summary>
+    private void AddPermissionCardLocked(PermissionRequest request)
+    {
+        CloseActivityLocked();
+
+        var card = BuildCard(request);
+        var kind = card.Questions is { Count: > 0 } ? "question" : "permission";
+        _entries.Add(new MutableEntry(kind, card.Title ?? request.ToolName, Card: card));
+    }
+
+    /// <summary>
+    /// Closes the turn: stamps the last reply, withdraws unanswered cards and notes an interruption or failure.
+    /// </summary>
+    private void CompleteTurnLocked(TurnCompletedEvent done)
+    {
+        _blocks.Clear();
+        CloseActivityLocked();
+        StampLastAssistantTimeLocked();
+        WithdrawPendingCardsLocked();
+
+        if (done.Result.Interrupted)
+        {
+            _entries.Add(new MutableEntry("notice", "Interrupted"));
+        }
+        else if (done.Result.IsError)
+        {
+            _entries.Add(new MutableEntry("error", done.Result.ErrorMessage ?? "The turn failed."));
+        }
+    }
+
+    /// <summary>
+    /// Stamps the newest assistant entry with the current time.
+    /// </summary>
+    private void StampLastAssistantTimeLocked()
+    {
+        for (var i = _entries.Count - 1; i >= 0; i--)
+        {
+            if (_entries[i].Kind == "assistant")
             {
-                case RemotePromptEvent remote when !TaskNotification.TryParse(remote.Text, out _):
-                    CloseActivityLocked();
-                    _entries.Add(new MutableEntry("user", remote.Text, From: "Remote", TimeUtc: DateTime.UtcNow));
-                    break;
-
-                case BlockStartedEvent b when b.ParentToolUseId is null:
-                    if (b.Kind == AgentBlockKind.Text)
-                    {
-                        CloseActivityLocked();
-                        var entry = new MutableEntry("assistant", "");
-                        _entries.Add(entry);
-                        _blocks[(b.MessageId, b.Index)] = entry;
-                    }
-                    else if (b.Kind == AgentBlockKind.Thinking)
-                    {
-                        CloseActivityLocked();
-                        var entry = new MutableEntry("thinking", "");
-                        _entries.Add(entry);
-                        _blocks[(b.MessageId, b.Index)] = entry;
-                    }
-                    else if (b.Kind == AgentBlockKind.ToolUse && b.ToolUseId is { } id && b.ToolName is { } name)
-                    {
-                        AddToolCallLocked(id, name, default);
-                    }
-
-                    break;
-
-                case TextDeltaEvent td when td.ParentToolUseId is null:
-                    if (!_blocks.TryGetValue((td.MessageId, td.Index), out var textEntry))
-                    {
-                        CloseActivityLocked();
-                        textEntry = new MutableEntry("assistant", "");
-                        _entries.Add(textEntry);
-                        _blocks[(td.MessageId, td.Index)] = textEntry;
-                    }
-
-                    textEntry.AppendText(td.Text);
-                    break;
-
-                case ThinkingDeltaEvent thd when thd.ParentToolUseId is null:
-                    if (!_blocks.TryGetValue((thd.MessageId, thd.Index), out var thinkEntry))
-                    {
-                        CloseActivityLocked();
-                        thinkEntry = new MutableEntry("thinking", "");
-                        _entries.Add(thinkEntry);
-                        _blocks[(thd.MessageId, thd.Index)] = thinkEntry;
-                    }
-
-                    thinkEntry.AppendText(thd.Text);
-                    break;
-
-                case BlockCompletedEvent bc when bc.ParentToolUseId is null:
-                    if (_blocks.TryGetValue((bc.MessageId, bc.Index), out var completed) && bc.Text is { } finalText)
-                    {
-                        completed.SetText(finalText);
-                    }
-
-                    break;
-
-                case ToolCallEvent call when call.ParentToolUseId is null:
-                    AddToolCallLocked(call.ToolUseId, call.Name, call.Input);
-                    break;
-
-                case ToolResultEvent result when result.ParentToolUseId is null:
-                    CompleteToolCallLocked(result.ToolUseId, result.IsError);
-                    break;
-
-                case PermissionRequestedEvent p:
-                    CloseActivityLocked();
-                    var card = BuildCard(p.Request);
-                    var kind = card.Questions is { Count: > 0 } ? "question" : "permission";
-                    _entries.Add(new MutableEntry(kind, card.Title ?? p.Request.ToolName, Card: card));
-                    break;
-
-                case PermissionCancelledEvent pc:
-                    MarkPermissionAnsweredLocked(pc.RequestId, "Request withdrawn");
-                    break;
-
-                case CommandOutputEvent cmd:
-                    CloseActivityLocked();
-                    _entries.Add(new MutableEntry("notice", cmd.Text));
-                    break;
-
-                case AgentErrorEvent err:
-                    CloseActivityLocked();
-                    _entries.Add(new MutableEntry("error", err.Message));
-                    break;
-
-                case TurnCompletedEvent done:
-                    _blocks.Clear();
-                    CloseActivityLocked();
-                    for (var i = _entries.Count - 1; i >= 0; i--)
-                    {
-                        if (_entries[i].Kind == "assistant")
-                        {
-                            _entries[i].TimeUtc = DateTime.UtcNow;
-                            break;
-                        }
-                    }
-
-                    foreach (var entry in _entries)
-                    {
-                        if (entry.Card is { Pending: true } pending)
-                        {
-                            entry.Card = pending with { Pending = false, Answer = "Request withdrawn" };
-                        }
-                    }
-
-                    if (done.Result.Interrupted)
-                    {
-                        _entries.Add(new MutableEntry("notice", "Interrupted"));
-                    }
-                    else if (done.Result.IsError)
-                    {
-                        _entries.Add(new MutableEntry("error", done.Result.ErrorMessage ?? "The turn failed."));
-                    }
-
-                    break;
+                _entries[i].TimeUtc = DateTime.UtcNow;
+                break;
             }
         }
     }
 
+    /// <summary>
+    /// Marks every card that is still pending as withdrawn.
+    /// </summary>
+    private void WithdrawPendingCardsLocked()
+    {
+        foreach (var entry in _entries)
+        {
+            if (entry.Card is { Pending: true } pending)
+            {
+                entry.Card = pending with { Pending = false, Answer = WithdrawnAnswer };
+            }
+        }
+    }
+
+    /// <summary>
+    /// Builds the card for a permission request.
+    /// </summary>
+    private static ChatCard BuildCard(PermissionRequest req)
+    {
+        var title = req.Title ?? req.DisplayName ?? req.ToolName;
+        var detail = SummarizeInput(req.Input);
+        return new ChatCard(
+            Id: req.RequestId,
+            Pending: true,
+            Title: title,
+            Detail: detail,
+            Description: req.Description ?? req.DecisionReason,
+            CanAllowForSession: !req.SuppressAllowForSession,
+            AllowText: "Allow",
+            DenyText: "Deny",
+            Answer: null,
+            Questions: null);
+    }
+
+    #endregion
+
+    #region Reading
+
+    /// <summary>
+    /// Returns the newest assistant reply or user prompt, clipped, for the session list.
+    /// </summary>
     public string GetLastLine()
     {
         lock (_lock)
@@ -368,21 +577,18 @@ public sealed class SessionTranscript
             {
                 var e = _entries[i];
                 var text = e.Text;
-                if (e.Kind == "assistant" && text.Length > 0)
-                {
-                    return Clip(text, 200);
-                }
+                if (e.Kind == "assistant" && text.Length > 0) return Clip(text, 200);
 
-                if (e.Kind == "user" && text.Length > 0)
-                {
-                    return Clip("You: " + text, 200);
-                }
+                if (e.Kind == "user" && text.Length > 0) return Clip("You: " + text, 200);
             }
 
             return "";
         }
     }
 
+    /// <summary>
+    /// Returns up to <paramref name="limit"/> entries that end before the entry index <paramref name="before"/> (the newest when null).
+    /// </summary>
     public ChatPage GetPage(
         int? before,
         int limit,
@@ -400,29 +606,9 @@ public sealed class SessionTranscript
             for (var i = start; i < end; i++)
             {
                 var m = _entries[i];
-                if (m.Kind == "thinking" && string.IsNullOrWhiteSpace(m.Text))
-                {
-                    continue;
-                }
+                if (m.Kind == "thinking" && string.IsNullOrWhiteSpace(m.Text)) continue;
 
-                IReadOnlyList<ChatStep>? steps = m.Steps is { Count: > 0 }
-                    ? m.Steps.Select(s => new ChatStep(s.Kind, s.Title, s.Detail, s.Failed)).ToList()
-                    : null;
-
-                var toolCount = m.Steps?.Count(s => s.Kind == "tool") ?? 0;
-                var text = m.Kind == "activity" && m.Steps is { Count: > 0 }
-                    ? (toolCount == 0 ? "Thought" : toolCount == 1 ? "Used 1 tool" : $"Used {toolCount} tools")
-                    : Clip(m.Text, MaxText);
-
-                pageEntries.Add(new ChatEntry(
-                    Index: i,
-                    Kind: m.Kind,
-                    Text: text,
-                    From: m.From,
-                    Card: m.Card,
-                    Steps: steps,
-                    Files: m.Files,
-                    TimeUtc: m.TimeUtc));
+                pageEntries.Add(ToChatEntry(i, m));
             }
 
             return new ChatPage(
@@ -436,14 +622,67 @@ public sealed class SessionTranscript
         }
     }
 
+    /// <summary>
+    /// Projects one entry into the shape clients receive.
+    /// </summary>
+    private static ChatEntry ToChatEntry(int index, MutableEntry m)
+    {
+        IReadOnlyList<ChatStep>? steps = m.Steps is { Count: > 0 }
+            ? m.Steps.Select(s => new ChatStep(s.Kind, s.Title, s.Detail, s.Failed)).ToList()
+            : null;
+
+        var text = m.Kind == "activity" && m.Steps is { Count: > 0 }
+            ? SummarizeActivity(m.Steps)
+            : Clip(m.Text, MaxText);
+
+        return new ChatEntry(
+            Index: index,
+            Kind: m.Kind,
+            Text: text,
+            From: m.From,
+            Card: m.Card,
+            Steps: steps,
+            Files: m.Files,
+            TimeUtc: m.TimeUtc);
+    }
+
+    /// <summary>
+    /// Names an activity group after the number of tools it used.
+    /// </summary>
+    private static string SummarizeActivity(List<MutableStep> steps)
+    {
+        var toolCount = steps.Count(s => s.Kind == "tool");
+        if (toolCount == 0) return "Thought";
+
+        return toolCount == 1 ? "Used 1 tool" : $"Used {toolCount} tools";
+    }
+
+    #endregion
+
+    #region Entry building
+
+    /// <summary>
+    /// The input properties that best describe a tool call, in the order they are tried.
+    /// </summary>
+    private static readonly string[] SummaryKeys = ["command", "file_path", "path", "pattern", "query", "url", "description"];
+
+    /// <summary>
+    /// Ends the open activity, so the next tool call starts a new group.
+    /// </summary>
     private void CloseActivityLocked() => _openActivity = null;
 
+    /// <summary>
+    /// Adds a thinking step to the open activity, opening one if needed.
+    /// </summary>
     private void AddThinkingStepLocked(string text)
     {
         _openActivity ??= CreateActivityLocked();
         _openActivity.Steps!.Add(new MutableStep("thinking", "Thinking", Clip(OneLine(text), 240), false));
     }
 
+    /// <summary>
+    /// Adds a tool step to the open activity, or fills in the input of a step that already exists.
+    /// </summary>
     private void AddToolCallLocked(string toolUseId, string name, JsonElement input)
     {
         if (_toolSteps.TryGetValue(toolUseId, out var existing))
@@ -462,6 +701,9 @@ public sealed class SessionTranscript
         _toolSteps[toolUseId] = (_openActivity, step);
     }
 
+    /// <summary>
+    /// Records whether a tool call failed.
+    /// </summary>
     private void CompleteToolCallLocked(string toolUseId, bool isError)
     {
         if (_toolSteps.TryGetValue(toolUseId, out var existing))
@@ -470,18 +712,9 @@ public sealed class SessionTranscript
         }
     }
 
-    private void MarkPermissionAnsweredLocked(string requestId, string summary)
-    {
-        for (var i = _entries.Count - 1; i >= 0; i--)
-        {
-            if (_entries[i].Card is { Pending: true } card && string.Equals(card.Id, requestId, StringComparison.Ordinal))
-            {
-                _entries[i].Card = card with { Pending = false, Answer = summary };
-                break;
-            }
-        }
-    }
-
+    /// <summary>
+    /// Adds an empty activity entry that collects steps.
+    /// </summary>
     private MutableEntry CreateActivityLocked()
     {
         var entry = new MutableEntry("activity", "", Steps: []);
@@ -489,50 +722,42 @@ public sealed class SessionTranscript
         return entry;
     }
 
-    private static ChatCard BuildCard(PermissionRequest req)
-    {
-        var title = req.Title ?? req.DisplayName ?? req.ToolName;
-        var detail = SummarizeInput(req.Input);
-        return new ChatCard(
-            Id: req.RequestId,
-            Pending: true,
-            Title: title,
-            Detail: detail,
-            Description: req.Description ?? req.DecisionReason,
-            CanAllowForSession: !req.SuppressAllowForSession,
-            AllowText: "Allow",
-            DenyText: "Deny",
-            Answer: null,
-            Questions: null);
-    }
-
+    /// <summary>
+    /// Picks the most telling property of a tool input (a command, a path, a query) as a one-line detail.
+    /// </summary>
     private static string? SummarizeInput(JsonElement input)
     {
-        if (input.ValueKind != JsonValueKind.Object)
-        {
-            return null;
-        }
+        if (input.ValueKind != JsonValueKind.Object) return null;
 
-        foreach (var key in new[] { "command", "file_path", "path", "pattern", "query", "url", "description" })
+        foreach (var key in SummaryKeys)
         {
-            if (input.TryGetProperty(key, out var prop) && prop.ValueKind == JsonValueKind.String)
-            {
-                var value = prop.GetString();
-                if (!string.IsNullOrWhiteSpace(value))
-                {
-                    return Clip(OneLine(value), 200);
-                }
-            }
+            if (!input.TryGetProperty(key, out var prop) || prop.ValueKind != JsonValueKind.String) continue;
+
+            var value = prop.GetString();
+            if (!string.IsNullOrWhiteSpace(value)) return Clip(OneLine(value), 200);
         }
 
         return null;
     }
 
+    /// <summary>
+    /// Joins the lines of a text with spaces.
+    /// </summary>
     private static string OneLine(string text) => text.ReplaceLineEndings(" ").Trim();
 
+    /// <summary>
+    /// Cuts a text to <paramref name="max"/> characters and marks the cut with an ellipsis.
+    /// </summary>
     private static string Clip(string text, int max) =>
         text.Length <= max ? text : text[..max] + "…";
 
+    #endregion
+
+    #region Mutable types
+
+    /// <summary>
+    /// One transcript entry whose text and card can still change while it streams.
+    /// </summary>
     private sealed class MutableEntry(
         string kind,
         string text,
@@ -543,19 +768,59 @@ public sealed class SessionTranscript
         IReadOnlyList<string>? SentPaths = null,
         DateTime? TimeUtc = null)
     {
+        /// <summary>
+        /// The text so far, appended to as it streams.
+        /// </summary>
         private readonly StringBuilder _text = new(text);
 
+        /// <summary>
+        /// What the entry is: user, assistant, thinking, notice, error, activity, permission or question.
+        /// </summary>
         public string Kind { get; } = kind;
+
+        /// <summary>
+        /// The text so far.
+        /// </summary>
         public string Text => _text.ToString();
+
+        /// <summary>
+        /// Who sent a user prompt, when it did not come from this PC.
+        /// </summary>
         public string? From { get; } = From;
+
+        /// <summary>
+        /// The permission or question card, until it is answered.
+        /// </summary>
         public ChatCard? Card { get; set; } = Card;
+
+        /// <summary>
+        /// The steps of an activity entry.
+        /// </summary>
         public List<MutableStep>? Steps { get; } = Steps;
+
+        /// <summary>
+        /// The files a notice offers for download.
+        /// </summary>
         public ChatSentFiles? Files { get; } = Files;
+
+        /// <summary>
+        /// The local paths of the files a notice offers for download.
+        /// </summary>
         public IReadOnlyList<string>? SentPaths { get; } = SentPaths;
+
+        /// <summary>
+        /// When the entry was written, if known.
+        /// </summary>
         public DateTime? TimeUtc { get; set; } = TimeUtc;
 
+        /// <summary>
+        /// Appends streamed text.
+        /// </summary>
         public void AppendText(string delta) => _text.Append(delta);
 
+        /// <summary>
+        /// Replaces the text.
+        /// </summary>
         public void SetText(string value)
         {
             _text.Clear();
@@ -563,11 +828,31 @@ public sealed class SessionTranscript
         }
     }
 
+    /// <summary>
+    /// One step (a tool call or a thought) of an activity entry.
+    /// </summary>
     private sealed class MutableStep(string kind, string title, string? detail, bool failed)
     {
+        /// <summary>
+        /// Whether the step is a tool call or thinking.
+        /// </summary>
         public string Kind { get; } = kind;
+
+        /// <summary>
+        /// The tool name, or "Thinking".
+        /// </summary>
         public string Title { get; } = title;
+
+        /// <summary>
+        /// A one-line summary of the tool input or the thought.
+        /// </summary>
         public string? Detail { get; set; } = detail;
+
+        /// <summary>
+        /// Whether the tool call failed.
+        /// </summary>
         public bool Failed { get; set; } = failed;
     }
+
+    #endregion
 }

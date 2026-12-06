@@ -12,6 +12,9 @@ namespace Nomad.Core.Tests;
 /// </summary>
 public sealed class DaemonTransportTests
 {
+    /// <summary>
+    /// A desktop that detaches mid-turn leaves the session alive in the daemon, and a new desktop reattaches and gets the buffered events replayed.
+    /// </summary>
     [Fact]
     public async Task MidTurnDetachAndReattachKeepsSessionAliveAndReplaysEvents()
     {
@@ -37,7 +40,8 @@ public sealed class DaemonTransportTests
                 if (e is TextDeltaEvent td) received1.TrySetResult(td.Text);
             };
 
-            Assert.True(await runtime1.EnsureStartedAsync(new AgentStartOptions { WorkingDirectory = Path.GetTempPath(), Model = "claude-opus" }).WaitAsync(TimeSpan.FromSeconds(3)));
+            var startOptions = new AgentStartOptions { WorkingDirectory = Path.GetTempPath(), Model = "claude-opus" };
+            Assert.True(await runtime1.EnsureStartedAsync(startOptions).WaitAsync(TimeSpan.FromSeconds(3)));
             fake.Emit(new SessionStartedEvent("sess-77", "claude-opus", Path.GetTempPath(), "default", [], "1.0"));
             fake.Emit(new TurnStartedEvent("long task"));
             fake.Emit(new TextDeltaEvent("m1", 0, "part-1 ", null));
@@ -100,6 +104,9 @@ public sealed class DaemonTransportTests
         Assert.False(runtime2.IsProcessRunning);
     }
 
+    /// <summary>
+    /// The wire codec round-trips host-only and structured events with their sequence and process generation.
+    /// </summary>
     [Fact]
     public void DaemonEventCodecRoundTripsHostOnlyAndStructuredEvents()
     {
@@ -128,6 +135,9 @@ public sealed class DaemonTransportTests
         }
     }
 
+    /// <summary>
+    /// The launcher stages the daemon binary into a folder named by its content hash and removes the folders of older versions.
+    /// </summary>
     [Fact]
     public void DaemonLauncherStagesIntoContentHashedFolderAndCleansUpOldVersions()
     {
@@ -167,10 +177,14 @@ public sealed class DaemonTransportTests
             }
             catch (IOException)
             {
+                // Best effort: a scratch folder left behind is harmless.
             }
         }
     }
 
+    /// <summary>
+    /// Notify and show-file requests reach the desktop clients connected to the pipe.
+    /// </summary>
     [Fact]
     public async Task DaemonPipeForwardsNotifyAndShowFileToConnectedDesktopClients()
     {
@@ -198,6 +212,9 @@ public sealed class DaemonTransportTests
         Assert.Equal("Screenshot", file.Caption);
     }
 
+    /// <summary>
+    /// A client reconnects to a new server after its pipe broke, without throwing while it disposes the broken connection.
+    /// </summary>
     [Fact]
     public async Task DaemonSessionHostReconnectsCleanlyAfterBrokenPipeWithoutThrowingOnDispose()
     {
@@ -224,18 +241,54 @@ public sealed class DaemonTransportTests
         Assert.NotNull(hub);
     }
 
+    /// <summary>
+    /// A backend that starts instantly and emits only the events a test hands it.
+    /// </summary>
     private sealed class FakeDaemonBackend : IAgentBackend, ISteerableBackend
     {
+        /// <summary>
+        /// The name shown for the backend.
+        /// </summary>
         public string DisplayName => "Fake Daemon";
+
+        /// <summary>
+        /// The session id announced by the last <see cref="SessionStartedEvent"/>, or the one resumed.
+        /// </summary>
         public string? SessionId { get; private set; }
+
+        /// <summary>
+        /// Whether the fake process was started and not stopped or disposed.
+        /// </summary>
         public bool IsProcessRunning { get; private set; }
+
+        /// <summary>
+        /// Whether a turn started and has not completed or exited.
+        /// </summary>
         public bool IsTurnRunning { get; private set; }
+
+        /// <summary>
+        /// Whether a prompt can be steered into the running turn.
+        /// </summary>
         public bool CanSteer => IsTurnRunning;
+
+        /// <summary>
+        /// Whether the backend was disposed.
+        /// </summary>
         public bool Disposed { get; private set; }
+
+        /// <summary>
+        /// The request id of the last permission answered.
+        /// </summary>
         public string? LastAnsweredRequestId { get; private set; }
 
+        /// <summary>
+        /// Raised for each event passed to <see cref="Emit"/>.
+        /// </summary>
         public event Action<AgentEvent>? EventReceived;
 
+        /// <summary>
+        /// Updates the fake's state from the event and raises it.
+        /// </summary>
         public void Emit(AgentEvent e)
         {
             if (e is SessionStartedEvent s) SessionId = s.SessionId;
@@ -244,6 +297,9 @@ public sealed class DaemonTransportTests
             EventReceived?.Invoke(e);
         }
 
+        /// <summary>
+        /// Marks the process running.
+        /// </summary>
         public Task StartAsync(AgentStartOptions options, CancellationToken cancellationToken = default)
         {
             SessionId ??= options.ResumeSessionId;
@@ -251,31 +307,93 @@ public sealed class DaemonTransportTests
             return Task.CompletedTask;
         }
 
-        public Task SendPromptAsync(string text, string? uuid = null, IReadOnlyList<PromptImage>? images = null, CancellationToken cancellationToken = default) => Task.CompletedTask;
-        public Task SteerAsync(string text, IReadOnlyList<PromptImage>? images, string uuid, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        /// <summary>
+        /// Does nothing: tests emit the turn's events themselves.
+        /// </summary>
+        public Task SendPromptAsync(
+            string text,
+            string? uuid = null,
+            IReadOnlyList<PromptImage>? images = null,
+            CancellationToken cancellationToken = default) => Task.CompletedTask;
 
+        /// <summary>
+        /// Does nothing.
+        /// </summary>
+        public Task SteerAsync(string text, IReadOnlyList<PromptImage>? images, string uuid, CancellationToken cancellationToken = default) =>
+            Task.CompletedTask;
+
+        /// <summary>
+        /// Remembers which request was answered.
+        /// </summary>
         public Task RespondAsync(PermissionRequest request, PermissionDecision decision, CancellationToken cancellationToken = default)
         {
             LastAnsweredRequestId = request.RequestId;
             return Task.CompletedTask;
         }
 
+        /// <summary>
+        /// Does nothing.
+        /// </summary>
         public Task InterruptAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
-        public Task<bool> SetModelAsync(string model, CancellationToken cancellationToken = default) => Task.FromResult(true);
-        public Task<bool> SetPermissionModeAsync(string mode, CancellationToken cancellationToken = default) => Task.FromResult(true);
-        public Task<bool> SetEffortAsync(string? effort, CancellationToken cancellationToken = default) => Task.FromResult(true);
-        public Task<bool> SetFastModeAsync(bool enabled, CancellationToken cancellationToken = default) => Task.FromResult(true);
-        public Task<bool> SetWorkflowSettingsAsync(bool? ultracode, string? size, CancellationToken cancellationToken = default) => Task.FromResult(true);
-        public Task<bool> StopTaskAsync(string taskId, CancellationToken cancellationToken = default) => Task.FromResult(true);
-        public Task<string?> GenerateTitleAsync(string description, bool persist, CancellationToken cancellationToken = default) => Task.FromResult<string?>("Generated");
-        public Task<RemoteControlInfo?> SetRemoteControlAsync(bool enabled, string? name, string? reattachSessionId = null, CancellationToken cancellationToken = default) => Task.FromResult<RemoteControlInfo?>(null);
 
+        /// <summary>
+        /// Accepts the model.
+        /// </summary>
+        public Task<bool> SetModelAsync(string model, CancellationToken cancellationToken = default) => Task.FromResult(true);
+
+        /// <summary>
+        /// Accepts the mode.
+        /// </summary>
+        public Task<bool> SetPermissionModeAsync(string mode, CancellationToken cancellationToken = default) => Task.FromResult(true);
+
+        /// <summary>
+        /// Accepts the effort.
+        /// </summary>
+        public Task<bool> SetEffortAsync(string? effort, CancellationToken cancellationToken = default) => Task.FromResult(true);
+
+        /// <summary>
+        /// Accepts the setting.
+        /// </summary>
+        public Task<bool> SetFastModeAsync(bool enabled, CancellationToken cancellationToken = default) => Task.FromResult(true);
+
+        /// <summary>
+        /// Accepts the settings.
+        /// </summary>
+        public Task<bool> SetWorkflowSettingsAsync(bool? ultracode, string? size, CancellationToken cancellationToken = default) =>
+            Task.FromResult(true);
+
+        /// <summary>
+        /// Accepts the stop.
+        /// </summary>
+        public Task<bool> StopTaskAsync(string taskId, CancellationToken cancellationToken = default) => Task.FromResult(true);
+
+        /// <summary>
+        /// Returns a fixed title.
+        /// </summary>
+        public Task<string?> GenerateTitleAsync(string description, bool persist, CancellationToken cancellationToken = default) =>
+            Task.FromResult<string?>("Generated");
+
+        /// <summary>
+        /// Offers no remote control.
+        /// </summary>
+        public Task<RemoteControlInfo?> SetRemoteControlAsync(
+            bool enabled,
+            string? name,
+            string? reattachSessionId = null,
+            CancellationToken cancellationToken = default) => Task.FromResult<RemoteControlInfo?>(null);
+
+        /// <summary>
+        /// Marks the process stopped.
+        /// </summary>
         public Task StopAsync()
         {
             IsProcessRunning = false;
             return Task.CompletedTask;
         }
 
+        /// <summary>
+        /// Marks the backend disposed and stopped.
+        /// </summary>
         public ValueTask DisposeAsync()
         {
             Disposed = true;

@@ -10,10 +10,19 @@ namespace Nomad.Core.Tests;
 /// </summary>
 public sealed class SessionRuntimeTests : IDisposable
 {
+    /// <summary>
+    /// A scratch folder for this test class's working directories, deleted on dispose.
+    /// </summary>
     private readonly string _tempDir = Path.Combine(Path.GetTempPath(), "nomad-runtime-test-" + Guid.NewGuid().ToString("N"));
 
+    /// <summary>
+    /// Creates the scratch folder.
+    /// </summary>
     public SessionRuntimeTests() => Directory.CreateDirectory(_tempDir);
 
+    /// <summary>
+    /// Deletes the scratch folder.
+    /// </summary>
     public void Dispose()
     {
         if (Directory.Exists(_tempDir))
@@ -22,6 +31,9 @@ public sealed class SessionRuntimeTests : IDisposable
         }
     }
 
+    /// <summary>
+    /// Two concurrent starts of one runtime share a single backend process; only the first reports having started it.
+    /// </summary>
     [Fact]
     public async Task ConcurrentEnsureStartedSharesOneProcess()
     {
@@ -47,6 +59,9 @@ public sealed class SessionRuntimeTests : IDisposable
         Assert.True(runtime.IsProcessRunning);
     }
 
+    /// <summary>
+    /// A requested restart replaces the process, and events from the replaced one are ignored.
+    /// </summary>
     [Fact]
     public async Task RequestRestartReplacesProcessAndDropsStaleEvents()
     {
@@ -78,6 +93,9 @@ public sealed class SessionRuntimeTests : IDisposable
         Assert.Equal("fresh", Assert.IsType<TextDeltaEvent>(delta).Text);
     }
 
+    /// <summary>
+    /// A changed system prompt file restarts the process, except while background work runs.
+    /// </summary>
     [Fact]
     public async Task ModifiedSystemPromptRestartsUnlessBackgroundWorkRuns()
     {
@@ -108,6 +126,9 @@ public sealed class SessionRuntimeTests : IDisposable
         Assert.Equal(2, created);
     }
 
+    /// <summary>
+    /// A snapshot holds the live state and the current turn's numbered events, and a cursor catches up on only the newer ones.
+    /// </summary>
     [Fact]
     public async Task SnapshotCapturesLiveStateAndBuffersCurrentTurnEvents()
     {
@@ -150,6 +171,9 @@ public sealed class SessionRuntimeTests : IDisposable
         Assert.IsType<TurnStartedEvent>(nextTurn.BufferedEvents[0].Event);
     }
 
+    /// <summary>
+    /// A runtime supports steering exactly when its backend does, and refuses to steer otherwise.
+    /// </summary>
     [Fact]
     public async Task SupportsSteeringReflectsUnderlyingBackend()
     {
@@ -166,6 +190,9 @@ public sealed class SessionRuntimeTests : IDisposable
         Assert.True(claude.CanSteer);
     }
 
+    /// <summary>
+    /// The host hands out one runtime per key, finds it by key or session id, and disposes them all on shutdown.
+    /// </summary>
     [Fact]
     public async Task SessionHostTracksAndShutsDownRuntimes()
     {
@@ -191,6 +218,9 @@ public sealed class SessionRuntimeTests : IDisposable
         Assert.Empty(host.ListSnapshots());
     }
 
+    /// <summary>
+    /// Disposing a runtime while its start is in flight disposes the backend that start produced and does not throw.
+    /// </summary>
     [Fact]
     public async Task DisposeDuringInFlightStartDoesNotOrphanOrThrow()
     {
@@ -215,6 +245,9 @@ public sealed class SessionRuntimeTests : IDisposable
         Assert.False(runtime.IsProcessRunning);
     }
 
+    /// <summary>
+    /// A snapshot reports a buffer that no longer reaches back to the client's cursor, and keeps only the exit event after the process exits.
+    /// </summary>
     [Fact]
     public async Task SnapshotReportsBufferTruncationAndClearsOnExit()
     {
@@ -245,6 +278,9 @@ public sealed class SessionRuntimeTests : IDisposable
         Assert.IsType<ProcessExitedEvent>(only.Event);
     }
 
+    /// <summary>
+    /// Of two runtimes with one session id, the lookup returns the running one.
+    /// </summary>
     [Fact]
     public async Task FindBySessionIdPrefersRunningRuntime()
     {
@@ -268,16 +304,44 @@ public sealed class SessionRuntimeTests : IDisposable
         Assert.Same(running, host.FindBySessionId("shared-sid"));
     }
 
+    /// <summary>
+    /// A backend that starts (after an optional gate) and emits only the events a test hands it; it cannot steer.
+    /// </summary>
     private class FakeBasicBackend(Task? startGate = null) : IAgentBackend
     {
+        /// <summary>
+        /// The name shown for the backend.
+        /// </summary>
         public string DisplayName => "Fake";
+
+        /// <summary>
+        /// The session id announced by the last <see cref="SessionStartedEvent"/>, or the one resumed.
+        /// </summary>
         public string? SessionId { get; private set; }
+
+        /// <summary>
+        /// Whether the fake process was started and not stopped or disposed.
+        /// </summary>
         public bool IsProcessRunning { get; private set; }
+
+        /// <summary>
+        /// Whether a turn started and has not completed or exited.
+        /// </summary>
         public bool IsTurnRunning { get; private set; }
+
+        /// <summary>
+        /// Whether the backend was disposed.
+        /// </summary>
         public bool Disposed { get; private set; }
 
+        /// <summary>
+        /// Raised for each event passed to <see cref="Emit"/>.
+        /// </summary>
         public event Action<AgentEvent>? EventReceived;
 
+        /// <summary>
+        /// Updates the fake's state from the event and raises it.
+        /// </summary>
         public void Emit(AgentEvent e)
         {
             if (e is SessionStartedEvent s) SessionId = s.SessionId;
@@ -286,6 +350,9 @@ public sealed class SessionRuntimeTests : IDisposable
             EventReceived?.Invoke(e);
         }
 
+        /// <summary>
+        /// Waits for the start gate, then marks the process running.
+        /// </summary>
         public async Task StartAsync(AgentStartOptions options, CancellationToken cancellationToken = default)
         {
             if (startGate is not null) await startGate;
@@ -293,24 +360,84 @@ public sealed class SessionRuntimeTests : IDisposable
             IsProcessRunning = true;
         }
 
-        public Task SendPromptAsync(string text, string? uuid = null, IReadOnlyList<PromptImage>? images = null, CancellationToken cancellationToken = default) => Task.CompletedTask;
-        public Task RespondAsync(PermissionRequest request, PermissionDecision decision, CancellationToken cancellationToken = default) => Task.CompletedTask;
-        public Task InterruptAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
-        public Task<bool> SetModelAsync(string model, CancellationToken cancellationToken = default) => Task.FromResult(true);
-        public Task<bool> SetPermissionModeAsync(string mode, CancellationToken cancellationToken = default) => Task.FromResult(true);
-        public Task<bool> SetEffortAsync(string? effort, CancellationToken cancellationToken = default) => Task.FromResult(true);
-        public Task<bool> SetFastModeAsync(bool enabled, CancellationToken cancellationToken = default) => Task.FromResult(true);
-        public Task<bool> SetWorkflowSettingsAsync(bool? ultracode, string? size, CancellationToken cancellationToken = default) => Task.FromResult(true);
-        public Task<bool> StopTaskAsync(string taskId, CancellationToken cancellationToken = default) => Task.FromResult(true);
-        public Task<string?> GenerateTitleAsync(string description, bool persist, CancellationToken cancellationToken = default) => Task.FromResult<string?>(null);
-        public Task<RemoteControlInfo?> SetRemoteControlAsync(bool enabled, string? name, string? reattachSessionId = null, CancellationToken cancellationToken = default) => Task.FromResult<RemoteControlInfo?>(null);
+        /// <summary>
+        /// Does nothing: tests emit the turn's events themselves.
+        /// </summary>
+        public Task SendPromptAsync(
+            string text,
+            string? uuid = null,
+            IReadOnlyList<PromptImage>? images = null,
+            CancellationToken cancellationToken = default) => Task.CompletedTask;
 
+        /// <summary>
+        /// Does nothing.
+        /// </summary>
+        public Task RespondAsync(PermissionRequest request, PermissionDecision decision, CancellationToken cancellationToken = default) =>
+            Task.CompletedTask;
+
+        /// <summary>
+        /// Does nothing.
+        /// </summary>
+        public Task InterruptAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
+
+        /// <summary>
+        /// Accepts the model.
+        /// </summary>
+        public Task<bool> SetModelAsync(string model, CancellationToken cancellationToken = default) => Task.FromResult(true);
+
+        /// <summary>
+        /// Accepts the mode.
+        /// </summary>
+        public Task<bool> SetPermissionModeAsync(string mode, CancellationToken cancellationToken = default) => Task.FromResult(true);
+
+        /// <summary>
+        /// Accepts the effort.
+        /// </summary>
+        public Task<bool> SetEffortAsync(string? effort, CancellationToken cancellationToken = default) => Task.FromResult(true);
+
+        /// <summary>
+        /// Accepts the setting.
+        /// </summary>
+        public Task<bool> SetFastModeAsync(bool enabled, CancellationToken cancellationToken = default) => Task.FromResult(true);
+
+        /// <summary>
+        /// Accepts the settings.
+        /// </summary>
+        public Task<bool> SetWorkflowSettingsAsync(bool? ultracode, string? size, CancellationToken cancellationToken = default) =>
+            Task.FromResult(true);
+
+        /// <summary>
+        /// Accepts the stop.
+        /// </summary>
+        public Task<bool> StopTaskAsync(string taskId, CancellationToken cancellationToken = default) => Task.FromResult(true);
+
+        /// <summary>
+        /// Offers no title.
+        /// </summary>
+        public Task<string?> GenerateTitleAsync(string description, bool persist, CancellationToken cancellationToken = default) =>
+            Task.FromResult<string?>(null);
+
+        /// <summary>
+        /// Offers no remote control.
+        /// </summary>
+        public Task<RemoteControlInfo?> SetRemoteControlAsync(
+            bool enabled,
+            string? name,
+            string? reattachSessionId = null,
+            CancellationToken cancellationToken = default) => Task.FromResult<RemoteControlInfo?>(null);
+
+        /// <summary>
+        /// Marks the process stopped.
+        /// </summary>
         public Task StopAsync()
         {
             IsProcessRunning = false;
             return Task.CompletedTask;
         }
 
+        /// <summary>
+        /// Marks the backend disposed and stopped.
+        /// </summary>
         public ValueTask DisposeAsync()
         {
             Disposed = true;
@@ -319,10 +446,19 @@ public sealed class SessionRuntimeTests : IDisposable
         }
     }
 
+    /// <summary>
+    /// A fake backend that can steer a prompt into a running turn when a test lets it.
+    /// </summary>
     private sealed class FakeSteerableBackend(Task? startGate = null) : FakeBasicBackend(startGate), ISteerableBackend
     {
+        /// <summary>
+        /// Whether a prompt can be steered into the running turn.
+        /// </summary>
         public bool CanSteer { get; set; }
 
+        /// <summary>
+        /// Does nothing.
+        /// </summary>
         public Task SteerAsync(string text, IReadOnlyList<PromptImage>? images, string uuid, CancellationToken cancellationToken = default) =>
             Task.CompletedTask;
     }

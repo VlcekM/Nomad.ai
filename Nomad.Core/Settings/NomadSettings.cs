@@ -84,9 +84,9 @@ public sealed partial class NomadSettings
     public bool CloseToTray { get; set; }
 
     /// <summary>
-    /// Host active agent processes in a standalone background <c>Nomad.Daemon</c> process so live
-    /// turns and phone/browser access survive desktop window restarts and updates. Defaults on for
-    /// Windows when <c>Nomad.Daemon.exe</c> is bundled; opt-out returns to single-process mode.
+    /// Host active agent processes in a standalone background <c>Nomad.Daemon</c> process so live turns and phone/browser access survive
+    /// desktop window restarts and updates. Defaults on for Windows when <c>Nomad.Daemon.exe</c> is bundled; opt-out returns to
+    /// single-process mode.
     /// </summary>
     public bool UseBackgroundDaemon { get; set; } = OperatingSystem.IsWindows();
 
@@ -575,12 +575,15 @@ public static class SettingsStore
     public static string DefaultPath =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Nomad", "settings.json");
 
+    /// <summary>
+    /// Loads the settings; a missing or broken file gives defaults (a broken one is overwritten on the next save).
+    /// </summary>
     public static NomadSettings Load(string? path = null) =>
         TryLoad(path, out var loaded) && loaded is not null ? loaded : new NomadSettings();
 
     /// <summary>
-    /// Attempts to load settings without masking transient I/O or parse errors as empty defaults.
-    /// Returns <c>true</c> with a default instance only when the file does not exist yet.
+    /// Attempts to load settings without masking transient I/O or parse errors as empty defaults. Returns <c>true</c> with a default
+    /// instance only when the file does not exist yet.
     /// </summary>
     public static bool TryLoad(string? path, out NomadSettings? settings)
     {
@@ -599,6 +602,7 @@ public static class SettingsStore
         }
         catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
         {
+            // Reported to the caller instead of masked as defaults.
             settings = null;
             return false;
         }
@@ -616,16 +620,25 @@ public static class SettingsStore
         }
         finally
         {
-            try
+            DeleteTempFile(temp);
+        }
+    }
+
+    /// <summary>
+    /// Removes a temp file a failed save left behind; failing to do so is not worth reporting.
+    /// </summary>
+    private static void DeleteTempFile(string temp)
+    {
+        try
+        {
+            if (File.Exists(temp))
             {
-                if (File.Exists(temp))
-                {
-                    File.Delete(temp);
-                }
+                File.Delete(temp);
             }
-            catch (IOException)
-            {
-            }
+        }
+        catch (IOException)
+        {
+            // Best effort: the save itself already succeeded or threw its own error.
         }
     }
 }

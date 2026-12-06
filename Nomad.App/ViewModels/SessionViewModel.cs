@@ -56,7 +56,12 @@ public sealed partial class SessionViewModel : ObservableObject
     private readonly Dictionary<string, ToolGroupItem> _groupOfCall = new(StringComparer.Ordinal);
     private readonly Dictionary<(string MessageId, int Index), TranscriptItem> _blocks = [];
     private IAgentBackend? _backend;
+
+    /// <summary>
+    /// The handler feeding the attached runtime's events into this chat; kept to unsubscribe it when the runtime is detached.
+    /// </summary>
     private Action<SessionEventEnvelope>? _runtimeEventHandler;
+
     private ToolGroupItem? _openGroup;
     private bool _restartRequired;
 
@@ -2104,9 +2109,15 @@ public sealed partial class SessionViewModel : ObservableObject
     /// at its next step, without stopping (Claude Code, Codex, Antigravity; OpenCode queues it). Not for a session watched on
     /// another PC or one the Claude app drives.
     /// </summary>
-    private bool CanSteer => (_backend is ISessionRuntime runtime ? runtime.SupportsSteering : _backend is ISteerableBackend)
+    private bool CanSteer => BackendSupportsSteering
         && IsTurnRunning && !IsPhoneSession && !IsRelayViewer
         && !_stopRequested && !_movingFolder && _pendingFolderMove is null;
+
+    /// <summary>
+    /// Whether the current backend takes a prompt into the running turn: a runtime says so itself, any other must be steerable.
+    /// </summary>
+    private bool BackendSupportsSteering =>
+        _backend is ISessionRuntime runtime ? runtime.SupportsSteering : _backend is ISteerableBackend;
 
     /// <summary>Whether Enter steers or queues changed (a Stop, a folder move): the hint and the Send tooltip say it again.</summary>
     private void RefreshSteerHints()
@@ -3652,6 +3663,9 @@ public sealed partial class SessionViewModel : ObservableObject
         }
     }
 
+    /// <summary>
+    /// Whether the backend is still the current one and, for a runtime, still in the process generation it was in when asked about.
+    /// </summary>
     private bool IsSameBackendGeneration(IAgentBackend backend, long generation) =>
         ReferenceEquals(backend, _backend) && (backend is not ISessionRuntime runtime || runtime.ProcessGeneration == generation);
 
@@ -4019,17 +4033,8 @@ public sealed partial class SessionViewModel : ObservableObject
             return;
         }
 
-        if (_backend is ISessionRuntime runningRuntime
-            && runningRuntime.IsProcessRunning
-            && !_restartRequired
-            && string.Equals(runningRuntime.Backend, Backend, StringComparison.Ordinal))
+        if (await TryUseRunningRuntimeAsync())
         {
-            var restarted = await StartRuntimeAsync(runningRuntime, forceRestart: false);
-            if (restarted)
-            {
-                OnLocalProcessStarted(runningRuntime);
-            }
-
             return;
         }
 
@@ -4042,19 +4047,59 @@ public sealed partial class SessionViewModel : ObservableObject
 
         if (await EnsureHubHostAsync() is { } relay)
         {
-            _restartRequired = false;
-            if (_backend is ISessionRuntime oldRuntime)
-            {
-                DetachRuntime(oldRuntime);
-                _backend = null;
-                DetachRelay();
-                await _main.SessionHost.RemoveAsync(ChatKey);
-            }
-
-            await StartRelayAsync(relay);
+            await SwitchToRelayAsync(relay);
             return;
         }
 
+        await StartLocalRuntimeAsync();
+    }
+
+    /// <summary>
+    /// Keeps the runtime this chat already has when it is running this chat's backend and no restart is pending (starting it only
+    /// if it is not up yet); false when a new one has to be set up.
+    /// </summary>
+    private async Task<bool> TryUseRunningRuntimeAsync()
+    {
+        if (_backend is not ISessionRuntime runningRuntime) return false;
+
+        if (!runningRuntime.IsProcessRunning
+            || _restartRequired
+            || !string.Equals(runningRuntime.Backend, Backend, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        var restarted = await StartRuntimeAsync(runningRuntime, forceRestart: false);
+        if (restarted)
+        {
+            OnLocalProcessStarted(runningRuntime);
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Drops the local runtime (if any) and starts watching the chat through the hub's relay instead.
+    /// </summary>
+    private async Task SwitchToRelayAsync(RelayBackend relay)
+    {
+        _restartRequired = false;
+        if (_backend is ISessionRuntime oldRuntime)
+        {
+            DetachRuntime(oldRuntime);
+            _backend = null;
+            DetachRelay();
+            await _main.SessionHost.RemoveAsync(ChatKey);
+        }
+
+        await StartRelayAsync(relay);
+    }
+
+    /// <summary>
+    /// Takes the session's runtime from the host (stopping a different one this chat had) and starts it.
+    /// </summary>
+    private async Task StartLocalRuntimeAsync()
+    {
         var forceRestart = _restartRequired;
         _restartRequired = false;
 
@@ -4079,6 +4124,9 @@ public sealed partial class SessionViewModel : ObservableObject
         }
     }
 
+    /// <summary>
+    /// Makes the runtime this chat's backend and routes its events (tagged with their process generation) into the chat.
+    /// </summary>
     private void AttachRuntime(ISessionRuntime runtime)
     {
         _backend = runtime;
@@ -4086,6 +4134,9 @@ public sealed partial class SessionViewModel : ObservableObject
         runtime.EnvelopedEventReceived += _runtimeEventHandler;
     }
 
+    /// <summary>
+    /// Stops routing the runtime's events into the chat.
+    /// </summary>
     private void DetachRuntime(ISessionRuntime runtime)
     {
         if (_runtimeEventHandler is { } handler)
@@ -4095,6 +4146,10 @@ public sealed partial class SessionViewModel : ObservableObject
         }
     }
 
+    /// <summary>
+    /// Starts the runtime if it is not up (restarting it first when asked); true when a process was started. A failed start that left
+    /// no process unregisters the runtime from this chat and rethrows.
+    /// </summary>
     private async Task<bool> StartRuntimeAsync(ISessionRuntime runtime, bool forceRestart)
     {
         if (forceRestart)
@@ -4120,6 +4175,9 @@ public sealed partial class SessionViewModel : ObservableObject
         }
     }
 
+    /// <summary>
+    /// A local process was started for the chat: wires the relay, notes the activity, and reaches a stored session from the phone at once.
+    /// </summary>
     private void OnLocalProcessStarted(ISessionRuntime runtime)
     {
         if (_relay is null)
@@ -4138,6 +4196,9 @@ public sealed partial class SessionViewModel : ObservableObject
         }
     }
 
+    /// <summary>
+    /// Whether the chat a fork starts from is running now (here or elsewhere), so its transcript file is being written.
+    /// </summary>
     private bool IsForkSourceRunning(string fromSessionId) =>
         _main.IsRunningElsewhere(fromSessionId) || _main.OpenChats.Any(s => s.SessionId == fromSessionId && s.IsProcessRunning);
 
@@ -4260,6 +4321,29 @@ public sealed partial class SessionViewModel : ObservableObject
     public void AttachToRunningRuntime(ISessionRuntime runtime, SessionSnapshot snapshot)
     {
         ChatKey = runtime.Key;
+        ApplySnapshotSettings(snapshot);
+
+        AttachRuntime(runtime);
+        AttachRelay(runtime);
+        ApplySnapshotTurnState(snapshot);
+        ReplayBufferedEvents(runtime, snapshot);
+
+        if (runtime is Nomad.Core.Runtime.Daemon.DaemonSessionRuntime daemonRuntime)
+        {
+            daemonRuntime.CompleteAttach();
+        }
+
+        ShowPendingPermissions(snapshot);
+
+        _main.OnAliveChanged(this);
+        ContentChanged?.Invoke();
+    }
+
+    /// <summary>
+    /// Takes the session id and folder from the snapshot where this chat has none, and always its model and permission mode.
+    /// </summary>
+    private void ApplySnapshotSettings(SessionSnapshot snapshot)
+    {
         if (!string.IsNullOrEmpty(snapshot.SessionId) && SessionId is null)
         {
             SessionId = snapshot.SessionId;
@@ -4281,9 +4365,13 @@ public sealed partial class SessionViewModel : ObservableObject
         {
             PermissionMode = snapshot.PermissionMode;
         }
+    }
 
-        AttachRuntime(runtime);
-        AttachRelay(runtime);
+    /// <summary>
+    /// Shows the snapshot's activity: when it last ran, whether a turn is running, and the context size.
+    /// </summary>
+    private void ApplySnapshotTurnState(SessionSnapshot snapshot)
+    {
         LastActivityUtc = snapshot.LastActivityUtc;
         HasRun = true;
         IsTurnRunning = snapshot.IsTurnRunning;
@@ -4292,42 +4380,44 @@ public sealed partial class SessionViewModel : ObservableObject
         {
             SetContext(snapshot.ContextTokens);
         }
+    }
 
-        if (snapshot.IsTurnRunning && snapshot.BufferedEvents.Count > 0)
+    /// <summary>
+    /// Applies the events the daemon buffered for the turn in flight.
+    /// </summary>
+    private void ReplayBufferedEvents(ISessionRuntime runtime, SessionSnapshot snapshot)
+    {
+        if (!snapshot.IsTurnRunning || snapshot.BufferedEvents.Count == 0) return;
+
+        // When the buffer holds the whole in-flight turn, replace any partially flushed items from this turn
+        // after the turn's UserMessageItem so replaying the live buffer never duplicates paragraphs or tool groups.
+        if (!snapshot.BufferTruncated)
         {
-            // When the buffer holds the whole in-flight turn, replace any partially flushed items from this turn
-            // after the turn's UserMessageItem so replaying the live buffer never duplicates paragraphs or tool groups.
-            if (!snapshot.BufferTruncated)
-            {
-                TrimPartialInFlightTurn(snapshot.BufferedEvents);
-            }
-
-            foreach (var env in snapshot.BufferedEvents)
-            {
-                Apply(runtime, env.ProcessGeneration, env.Event);
-            }
+            TrimPartialInFlightTurn(snapshot.BufferedEvents);
         }
 
-        if (runtime is Nomad.Core.Runtime.Daemon.DaemonSessionRuntime daemonRuntime)
+        foreach (var env in snapshot.BufferedEvents)
         {
-            daemonRuntime.CompleteAttach();
+            Apply(runtime, env.ProcessGeneration, env.Event);
         }
+    }
 
+    /// <summary>
+    /// Shows a card for each permission request the snapshot holds that the chat does not show yet.
+    /// </summary>
+    private void ShowPendingPermissions(SessionSnapshot snapshot)
+    {
         foreach (var pending in snapshot.PendingPermissions)
         {
             var alreadyShown = Items.OfType<PermissionItem>().Any(i => i.Request.RequestId == pending.RequestId && !i.IsAnswered);
-            if (!alreadyShown)
-            {
-                var card = QuestionItem.CanShow(pending)
-                    ? new QuestionItem(pending, Folder, Answer)
-                    : new PermissionItem(pending, Folder, Answer);
-                Items.Add(card);
-                PendingPermission = card;
-            }
-        }
+            if (alreadyShown) continue;
 
-        _main.OnAliveChanged(this);
-        ContentChanged?.Invoke();
+            var card = QuestionItem.CanShow(pending)
+                ? new QuestionItem(pending, Folder, Answer)
+                : new PermissionItem(pending, Folder, Answer);
+            Items.Add(card);
+            PendingPermission = card;
+        }
     }
 
     /// <summary>
@@ -4341,40 +4431,46 @@ public sealed partial class SessionViewModel : ObservableObject
         var turnStart = buffered.Select(e => e.Event).OfType<TurnStartedEvent>().FirstOrDefault();
         var remoteStart = turnStart is null ? buffered.Select(e => e.Event).OfType<RemotePromptEvent>().FirstOrDefault() : null;
         var promptText = turnStart?.Prompt ?? remoteStart?.Text;
-        if (promptText is null)
-        {
-            return;
-        }
+        if (promptText is null) return;
 
-        var lastUserIndex = -1;
+        var lastUserIndex = LastUserMessageIndex();
+        if (lastUserIndex < 0) return;
+
+        var lastUser = (UserMessageItem)Items[lastUserIndex];
+        var (expectedText, _) = AttachedFiles.Split(promptText);
+        if (!string.Equals(lastUser.Text.Trim(), expectedText.Trim(), StringComparison.Ordinal)) return;
+
+        var trimStartIndex = remoteStart is not null ? lastUserIndex : lastUserIndex + 1;
+        if (lastUserIndex < Items.Count - 1 && !HasOverlapWithBufferedTurn(lastUserIndex + 1, buffered)) return;
+
+        RemoveItemsFrom(trimStartIndex);
+
+        _blocks.Clear();
+        _openGroup = null;
+    }
+
+    /// <summary>
+    /// The index of the newest message the user typed (not a steering one) in <see cref="Items"/>, or -1.
+    /// </summary>
+    private int LastUserMessageIndex()
+    {
         for (var i = Items.Count - 1; i >= 0; i--)
         {
             if (Items[i] is UserMessageItem { IsSteered: false })
             {
-                lastUserIndex = i;
-                break;
+                return i;
             }
         }
 
-        if (lastUserIndex < 0)
-        {
-            return;
-        }
+        return -1;
+    }
 
-        var lastUser = (UserMessageItem)Items[lastUserIndex];
-        var (expectedText, _) = AttachedFiles.Split(promptText);
-        if (!string.Equals(lastUser.Text.Trim(), expectedText.Trim(), StringComparison.Ordinal))
-        {
-            return;
-        }
-
-        var trimStartIndex = remoteStart is not null ? lastUserIndex : lastUserIndex + 1;
-        if (lastUserIndex < Items.Count - 1 && !HasOverlapWithBufferedTurn(lastUserIndex + 1, buffered))
-        {
-            return;
-        }
-
-        for (var i = Items.Count - 1; i >= trimStartIndex; i--)
+    /// <summary>
+    /// Removes the items from <paramref name="startIndex"/> on, newest first, with the tool-call and workflow bookkeeping they hold.
+    /// </summary>
+    private void RemoveItemsFrom(int startIndex)
+    {
+        for (var i = Items.Count - 1; i >= startIndex; i--)
         {
             var removed = Items[i];
             Items.RemoveAt(i);
@@ -4392,11 +4488,12 @@ public sealed partial class SessionViewModel : ObservableObject
                 Workflows.Remove(workflow);
             }
         }
-
-        _blocks.Clear();
-        _openGroup = null;
     }
 
+    /// <summary>
+    /// Whether the items from <paramref name="startIndex"/> on repeat something the buffered turn holds (a tool call or its text), which
+    /// shows they belong to that turn.
+    /// </summary>
     private bool HasOverlapWithBufferedTurn(int startIndex, IReadOnlyList<SessionEventEnvelope> buffered)
     {
         var bufferedToolIds = new HashSet<string>(StringComparer.Ordinal);

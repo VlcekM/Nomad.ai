@@ -71,17 +71,7 @@ public sealed partial class MainViewModel : ObservableObject
         UsageDashboard = new UsageDashboardViewModel(this);
         // The session list is kept beside the settings between runs, so a start re-reads only the transcripts that changed.
         Store = new SessionStore(cachePath: Path.Combine(settingsDirectory, "sessions-cache.json"));
-        if ((settings.UseBackgroundDaemon && !dev.IsActive && DaemonLauncher.FindExecutable() is not null) || dev.UseDaemon)
-        {
-            var pipeName = string.IsNullOrWhiteSpace(dev.DaemonPipeName) ? DaemonProtocol.DefaultPipeName() : dev.DaemonPipeName;
-            SessionHost = new DaemonSessionHost(
-                pipeName,
-                autoStarter: () => DaemonLauncher.TryStart(pipeName, settingsPath, dev.LogPath));
-        }
-        else
-        {
-            SessionHost = new SessionHost(Store, dev.LogPath);
-        }
+        SessionHost = CreateSessionHost(settings, settingsPath, dev, Store);
         IsSidebarOpen = !settings.SidebarCollapsed;
         PlanLabel = string.IsNullOrEmpty(settings.LastPlan) ? null : settings.LastPlan;
 
@@ -460,6 +450,24 @@ public sealed partial class MainViewModel : ObservableObject
 
     /// <summary>Owns all live headless session runtimes (in-process now, or backed by a daemon later).</summary>
     public ISessionHost SessionHost { get; }
+
+    /// <summary>
+    /// The host for live sessions: the background <c>Nomad.Daemon</c> when the setting is on and it is bundled (or <c>--dev-daemon</c>),
+    /// else this process.
+    /// </summary>
+    private static ISessionHost CreateSessionHost(NomadSettings settings, string settingsPath, DevOptions dev, SessionStore store)
+    {
+        var useDaemon = settings.UseBackgroundDaemon && !dev.IsActive && DaemonLauncher.FindExecutable() is not null;
+        if (!useDaemon && !dev.UseDaemon)
+        {
+            return new SessionHost(store, dev.LogPath);
+        }
+
+        var pipeName = string.IsNullOrWhiteSpace(dev.DaemonPipeName) ? DaemonProtocol.DefaultPipeName() : dev.DaemonPipeName;
+        return new DaemonSessionHost(
+            pipeName,
+            autoStarter: () => DaemonLauncher.TryStart(pipeName, settingsPath, dev.LogPath));
+    }
 
     /// <summary>Self-update (Velopack) and the GitHub release list.</summary>
     public UpdateService Updates { get; }
@@ -3759,70 +3767,91 @@ public sealed partial class MainViewModel : ObservableObject
     /// </summary>
     public async Task ReattachDaemonSessionsAsync()
     {
-        if (SessionHost is not DaemonSessionHost daemonHost)
-        {
-            return;
-        }
+        if (SessionHost is not DaemonSessionHost daemonHost) return;
 
-        IReadOnlyList<SessionSnapshot> remote;
+        var remote = await TryFetchRemoteSnapshotsAsync(daemonHost);
+        if (remote is null) return;
+
+        foreach (var summary in remote)
+        {
+            if (!summary.IsProcessRunning) continue;
+
+            await TryReattachAsync(daemonHost, summary);
+        }
+    }
+
+    /// <summary>
+    /// The sessions alive in the daemon, or null when it is not running (or unavailable).
+    /// </summary>
+    private static async Task<IReadOnlyList<SessionSnapshot>?> TryFetchRemoteSnapshotsAsync(DaemonSessionHost daemonHost)
+    {
         try
         {
-            remote = await daemonHost.FetchRemoteSnapshotsAsync();
+            return await daemonHost.FetchRemoteSnapshotsAsync();
         }
         catch (Exception)
         {
             // Daemon is not running yet (or unavailable); it will auto-start on the first prompt.
-            return;
-        }
-
-        foreach (var summary in remote)
-        {
-            if (!summary.IsProcessRunning)
-            {
-                continue;
-            }
-
-            try
-            {
-                SessionViewModel? session = null;
-                if (summary.SessionId is { } sid)
-                {
-                    if (!_open.TryGetValue(sid, out session))
-                    {
-                        var item = _all.FirstOrDefault(i => string.Equals(i.SessionId, sid, StringComparison.Ordinal));
-                        if (item is not null)
-                        {
-                            session = CreateStoredSession(item);
-                            await LoadHistoryAsync(session, item);
-                        }
-                        else
-                        {
-                            session = new SessionViewModel(this, summary.WorkingDirectory, summary.Backend);
-                            _open[sid] = session;
-                        }
-                    }
-                }
-                else
-                {
-                    session = new SessionViewModel(this, summary.WorkingDirectory, summary.Backend);
-                }
-
-                var (runtime, snapshot) = await daemonHost.AttachAsync(summary.Key, summary.Backend);
-                session.AttachToRunningRuntime(runtime, snapshot);
-                if (session.SessionId is { } attachedId)
-                {
-                    _open[attachedId] = session;
-                }
-            }
-            catch (Exception)
-            {
-                // Individual session ended while reattaching; continue reattaching the rest.
-            }
+            return null;
         }
     }
 
+    /// <summary>
+    /// Attaches a session view model to one running daemon session; one that ended meanwhile is skipped.
+    /// </summary>
+    private async Task TryReattachAsync(DaemonSessionHost daemonHost, SessionSnapshot summary)
+    {
+        try
+        {
+            var session = await OpenSessionForDaemonSnapshotAsync(summary);
+
+            var (runtime, snapshot) = await daemonHost.AttachAsync(summary.Key, summary.Backend);
+            session.AttachToRunningRuntime(runtime, snapshot);
+            if (session.SessionId is { } attachedId)
+            {
+                _open[attachedId] = session;
+            }
+        }
+        catch (Exception)
+        {
+            // Individual session ended while reattaching; continue reattaching the rest.
+        }
+    }
+
+    /// <summary>
+    /// The view model for a running daemon session: the one already open, else one for its stored transcript, else a new one.
+    /// </summary>
+    private async Task<SessionViewModel> OpenSessionForDaemonSnapshotAsync(SessionSnapshot summary)
+    {
+        if (summary.SessionId is not { } sid)
+        {
+            return new SessionViewModel(this, summary.WorkingDirectory, summary.Backend);
+        }
+
+        if (_open.TryGetValue(sid, out var open)) return open;
+
+        var item = _all.FirstOrDefault(i => string.Equals(i.SessionId, sid, StringComparison.Ordinal));
+        if (item is not null)
+        {
+            var stored = CreateStoredSession(item);
+            await LoadHistoryAsync(stored, item);
+            return stored;
+        }
+
+        var created = new SessionViewModel(this, summary.WorkingDirectory, summary.Backend);
+        _open[sid] = created;
+        return created;
+    }
+
+    /// <summary>
+    /// Whether live sessions run in the external <c>Nomad.Daemon</c> process.
+    /// </summary>
     public bool IsDaemonMode => SessionHost.IsExternalHost;
 
+    /// <summary>
+    /// Stops the timers and closes the sessions; with <paramref name="stopDaemon"/> the daemon (and every chat in it) stops too,
+    /// else it is only detached from and keeps running.
+    /// </summary>
     public async Task ShutdownAsync(bool stopDaemon = false)
     {
         _shuttingDown = true;
@@ -3832,27 +3861,36 @@ public sealed partial class MainViewModel : ObservableObject
         _elsewhereTimer.Stop();
         SaveDraft();
         var sessions = _open.Values.Append(Current).Distinct().ToList();
+
         if (SessionHost.IsExternalHost)
         {
-            foreach (var session in sessions)
-            {
-                session.DetachFromExternalHost();
-            }
-
-            await Task.WhenAll(_servers.Values.Select(s => s.StopAsync()));
-            if (stopDaemon)
-            {
-                await SessionHost.ShutdownAllAsync();
-            }
-            else
-            {
-                await SessionHost.DetachAsync();
-            }
+            await ShutdownExternalHostAsync(sessions, stopDaemon);
         }
         else
         {
             await Task.WhenAll(sessions.Select(s => s.ShutdownAsync()).Concat(_servers.Values.Select(s => s.StopAsync())));
             await SessionHost.ShutdownAllAsync();
+        }
+    }
+
+    /// <summary>
+    /// Detaches the sessions from the daemon, then either stops it or leaves it running.
+    /// </summary>
+    private async Task ShutdownExternalHostAsync(List<SessionViewModel> sessions, bool stopDaemon)
+    {
+        foreach (var session in sessions)
+        {
+            session.DetachFromExternalHost();
+        }
+
+        await Task.WhenAll(_servers.Values.Select(s => s.StopAsync()));
+        if (stopDaemon)
+        {
+            await SessionHost.ShutdownAllAsync();
+        }
+        else
+        {
+            await SessionHost.DetachAsync();
         }
     }
 

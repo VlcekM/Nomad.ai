@@ -64,21 +64,9 @@ public partial class App : Application
             Nomad.Core.Agents.ChatBridge.Listen();
             if (vm.SessionHost is Nomad.Core.Runtime.Daemon.DaemonSessionHost daemonHost)
             {
-                static SessionViewModel? FindChat(MainViewModel main, string key, string? sessionId) =>
-                    main.ReachableChats.FirstOrDefault(s => s.ChatKey == key)
-                    ?? (sessionId is not null ? main.ReachableChats.FirstOrDefault(s => s.SessionId == sessionId) : null);
-
-                daemonHost.NotifyRequested += payload => Avalonia.Threading.Dispatcher.UIThread.Post(() =>
-                {
-                    var chat = FindChat(vm, payload.Key, payload.SessionId);
-                    chat?.ShowNotification(payload.Title, payload.Message);
-                    Infrastructure.WindowsToast.Show(payload.Title, payload.Message, chat?.SessionId ?? payload.SessionId);
-                });
-                daemonHost.ShowFileRequested += payload => Avalonia.Threading.Dispatcher.UIThread.Post(() =>
-                {
-                    FindChat(vm, payload.Key, payload.SessionId)?.ShowSentFile(payload.Path, payload.Caption);
-                });
+                ForwardDaemonRequests(vm, daemonHost);
             }
+
             var window = new MainWindow(vm);
             desktop.MainWindow = window;
             desktop.ShutdownMode = ShutdownMode.OnMainWindowClose;
@@ -100,6 +88,35 @@ public partial class App : Application
         }
 
         base.OnFrameworkInitializationCompleted();
+    }
+
+    /// <summary>
+    /// Shows the daemon's notification and file-sent requests in the chat they belong to (and as a toast), on the UI thread.
+    /// </summary>
+    private static void ForwardDaemonRequests(MainViewModel vm, Nomad.Core.Runtime.Daemon.DaemonSessionHost daemonHost)
+    {
+        daemonHost.NotifyRequested += payload => Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+        {
+            var chat = FindChat(vm, payload.Key, payload.SessionId);
+            chat?.ShowNotification(payload.Title, payload.Message);
+            Infrastructure.WindowsToast.Show(payload.Title, payload.Message, chat?.SessionId ?? payload.SessionId);
+        });
+
+        daemonHost.ShowFileRequested += payload => Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+        {
+            FindChat(vm, payload.Key, payload.SessionId)?.ShowSentFile(payload.Path, payload.Caption);
+        });
+    }
+
+    /// <summary>
+    /// Finds the chat a daemon request is for: by its chat key, else by its session id.
+    /// </summary>
+    private static SessionViewModel? FindChat(MainViewModel main, string key, string? sessionId)
+    {
+        var byKey = main.ReachableChats.FirstOrDefault(s => s.ChatKey == key);
+        if (byKey is not null) return byKey;
+
+        return sessionId is not null ? main.ReachableChats.FirstOrDefault(s => s.SessionId == sessionId) : null;
     }
 
     /// <summary>Pushes the appearance settings into app resources and the markdown style.</summary>

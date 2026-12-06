@@ -516,6 +516,9 @@ public partial class MainWindow : Window
 
     private void OnExitClick(object? sender, RoutedEventArgs e) => Exit();
 
+    /// <summary>
+    /// The app menu's "Quit Nomad and stop all chats".
+    /// </summary>
     private void OnQuitAndStopAllClick(object? sender, RoutedEventArgs e) => ExitAndStopAll();
 
     /// <summary>Quits for real (the app menu's Exit, the tray's, an update's restart), even with "close to tray" on.</summary>
@@ -525,7 +528,9 @@ public partial class MainWindow : Window
         Close();
     }
 
-    /// <summary>Quits Nomad and stops the background daemon along with every active chat.</summary>
+    /// <summary>
+    /// Quits Nomad and stops the background daemon along with every active chat.
+    /// </summary>
     public void ExitAndStopAll()
     {
         _stopDaemonOnExit = true;
@@ -534,6 +539,10 @@ public partial class MainWindow : Window
     }
 
     private bool _exiting;
+
+    /// <summary>
+    /// Set by <see cref="ExitAndStopAll"/>: the close also sends the daemon its shutdown request.
+    /// </summary>
     private bool _stopDaemonOnExit;
 
     private void ToggleMaximize() =>
@@ -1303,6 +1312,7 @@ public partial class MainWindow : Window
         open.Click += (_, _) => ShowFromTray();
         var exit = new NativeMenuItem("Exit");
         exit.Click += (_, _) => Exit();
+
         var menu = new NativeMenu { Items = { open, new NativeMenuItemSeparator(), exit } };
         if (_vm.IsDaemonMode)
         {
@@ -1420,10 +1430,7 @@ public partial class MainWindow : Window
             return;
         }
 
-        if (!_shutDown)
-        {
-            _ = _vm.ShutdownAsync(stopDaemon: _stopDaemonOnExit);
-        }
+        if (!_shutDown) _ = _vm.ShutdownAsync(stopDaemon: _stopDaemonOnExit);
 
         // A downloaded update is applied by Velopack's updater once Nomad has exited.
         _vm.Updates.OnExit();

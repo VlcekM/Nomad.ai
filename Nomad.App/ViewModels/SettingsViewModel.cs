@@ -612,35 +612,65 @@ public sealed partial class SettingsViewModel : ObservableObject
         }
     }
 
+    /// <summary>
+    /// Whether live agent sessions run in the background <c>Nomad.Daemon</c> process (applies from the next start).
+    /// </summary>
     [ObservableProperty]
     public partial bool UseBackgroundDaemon { get; set; }
 
+    /// <summary>
+    /// Whether a daemon is answering on its pipe right now.
+    /// </summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsDaemonAvailable))]
     public partial bool IsDaemonRunning { get; set; }
 
+    /// <summary>
+    /// The outcome of the last daemon stop, shown under the daemon setting.
+    /// </summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasDaemonStatusMessage))]
     public partial string? DaemonStatusMessage { get; set; }
 
+    /// <summary>
+    /// Whether <see cref="DaemonStatusMessage"/> has anything to show.
+    /// </summary>
     public bool HasDaemonStatusMessage => !string.IsNullOrWhiteSpace(DaemonStatusMessage);
 
+    /// <summary>
+    /// Whether the daemon can be used: it is bundled, this Nomad already runs on one, or one is running.
+    /// </summary>
     public bool IsDaemonAvailable =>
         Nomad.Core.Runtime.Daemon.DaemonLauncher.FindExecutable() is not null
         || _main.SessionHost.IsExternalHost
         || IsDaemonRunning;
 
+    /// <summary>
+    /// Flips <see cref="UseBackgroundDaemon"/> (the setting's switch).
+    /// </summary>
     [RelayCommand]
     private void ToggleUseBackgroundDaemon() => UseBackgroundDaemon = !UseBackgroundDaemon;
 
+    /// <summary>
+    /// Saves the daemon setting.
+    /// </summary>
     partial void OnUseBackgroundDaemonChanged(bool value) =>
         Apply(s => s.UseBackgroundDaemon = value, appearance: false);
 
-    private async Task RefreshDaemonRunningAsync()
-    {
-        var pipeName = string.IsNullOrWhiteSpace(_main.Dev.DaemonPipeName)
+    /// <summary>
+    /// The pipe name the daemon listens on: the <c>--dev-daemon-pipe</c> override, else the default.
+    /// </summary>
+    private string DaemonPipeName() =>
+        string.IsNullOrWhiteSpace(_main.Dev.DaemonPipeName)
             ? Nomad.Core.Runtime.Daemon.DaemonProtocol.DefaultPipeName()
             : _main.Dev.DaemonPipeName;
+
+    /// <summary>
+    /// Asks the pipe whether a daemon answers, and clears the status message when one does.
+    /// </summary>
+    private async Task RefreshDaemonRunningAsync()
+    {
+        var pipeName = DaemonPipeName();
         IsDaemonRunning = await Nomad.Core.Runtime.Daemon.DaemonSessionHost.IsDaemonRunningAsync(pipeName);
         if (IsDaemonRunning)
         {
@@ -648,13 +678,14 @@ public sealed partial class SettingsViewModel : ObservableObject
         }
     }
 
+    /// <summary>
+    /// Stops the background daemon (with every chat it runs) and reports whether it went away.
+    /// </summary>
     [RelayCommand]
     private async Task StopDaemonAsync()
     {
         DaemonStatusMessage = "Stopping background daemon...";
-        var pipeName = string.IsNullOrWhiteSpace(_main.Dev.DaemonPipeName)
-            ? Nomad.Core.Runtime.Daemon.DaemonProtocol.DefaultPipeName()
-            : _main.Dev.DaemonPipeName;
+        var pipeName = DaemonPipeName();
 
         if (_main.SessionHost.IsExternalHost)
         {
@@ -665,7 +696,18 @@ public sealed partial class SettingsViewModel : ObservableObject
             await Nomad.Core.Runtime.Daemon.DaemonSessionHost.TryStopRunningDaemonAsync(pipeName);
         }
 
-        // Wait briefly for the daemon to finish stopping its child processes and close its pipe.
+        await WaitForDaemonToStopAsync(pipeName);
+
+        DaemonStatusMessage = IsDaemonRunning
+            ? "Could not stop the background daemon."
+            : "Background daemon stopped.";
+    }
+
+    /// <summary>
+    /// Waits briefly for the daemon to finish stopping its child processes and close its pipe.
+    /// </summary>
+    private async Task WaitForDaemonToStopAsync(string pipeName)
+    {
         var deadline = DateTime.UtcNow.AddSeconds(5);
         while (DateTime.UtcNow < deadline)
         {
@@ -677,10 +719,6 @@ public sealed partial class SettingsViewModel : ObservableObject
 
             await Task.Delay(200);
         }
-
-        DaemonStatusMessage = IsDaemonRunning
-            ? "Could not stop the background daemon."
-            : "Background daemon stopped.";
     }
 
     /// <summary>
