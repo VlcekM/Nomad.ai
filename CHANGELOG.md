@@ -3,6 +3,10 @@
 Released with tags `v<version>` by `.github/workflows/release.yml`, which needs a non-empty `## v<version>` section here.
 Newest first: the newest heading is also the version of local builds (`Directory.Build.props`).
 
+## v4.0.1
+
+- Desktop: a running chat now always shows under Alive, even if it was archived (for example by another PC through Nomad Hub). If another PC archives a chat that this PC is running, this PC un-archives it.
+
 ## v4.0.0
 
 - Desktop (Windows): live chats, chat bridges, and Nomad Hub sync, relay, and phone hosting now run in a background Nomad.Daemon process, so closing, restarting, or updating Nomad.ai keeps active turns running and phones connected. On by default (Settings › General › Window › Background daemon); "Quit Nomad and stop all chats" in the app and tray menus stops everything.
