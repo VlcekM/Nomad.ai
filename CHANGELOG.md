@@ -3,6 +3,11 @@
 Released with tags `v<version>` by `.github/workflows/release.yml`, which needs a non-empty `## v<version>` section here.
 Newest first: the newest heading is also the version of local builds (`Directory.Build.props`).
 
+## v4.0.0
+
+- Desktop (Windows): live chats, chat bridges, and Nomad Hub sync, relay, and phone hosting now run in a background Nomad.Daemon process, so closing, restarting, or updating Nomad.ai keeps active turns running and phones connected. On by default (Settings › General › Window › Background daemon); "Quit Nomad and stop all chats" in the app and tray menus stops everything.
+- Desktop (Windows): updates can restart into the new version right away, even mid-turn.
+
 ## v3.4.0
 
 - Desktop: new setting (Settings › Files › Chat files, on by default) to disable opening files and file links from chat inside Nomad so they open in their default app instead.
