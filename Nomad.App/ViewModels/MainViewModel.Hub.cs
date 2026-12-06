@@ -122,9 +122,21 @@ public sealed partial class MainViewModel
         ApplyFilter();
     }
 
+    /// <summary>
+    /// Another PC changed a session's archived or pinned flag. One running here is never archived from afar (that PC saw it
+    /// idle): it is brought back, and the hub told so.
+    /// </summary>
     public void OnHubStateChanged(string sessionId, string key, bool on)
     {
-        if (_all.FirstOrDefault(s => s.SessionId == sessionId) is { } item)
+        var item = _all.FirstOrDefault(s => s.SessionId == sessionId);
+        if (key == HubNames.StateArchived && on && item is not null && IsRunningHere(sessionId))
+        {
+            Unarchive(item);
+            ApplyFilter();
+            return;
+        }
+
+        if (item is not null)
         {
             if (key == HubNames.StateArchived)
             {
@@ -139,6 +151,11 @@ public sealed partial class MainViewModel
         SaveSettings();
         ApplyFilter();
     }
+
+    /// <summary>
+    /// This Nomad runs the session's process.
+    /// </summary>
+    private bool IsRunningHere(string sessionId) => _open.TryGetValue(sessionId, out var session) && session.IsProcessRunning;
 
     private IReadOnlyDictionary<string, string> _remoteHosts = new Dictionary<string, string>();
 
