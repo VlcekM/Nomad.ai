@@ -2197,8 +2197,8 @@ public sealed partial class MainViewModel : ObservableObject
                 || (s.WorkingDirectory?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false));
         }
 
-        // Archived sessions stay hidden unless asked for, or searched for.
-        var list = items.Where(s => !s.IsArchived || Settings.ShowArchived || query.Length > 0).ToList();
+        // Archived sessions stay hidden unless asked for, or searched for; an alive one always shows, under Alive.
+        var list = items.Where(s => !s.IsArchived || s.IsAlive || Settings.ShowArchived || query.Length > 0).ToList();
         var alive = list.Where(s => s.IsAlive).ToList();
         foreach (var item in _all)
         {
