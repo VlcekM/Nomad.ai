@@ -286,6 +286,19 @@ public sealed record DaemonNotifyPayload(string Key, string? SessionId, string T
 public sealed record DaemonShowFilePayload(string Key, string? SessionId, string Path, string? Caption);
 
 /// <summary>
+/// Lightweight lifecycle notification pushed from the daemon whenever a session starts,
+/// receives a prompt, completes a turn, or exits.
+/// </summary>
+public sealed record DaemonSessionActivityPayload(
+    string Key,
+    string Backend,
+    string? SessionId,
+    string? WorkingDirectory,
+    bool IsProcessRunning,
+    bool IsTurnRunning,
+    DateTime LastActivityUtc);
+
+/// <summary>
 /// Answer to <c>hello</c>: the daemon's protocol version, build version and process id.
 /// </summary>
 public sealed record DaemonHelloPayload(int ProtocolVersion, string DaemonVersion, int ProcessId);
@@ -550,6 +563,11 @@ public sealed record DaemonServerFrame
     /// The file to show, for a <c>show_file</c> frame.
     /// </summary>
     public DaemonShowFilePayload? ShowFile { get; init; }
+
+    /// <summary>
+    /// Session lifecycle activity pushed for <c>Kind == "session_activity"</c>.
+    /// </summary>
+    public DaemonSessionActivityPayload? SessionActivity { get; init; }
 }
 
 /// <summary>
@@ -632,6 +650,7 @@ public static class DaemonEventCodec
 [JsonSerializable(typeof(DaemonSessionSyncInfo))]
 [JsonSerializable(typeof(DaemonNotifyPayload))]
 [JsonSerializable(typeof(DaemonShowFilePayload))]
+[JsonSerializable(typeof(DaemonSessionActivityPayload))]
 [JsonSerializable(typeof(DaemonEventWire))]
 [JsonSerializable(typeof(AgentStartOptions))]
 [JsonSerializable(typeof(PromptImage))]

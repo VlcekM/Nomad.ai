@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.IO.Pipes;
 using System.Text;
 using System.Text.Json;
+using Nomad.Core.Agents;
 using Nomad.Core.Hub;
 
 namespace Nomad.Core.Runtime.Daemon;
@@ -50,6 +51,11 @@ public sealed class DaemonPipeServer : IAsyncDisposable
     private long _nextClientId;
 
     /// <summary>
+    /// Per-runtime event watchers broadcasting lifecycle activity to connected desktop clients.
+    /// </summary>
+    private readonly ConcurrentDictionary<string, (SessionRuntime Runtime, Action<SessionEventEnvelope> Handler)> _runtimeWatchers = new(StringComparer.Ordinal);
+
+    /// <summary>
     /// The running accept loop, or null before <see cref="Start"/>.
     /// </summary>
     private Task? _acceptLoop;
@@ -75,6 +81,73 @@ public sealed class DaemonPipeServer : IAsyncDisposable
         _onShutdownRequested = onShutdownRequested;
         _hub = hub;
         if (_hub is not null) _hub.StateChanged += OnHubStateChanged;
+
+        if (_host is SessionHost localHost)
+        {
+            localHost.SessionCreated += WatchRuntime;
+            localHost.SessionRemoved += UnwatchRuntime;
+            foreach (var existing in localHost.ListRuntimes())
+            {
+                WatchRuntime(existing);
+            }
+        }
+    }
+
+    private void WatchRuntime(SessionRuntime runtime)
+    {
+        if (Volatile.Read(ref _disposed) != 0) return;
+
+        Action<SessionEventEnvelope> handler = env =>
+        {
+            if (env.Event is SessionStartedEvent or TurnStartedEvent or TurnResumedEvent or RemotePromptEvent or TurnCompletedEvent or ProcessExitedEvent)
+            {
+                BroadcastSessionActivity(runtime);
+            }
+        };
+
+        var entry = (runtime, handler);
+        if (_runtimeWatchers.TryAdd(runtime.Key, entry))
+        {
+            runtime.EnvelopedEventReceived += handler;
+        }
+        else if (_runtimeWatchers.TryGetValue(runtime.Key, out var existing) && !ReferenceEquals(existing.Runtime, runtime))
+        {
+            existing.Runtime.EnvelopedEventReceived -= existing.Handler;
+            _runtimeWatchers[runtime.Key] = entry;
+            runtime.EnvelopedEventReceived += handler;
+        }
+    }
+
+    private void UnwatchRuntime(SessionRuntime runtime)
+    {
+        if (_runtimeWatchers.TryRemove(runtime.Key, out var entry))
+        {
+            entry.Runtime.EnvelopedEventReceived -= entry.Handler;
+        }
+    }
+
+    private void BroadcastSessionActivity(SessionRuntime runtime)
+    {
+        if (Volatile.Read(ref _disposed) != 0 || _clients.IsEmpty) return;
+
+        var snapshot = runtime.GetSnapshot();
+        var frame = new DaemonServerFrame
+        {
+            Kind = "session_activity",
+            SessionActivity = new DaemonSessionActivityPayload(
+                snapshot.Key,
+                snapshot.Backend,
+                snapshot.SessionId,
+                snapshot.WorkingDirectory,
+                snapshot.IsProcessRunning,
+                snapshot.IsTurnRunning,
+                snapshot.LastActivityUtc),
+        };
+
+        foreach (var (_, client) in _clients)
+        {
+            client.PostFrame(frame);
+        }
     }
 
     /// <summary>
@@ -112,6 +185,19 @@ public sealed class DaemonPipeServer : IAsyncDisposable
         if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
 
         if (_hub is not null) _hub.StateChanged -= OnHubStateChanged;
+
+        if (_host is SessionHost localHost)
+        {
+            localHost.SessionCreated -= WatchRuntime;
+            localHost.SessionRemoved -= UnwatchRuntime;
+        }
+
+        foreach (var (_, entry) in _runtimeWatchers)
+        {
+            entry.Runtime.EnvelopedEventReceived -= entry.Handler;
+        }
+
+        _runtimeWatchers.Clear();
 
         await _cts.CancelAsync().ConfigureAwait(false);
 
@@ -596,9 +682,9 @@ public sealed class DaemonPipeServer : IAsyncDisposable
         private DaemonResponse HandleSubscribe(DaemonRequest req)
         {
             var key = RequireKey(req.Key);
-            var runtime = req.Backend is not null
-                ? _host.GetOrCreate(key, req.Backend)
-                : RequireRuntime(key);
+            var runtime = req.Flag == true || req.Backend is null
+                ? RequireRuntime(key)
+                : _host.GetOrCreate(key, req.Backend);
             SubscribeRuntime(runtime);
 
             return new DaemonResponse
