@@ -1176,6 +1176,23 @@ public partial class SessionView : UserControl
         FocusComposerSoon();
     }
 
+    /// <summary>
+    /// A chat from another PC whose folder isn't here: this PC's copy of the project is picked, and its chats move there.
+    /// </summary>
+    private async void OnLocateFolderClick(object? sender, RoutedEventArgs e)
+    {
+        if (Vm is not { Folder: { } missing } vm || TopLevel.GetTopLevel(this) is not { } top) return;
+
+        var result = await top.StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions
+        {
+            Title = $"Where is {Path.GetFileName(missing.TrimEnd('\\', '/'))} on this PC?",
+            AllowMultiple = false,
+        });
+        if (result.Count > 0 && result[0].TryGetLocalPath() is { } path) vm.LocateFolder(path);
+
+        FocusComposerSoon();
+    }
+
     private async void OnAddFoldersClick(object? sender, RoutedEventArgs e)
     {
         AdditionalFoldersChip.Flyout?.Hide();

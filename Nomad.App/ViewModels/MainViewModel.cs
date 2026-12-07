@@ -1444,11 +1444,13 @@ public sealed partial class MainViewModel : ObservableObject
                 : item.IsCodex ? await LoadCodexHistoryAsync(item)
                 : item.Backend == AgentBackends.Antigravity ? await Nomad.Core.Antigravity.AntigravityHistory.LoadAsync(item.SessionId, item.WorkingDirectory!)
                 : await Task.Run(() => SessionStore.LoadHistory(item.FilePath!));
+            session.HistoryFailed = false;
             session.LoadHistory(summary, history);
             _ = session.WatchIfLiveAsync();
         }
         catch (Exception ex)
         {
+            session.HistoryFailed = true;
             session.Items.Add(new ErrorItem("Could not read this session: " + ex.Message));
         }
         finally
@@ -3427,6 +3429,45 @@ public sealed partial class MainViewModel : ObservableObject
         RememberFolder(folder);
         ApplyFilter();
     }
+
+    /// <summary>
+    /// The user chose this PC's copy of a folder missing here (a chat from another PC with other paths): every chat listed in
+    /// it moves there, open idle ones too, and the hub learns the folder so chats synced later land there.
+    /// </summary>
+    public void LocateFolder(string missing, string folder)
+    {
+        var key = missing.TrimEnd('\\', '/');
+        foreach (var row in _all.Where(s => SameFolder(s.WorkingDirectory, key)))
+        {
+            Settings.MovedSessionFolders[row.SessionId] = folder;
+            row.WorkingDirectory = folder;
+            row.CurrentDirectory = null;
+            if (_open.TryGetValue(row.SessionId, out var session)) MoveOpenSession(session, row, folder);
+        }
+
+        SaveSettings();
+        RememberFolder(folder);
+        ApplyFilter();
+        _ = Hub.SetProjectFolderAsync(folder);
+    }
+
+    /// <summary>
+    /// An open chat in a folder that was missing goes to <paramref name="folder"/>, and its history is read again if it couldn't be.
+    /// </summary>
+    private static void MoveOpenSession(SessionViewModel session, SessionListItemViewModel row, string folder)
+    {
+        if (session.IsProcessRunning) return;
+
+        session.Folder = folder;
+        if (!session.HistoryFailed) return;
+
+        session.Items.Clear();
+        session.IsLoadingHistory = true;
+        _ = LoadHistoryAsync(session, row);
+    }
+
+    private static bool SameFolder(string? folder, string key) =>
+        folder is not null && string.Equals(folder.TrimEnd('\\', '/'), key, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>Claude moved the session itself (into a worktree, say): its row follows, and learns whether that worktree is merged.</summary>
     public void OnSessionWorkFolderChanged(SessionViewModel session)

@@ -1319,6 +1319,21 @@ public sealed partial class HubSync : IAsyncDisposable
         return own;
     }
 
+    /// <summary>
+    /// The user chose <paramref name="folder"/> as this PC's copy of a project: the hub notes it, so chats synced from the
+    /// project's folder on other PCs land there. Nothing for a folder of no known project.
+    /// </summary>
+    public async Task SetProjectFolderAsync(string folder, CancellationToken ct = default)
+    {
+        if (ProjectKeys.For(folder)?.Key is not { } key) return;
+
+        var projects = await _client.ProjectsAsync(ct).ConfigureAwait(false);
+        if (projects.FirstOrDefault(p => p.Key == key) is not { } project || project.LocalPath == folder) return;
+
+        await _client.SetProjectFolderAsync(project.Id, folder, ct).ConfigureAwait(false);
+        _projects = null;
+    }
+
     // ------------------------------------------------------------------ state file
 
     private static SyncStateFile Load(string path, Uri hub)

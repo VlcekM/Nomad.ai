@@ -726,6 +726,22 @@ public sealed partial class HubViewModel : ObservableObject
         }
     }
 
+    /// <summary>
+    /// Tells the hub this PC's folder of a project (chosen for a chat from another PC): later chats of it land there.
+    /// </summary>
+    public async Task SetProjectFolderAsync(string folder)
+    {
+        if (_sync is not { } sync) return;
+
+        try
+        {
+            await sync.SetProjectFolderAsync(folder);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or IOException or OperationCanceledException)
+        {
+        }
+    }
+
     /// <summary>The session as another PC runs it, to watch, when that PC streams it now; null otherwise.</summary>
     public async Task<RelayBackend?> WatchAsync(string backend, string sessionId, CancellationToken ct = default)
     {

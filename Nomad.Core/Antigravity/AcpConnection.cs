@@ -57,7 +57,7 @@ internal sealed class AcpConnection : IAsyncDisposable
     {
         var start = new ProcessStartInfo(executable)
         {
-            WorkingDirectory = cwd,
+            WorkingDirectory = StartFolder(cwd),
             UseShellExecute = false,
             CreateNoWindow = true,
             RedirectStandardInput = true,
@@ -83,6 +83,13 @@ internal sealed class AcpConnection : IAsyncDisposable
             : ReadStderrAsync(onStderr);
         _reader = Task.Run(() => ReadAsync(receive, exited));
     }
+
+    /// <summary>
+    /// The folder the agent process starts in: the chat's own, or the user profile when that is missing on this PC (a chat
+    /// synced from another PC with other paths), as a process can't start in a missing folder. ACP gets the chat's folder anyway.
+    /// </summary>
+    private static string StartFolder(string cwd) =>
+        Directory.Exists(cwd) ? cwd : Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
 
     private async Task ReadStderrAsync(Action<string> onStderr)
     {

@@ -366,6 +366,7 @@ public sealed partial class SessionViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(IsWorktreeSession))]
     [NotifyPropertyChangedFor(nameof(CanShowFiles))]
     [NotifyPropertyChangedFor(nameof(CanSwitchBackend), nameof(BackendToolTip))]
+    [NotifyPropertyChangedFor(nameof(IsFolderMissing))]
     public partial bool IsNew { get; set; } = true;
 
     [ObservableProperty]
@@ -375,7 +376,31 @@ public sealed partial class SessionViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(HasFolder))]
     [NotifyPropertyChangedFor(nameof(CanShowFiles))]
     [NotifyPropertyChangedFor(nameof(FolderToolTip))]
+    [NotifyPropertyChangedFor(nameof(IsFolderMissing), nameof(MissingFolderText))]
     public partial string? Folder { get; set; }
+
+    /// <summary>
+    /// A stored chat whose folder isn't on this PC (one from another PC with other paths): the composer offers to choose this PC's.
+    /// </summary>
+    public bool IsFolderMissing => !IsNew && Folder is { Length: > 0 } folder && !Directory.Exists(folder);
+
+    /// <summary>
+    /// The missing folder, as the composer's card names it.
+    /// </summary>
+    public string MissingFolderText => $"It was in {Folder}. Choose where that project is here to continue the chat.";
+
+    /// <summary>
+    /// The history couldn't be read (its folder missing, say): read again once the folder is chosen.
+    /// </summary>
+    public bool HistoryFailed { get; set; }
+
+    /// <summary>
+    /// This PC's copy of the missing folder: this chat and the others from the same folder move there.
+    /// </summary>
+    public void LocateFolder(string folder)
+    {
+        if (Folder is { } missing) _main.LocateFolder(missing, folder);
+    }
 
     public string FolderName => MainViewModel.ProjectName(Folder);
 
