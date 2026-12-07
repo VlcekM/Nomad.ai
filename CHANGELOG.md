@@ -3,6 +3,10 @@
 Released with tags `v<version>` by `.github/workflows/release.yml`, which needs a non-empty `## v<version>` section here.
 Newest first: the newest heading is also the version of local builds (`Directory.Build.props`).
 
+## v4.0.2
+
+- Desktop: a chat synced from another PC whose folder doesn't exist here (other drive letters or paths, say) now opens instead of failing to read (Antigravity chats failed with "The directory name is invalid"), and a card above the composer offers "Choose folder…": picking this PC's copy of the project moves every chat from that folder there, and tells Nomad Hub so chats synced later land there too.
+
 ## v4.0.1
 
 - Desktop: a running chat now always shows under Alive, even if it was archived (for example by another PC through Nomad Hub). If another PC archives a chat that this PC is running, this PC un-archives it.
