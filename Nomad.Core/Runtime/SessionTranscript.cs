@@ -44,6 +44,10 @@ public sealed class SessionTranscript
     /// The activity group and step of each tool call, by tool use id.
     /// </summary>
     private readonly Dictionary<string, (MutableEntry Group, MutableStep Step)> _toolSteps = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, (string Name, JsonElement Input)> _toolCalls = new(StringComparer.Ordinal);
+    private readonly List<string> _pendingShownSentFiles = [];
+    private string? _sessionId;
+    private string? _workingDirectory;
 
     /// <summary>
     /// The activity entry that collects consecutive tool calls and thinking, or null when none is open.
@@ -127,7 +131,11 @@ public sealed class SessionTranscript
             _entries.Clear();
             _blocks.Clear();
             _toolSteps.Clear();
+            _toolCalls.Clear();
+            _pendingShownSentFiles.Clear();
             _openActivity = null;
+            _sessionId = history.SessionId;
+            _workingDirectory = history.WorkingDirectory ?? _workingDirectory;
             _generation++;
             _historyLoaded = true;
             AppendHistoryLocked(history);
@@ -143,6 +151,9 @@ public sealed class SessionTranscript
         lock (_lock)
         {
             if (_historyLoaded) return false;
+
+            _sessionId ??= history.SessionId;
+            _workingDirectory ??= history.WorkingDirectory;
 
             if (_entries.Count == 0)
             {
@@ -216,7 +227,7 @@ public sealed class SessionTranscript
                     break;
 
                 case HistoryToolResult tr:
-                    CompleteToolCallLocked(tr.ToolUseId, tr.IsError);
+                    CompleteToolCallLocked(tr.ToolUseId, tr.IsError, tr.Text, fromHistory: true);
                     break;
 
                 case HistoryNotice n when !string.IsNullOrWhiteSpace(n.Text):
@@ -279,16 +290,35 @@ public sealed class SessionTranscript
     {
         if (string.IsNullOrWhiteSpace(path)) return;
 
-        var name = Path.GetFileName(path);
-        var isImage = IsImageExtension(Path.GetExtension(name));
-        var text = string.IsNullOrWhiteSpace(caption) ? name : $"{caption}: {name}";
-        var files = new ChatSentFiles(caption ?? "", [new ChatSentFile(name, isImage)]);
-
         lock (_lock)
         {
-            CloseActivityLocked();
-            _entries.Add(new MutableEntry("notice", text, Files: files, SentPaths: [path], TimeUtc: DateTime.UtcNow));
+            var full = Path.GetFullPath(path);
+            _pendingShownSentFiles.Add(full);
+            AddSentFilesLocked([full], caption);
         }
+    }
+
+    private void AddSentFilesLocked(IReadOnlyList<string> paths, string? caption)
+    {
+        var added = new List<string>(paths.Count);
+        var fileEntries = new List<ChatSentFile>(paths.Count);
+        foreach (var path in paths)
+        {
+            if (string.IsNullOrWhiteSpace(path)) continue;
+
+            var full = Path.GetFullPath(path);
+            var name = Path.GetFileName(full);
+            added.Add(full);
+            fileEntries.Add(new ChatSentFile(name, IsImageExtension(Path.GetExtension(name))));
+        }
+
+        if (added.Count == 0) return;
+
+        var names = string.Join(", ", fileEntries.Select(f => f.Name));
+        var text = string.IsNullOrWhiteSpace(caption) ? names : $"{caption}: {names}";
+        var files = new ChatSentFiles(caption ?? "", fileEntries);
+        CloseActivityLocked();
+        _entries.Add(new MutableEntry("notice", text, Files: files, SentPaths: added, TimeUtc: DateTime.UtcNow));
     }
 
     /// <summary>
@@ -374,6 +404,11 @@ public sealed class SessionTranscript
     {
         switch (e)
         {
+            case SessionStartedEvent started:
+                if (!string.IsNullOrEmpty(started.SessionId)) _sessionId = started.SessionId;
+                if (!string.IsNullOrEmpty(started.WorkingDirectory)) _workingDirectory = started.WorkingDirectory;
+                break;
+
             case RemotePromptEvent remote when !TaskNotification.TryParse(remote.Text, out _):
                 CloseActivityLocked();
                 _entries.Add(new MutableEntry("user", remote.Text, From: "Remote", TimeUtc: DateTime.UtcNow));
@@ -400,7 +435,7 @@ public sealed class SessionTranscript
                 break;
 
             case ToolResultEvent result when result.ParentToolUseId is null:
-                CompleteToolCallLocked(result.ToolUseId, result.IsError);
+                CompleteToolCallLocked(result.ToolUseId, result.IsError, result.Text, fromHistory: false);
                 break;
 
             case PermissionRequestedEvent p:
@@ -685,11 +720,13 @@ public sealed class SessionTranscript
     /// </summary>
     private void AddToolCallLocked(string toolUseId, string name, JsonElement input)
     {
+        var cloned = input.ValueKind == JsonValueKind.Undefined ? default : input.Clone();
         if (_toolSteps.TryGetValue(toolUseId, out var existing))
         {
             if (input.ValueKind == JsonValueKind.Object)
             {
                 existing.Step.Detail = SummarizeInput(input);
+                _toolCalls[toolUseId] = (name, cloned);
             }
 
             return;
@@ -699,16 +736,112 @@ public sealed class SessionTranscript
         var step = new MutableStep("tool", name, SummarizeInput(input), false);
         _openActivity.Steps!.Add(step);
         _toolSteps[toolUseId] = (_openActivity, step);
+        _toolCalls[toolUseId] = (name, cloned);
     }
 
     /// <summary>
-    /// Records whether a tool call failed.
+    /// Records whether a tool call failed and projects sent files for <c>SendUserFile</c> and Nomad's <c>send_file</c>.
     /// </summary>
-    private void CompleteToolCallLocked(string toolUseId, bool isError)
+    private void CompleteToolCallLocked(string toolUseId, bool isError, string? resultText, bool fromHistory)
     {
         if (_toolSteps.TryGetValue(toolUseId, out var existing))
         {
             existing.Step.Failed = isError;
+        }
+
+        if (isError || !_toolCalls.TryGetValue(toolUseId, out var call)) return;
+
+        if (string.Equals(call.Name, "SendUserFile", StringComparison.Ordinal))
+        {
+            var paths = ExtractSendUserFilePaths(call.Input, _workingDirectory);
+            if (paths.Count > 0) AddSentFilesLocked(paths, ExtractInputString(call.Input, "caption"));
+        }
+        else if (IsNomadSendFile(call.Name))
+        {
+            var kept = ExtractKeptCopyPath(resultText);
+            var shown = -1;
+            if (!fromHistory)
+            {
+                shown = kept is not null
+                    ? _pendingShownSentFiles.FindIndex(f => string.Equals(f, kept, StringComparison.OrdinalIgnoreCase))
+                    : ExtractInputString(call.Input, "path") is { } given
+                        ? _pendingShownSentFiles.FindIndex(f => string.Equals(Path.GetFileName(f), Path.GetFileName(given), StringComparison.OrdinalIgnoreCase))
+                        : _pendingShownSentFiles.Count == 1 ? 0 : -1;
+                if (shown >= 0)
+                {
+                    kept = _pendingShownSentFiles[shown];
+                    _pendingShownSentFiles.RemoveAt(shown);
+                }
+            }
+
+            if (!string.IsNullOrEmpty(_sessionId))
+            {
+                if (kept is not null) SentFileIndex.Record(_sessionId, toolUseId, kept);
+                else kept = SentFileIndex.Find(_sessionId, toolUseId);
+            }
+
+            if (shown < 0 && kept is not null && File.Exists(kept))
+            {
+                AddSentFilesLocked([kept], ExtractInputString(call.Input, "caption"));
+            }
+        }
+    }
+
+    private static bool IsNomadSendFile(string toolName) =>
+        string.Equals(toolName, $"mcp__{ChatBridge.ServerName}__{AgentTools.SendFileName}", StringComparison.Ordinal)
+        || string.Equals(toolName, $"mcp_{ChatBridge.ServerName}_{AgentTools.SendFileName}", StringComparison.Ordinal)
+        || string.Equals(toolName, $"mcp__nomad_session__{AgentTools.SendFileName}", StringComparison.Ordinal);
+
+    private static List<string> ExtractSendUserFilePaths(JsonElement input, string? cwd)
+    {
+        var paths = new List<string>();
+        if (input.ValueKind == JsonValueKind.Object
+            && input.TryGetProperty("files", out var list)
+            && list.ValueKind == JsonValueKind.Array)
+        {
+            foreach (var entry in list.EnumerateArray())
+            {
+                if (entry.ValueKind != JsonValueKind.String || entry.GetString() is not { Length: > 0 } path) continue;
+
+                try
+                {
+                    paths.Add(!Path.IsPathRooted(path) && !string.IsNullOrEmpty(cwd)
+                        ? Path.GetFullPath(Path.Combine(cwd, path))
+                        : Path.GetFullPath(path));
+                }
+                catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+                {
+                }
+            }
+        }
+
+        return paths;
+    }
+
+    private static string? ExtractInputString(JsonElement input, string property) =>
+        input.ValueKind == JsonValueKind.Object
+        && input.TryGetProperty(property, out var val)
+        && val.ValueKind == JsonValueKind.String
+            ? val.GetString()
+            : null;
+
+    private static string? ExtractKeptCopyPath(string? resultText)
+    {
+        if (string.IsNullOrEmpty(resultText)) return null;
+
+        var at = resultText.IndexOf(AgentTools.KeptMarker, StringComparison.Ordinal);
+        if (at < 0) return null;
+
+        var path = resultText[(at + AgentTools.KeptMarker.Length)..].Split('\n')[0].Trim();
+        var root = Path.GetFullPath(Path.Combine(AgentTools.KeptRoot, "sent")) + Path.DirectorySeparatorChar;
+        try
+        {
+            var full = Path.GetFullPath(path);
+            return full.StartsWith(root, StringComparison.OrdinalIgnoreCase) ? full : null;
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return null;
         }
     }
 
