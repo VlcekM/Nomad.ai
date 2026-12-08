@@ -398,6 +398,11 @@ public sealed class DaemonSessionHost : ISessionHost
     public event Action<DaemonShowFilePayload>? ShowFileRequested;
 
     /// <summary>
+    /// Raised when any daemon-hosted session starts, receives a prompt, finishes a turn, or exits.
+    /// </summary>
+    public event Action<DaemonSessionActivityPayload>? SessionActivityReceived;
+
+    /// <summary>
     /// Reads the daemon's frames from <paramref name="pipe"/> until it closes, then cleans up after the lost connection.
     /// </summary>
     private async Task ReadLoopAsync(NamedPipeClientStream pipe, CancellationToken ct)
@@ -467,6 +472,10 @@ public sealed class DaemonSessionHost : ISessionHost
         else if (frame.Kind == "show_file" && frame.ShowFile is { } showFile)
         {
             ShowFileRequested?.Invoke(showFile);
+        }
+        else if (frame.Kind == "session_activity" && frame.SessionActivity is { } activity)
+        {
+            SessionActivityReceived?.Invoke(activity);
         }
     }
 
@@ -641,8 +650,20 @@ public sealed class DaemonSessionHost : ISessionHost
         CancellationToken cancellationToken = default)
     {
         var runtime = (DaemonSessionRuntime)GetOrCreate(key, backend);
-        var snapshot = await runtime.SubscribeAsync(afterSequence, cancellationToken).ConfigureAwait(false);
-        return (runtime, snapshot);
+        try
+        {
+            var snapshot = await runtime.SubscribeAsync(afterSequence, attachOnly: true, cancellationToken).ConfigureAwait(false);
+            return (runtime, snapshot);
+        }
+        catch
+        {
+            if (!runtime.IsProcessRunning)
+            {
+                _runtimes.TryRemove(new KeyValuePair<string, DaemonSessionRuntime>(key, runtime));
+            }
+
+            throw;
+        }
     }
 
     /// <summary>

@@ -3,6 +3,8 @@ using Nomad.Core.Agents;
 using Nomad.Core.Protocol;
 using Nomad.Core.Runtime;
 using Nomad.Core.Runtime.Daemon;
+using Nomad.Core.Sessions;
+using Nomad.Core.Settings;
 
 namespace Nomad.Core.Tests;
 
@@ -242,6 +244,153 @@ public sealed class DaemonTransportTests
     }
 
     /// <summary>
+    /// Mobile-driven prompts and session starts in the daemon push activity to connected desktop clients, replay buffered prompts on attach,
+    /// and fail attach cleanly after the runtime is removed.
+    /// </summary>
+    [Fact]
+    public async Task External_prompt_and_mobile_session_activity_push_to_connected_desktop_client()
+    {
+        var pipeName = "nomad-daemon-test-" + Guid.NewGuid().ToString("N")[..12];
+        var backend = new FakeDaemonBackend();
+        await using var serverHost = new SessionHost(backendFactory: _ => backend);
+        await using var server = new DaemonPipeServer(serverHost, pipeName);
+        server.Start();
+
+        await using var client = new DaemonSessionHost(pipeName);
+        var activityTcs = new TaskCompletionSource<DaemonSessionActivityPayload>(TaskCreationOptions.RunContinuationsAsynchronously);
+        client.SessionActivityReceived += a =>
+        {
+            if (a.Key == "mobile-chat-1" && a.IsTurnRunning) activityTcs.TrySetResult(a);
+        };
+
+        await client.ConnectAsync().WaitAsync(TimeSpan.FromSeconds(3));
+
+        // Simulate mobile starting a session directly in the daemon while desktop is already connected.
+        var runtime = (SessionRuntime)serverHost.GetOrCreate("mobile-chat-1", AgentBackends.ClaudeCode);
+        await runtime.EnsureStartedAsync(new AgentStartOptions { WorkingDirectory = "E:/Work", ResumeSessionId = "sess-mobile-1" });
+        backend.Emit(new SessionStartedEvent("sess-mobile-1", "opus", "E:/Work", "default", [], "1.0"));
+
+        // Mobile sends a prompt through EnqueueOrSendAsync.
+        var queued = await runtime.EnqueueOrSendAsync("Hello from phone", from: "Mobile");
+        Assert.False(queued);
+
+        // Desktop client must receive the pushed session_activity notification without polling.
+        var activity = await activityTcs.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        Assert.Equal("mobile-chat-1", activity.Key);
+        Assert.Equal("sess-mobile-1", activity.SessionId);
+        Assert.True(activity.IsProcessRunning);
+        Assert.True(activity.IsTurnRunning);
+
+        // Desktop attaches mid-turn and receives the buffered RemotePromptEvent for the phone prompt.
+        var (proxy, snapshot) = await client.AttachAsync("mobile-chat-1", AgentBackends.ClaudeCode).WaitAsync(TimeSpan.FromSeconds(3));
+        var remotePrompt = Assert.Single(snapshot.BufferedEvents.Select(e => e.Event).OfType<RemotePromptEvent>());
+        Assert.Equal("Hello from phone", remotePrompt.Text);
+        Assert.False(string.IsNullOrWhiteSpace(remotePrompt.Uuid));
+
+        // SessionTranscript must not duplicate the user entry.
+        var page = runtime.Transcript.GetPage(null, 20, "working", 0);
+        var userEntries = page.Entries.Where(e => e.Kind == "user").ToList();
+        Assert.Single(userEntries);
+        Assert.Equal("Hello from phone", userEntries[0].Text);
+
+        // A second phone prompt while desktop is already attached streams live as RemotePromptEvent.
+        backend.Emit(new TurnCompletedEvent(new TurnResult { ContextTokens = 100 }));
+        var livePromptTcs = new TaskCompletionSource<RemotePromptEvent>(TaskCreationOptions.RunContinuationsAsynchronously);
+        proxy.EnvelopedEventReceived += env =>
+        {
+            if (env.Event is RemotePromptEvent rp && rp.Text == "Follow up from phone") livePromptTcs.TrySetResult(rp);
+        };
+        proxy.CompleteAttach();
+
+        await runtime.EnqueueOrSendAsync("Follow up from phone", from: "Mobile");
+        var livePrompt = await livePromptTcs.Task.WaitAsync(TimeSpan.FromSeconds(3));
+        Assert.Equal("Follow up from phone", livePrompt.Text);
+
+        // AttachAsync on a removed session must fail without resurrecting a zombie runtime in the daemon.
+        await serverHost.RemoveAsync("mobile-chat-1");
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            client.AttachAsync("mobile-chat-1", AgentBackends.ClaudeCode).WaitAsync(TimeSpan.FromSeconds(3)));
+        Assert.Null(serverHost.Find("mobile-chat-1"));
+    }
+
+    /// <summary>
+    /// <see cref="DaemonChatDirectory"/> lists resolved titles, delivers by exact title, rejects ambiguous titles, and picks up settings renames.
+    /// </summary>
+    [Fact]
+    public async Task DaemonChatDirectory_lists_real_titles_and_sends_by_exact_title()
+    {
+        var sentToB = new List<string>();
+        var backends = new Dictionary<string, FakeDaemonBackend>(StringComparer.Ordinal);
+        await using var host = new SessionHost(backendFactory: _ =>
+        {
+            var fb = new FakeDaemonBackend();
+            backends["b" + backends.Count] = fb;
+            return fb;
+        });
+
+        var runtimeA = (SessionRuntime)host.GetOrCreate("key-a", AgentBackends.ClaudeCode);
+        await runtimeA.EnsureStartedAsync(new AgentStartOptions { WorkingDirectory = "E:/Work", ResumeSessionId = "sess-a" });
+        backends["b0"].Emit(new SessionStartedEvent("sess-a", "opus", "E:/Work", "default", [], "1.0"));
+
+        var runtimeB = (SessionRuntime)host.GetOrCreate("key-b", AgentBackends.Antigravity);
+        await runtimeB.EnsureStartedAsync(new AgentStartOptions { WorkingDirectory = "E:/Work", ResumeSessionId = "sess-b" });
+        backends["b1"].OnSend = text => sentToB.Add(text);
+        backends["b1"].Emit(new SessionStartedEvent("sess-b", "gemini", "E:/Work", "default", [], "1.0"));
+
+        var titles = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["sess-a"] = "Conversion Primary",
+            ["sess-b"] = "Vehicle Decks",
+        };
+        var directory = new DaemonChatDirectory(host, (id, _, _) => titles.GetValueOrDefault(id, id));
+
+        // ListAsync returns real titles, excluding the caller.
+        var list = await directory.ListAsync("key-a");
+        var entry = Assert.Single(list);
+        Assert.Equal("sess-b", entry.Id);
+        Assert.Equal("Vehicle Decks", entry.Title);
+
+        // SendAsync matches by exact title (case-insensitive) and stamps the sender's real title.
+        var reply = await directory.SendAsync("key-a", "vehicle decks", "Please check the hull mesh.");
+        Assert.Contains("\"Vehicle Decks\"", reply);
+        var delivered = Assert.Single(sentToB);
+        Assert.Contains("Conversion Primary", delivered);
+        Assert.Contains("Please check the hull mesh.", delivered);
+
+        // Ambiguous duplicate titles ask the caller to use an id from list_chats.
+        var runtimeC = (SessionRuntime)host.GetOrCreate("key-c", AgentBackends.ClaudeCode);
+        await runtimeC.EnsureStartedAsync(new AgentStartOptions { WorkingDirectory = "E:/Work", ResumeSessionId = "sess-c" });
+        backends["b2"].Emit(new SessionStartedEvent("sess-c", "opus", "E:/Work", "default", [], "1.0"));
+        titles["sess-c"] = "Vehicle Decks";
+
+        var ex = await Assert.ThrowsAsync<ChatMessageException>(() => directory.SendAsync("key-a", "Vehicle Decks", "hi"));
+        Assert.Contains("2 chats are titled", ex.Message);
+
+        // CreateTitleResolver reads Antigravity titles from settings.json and picks up renames.
+        var tempDir = Path.Combine(Path.GetTempPath(), "nomad-title-test-" + Guid.NewGuid().ToString("N")[..8]);
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            var settingsPath = Path.Combine(tempDir, "settings.json");
+            var settings = new NomadSettings();
+            settings.AntigravitySessions["sess-agy"] = new SessionSummary("sess-agy", "", "E:/Work", "Initial Title", DateTime.UtcNow, 0, Backend: AgentBackends.Antigravity);
+            SettingsStore.Save(settings, settingsPath);
+
+            var resolver = DaemonChatDirectory.CreateTitleResolver(new SessionStore(), settingsPath);
+            Assert.Equal("Initial Title", resolver("sess-agy", AgentBackends.Antigravity, "E:/Work"));
+
+            settings.AntigravitySessions["sess-agy"] = new SessionSummary("sess-agy", "", "E:/Work", "Renamed Title", DateTime.UtcNow, 0, Backend: AgentBackends.Antigravity);
+            SettingsStore.Save(settings, settingsPath);
+            File.SetLastWriteTimeUtc(settingsPath, DateTime.UtcNow.AddSeconds(2));
+            Assert.Equal("Renamed Title", resolver("sess-agy", AgentBackends.Antigravity, "E:/Work"));
+        }
+        finally
+        {
+            Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    /// <summary>
     /// A backend that starts instantly and emits only the events a test hands it.
     /// </summary>
     private sealed class FakeDaemonBackend : IAgentBackend, ISteerableBackend
@@ -308,13 +457,22 @@ public sealed class DaemonTransportTests
         }
 
         /// <summary>
-        /// Does nothing: tests emit the turn's events themselves.
+        /// Optional hook invoked whenever a test prompt is sent to this backend.
+        /// </summary>
+        public Action<string>? OnSend { get; set; }
+
+        /// <summary>
+        /// Invokes <see cref="OnSend"/> when set; tests emit the turn's events themselves.
         /// </summary>
         public Task SendPromptAsync(
             string text,
             string? uuid = null,
             IReadOnlyList<PromptImage>? images = null,
-            CancellationToken cancellationToken = default) => Task.CompletedTask;
+            CancellationToken cancellationToken = default)
+        {
+            OnSend?.Invoke(text);
+            return Task.CompletedTask;
+        }
 
         /// <summary>
         /// Does nothing.

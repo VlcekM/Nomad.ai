@@ -296,7 +296,7 @@ public sealed class DaemonSessionRuntime : ISessionRuntime
     /// the subscribe round-trip are held until <see cref="CompleteAttach"/> is called after the
     /// caller has wired its event handlers, preventing any lost events or stale snapshot overwrites.
     /// </summary>
-    public async Task<SessionSnapshot> SubscribeAsync(long afterSequence = 0, CancellationToken cancellationToken = default)
+    public async Task<SessionSnapshot> SubscribeAsync(long afterSequence = 0, bool attachOnly = false, CancellationToken cancellationToken = default)
     {
         lock (_stateLock)
         {
@@ -306,7 +306,14 @@ public sealed class DaemonSessionRuntime : ISessionRuntime
 
         try
         {
-            var request = new DaemonRequest { Method = "subscribe", Key = Key, Backend = Backend, AfterSequence = afterSequence };
+            var request = new DaemonRequest
+            {
+                Method = "subscribe",
+                Key = Key,
+                Backend = Backend,
+                Flag = attachOnly ? true : null,
+                AfterSequence = afterSequence,
+            };
             var response = await _host.SendAsync(request, cancellationToken).ConfigureAwait(false);
             if (response.Snapshot is not { } payload)
             {

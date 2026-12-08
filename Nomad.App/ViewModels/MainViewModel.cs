@@ -31,6 +31,26 @@ public sealed partial class MainViewModel : ObservableObject
     private readonly DispatcherTimer _idleTimer;
     private readonly DispatcherTimer _usageTimer;
 
+    /// <summary>
+    /// Daemon runtime keys currently being attached, preventing duplicate concurrent attach calls.
+    /// </summary>
+    private readonly HashSet<string> _daemonAttaching = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// View models attached to daemon runtimes, keyed by daemon runtime key.
+    /// </summary>
+    private readonly Dictionary<string, SessionViewModel> _daemonSessionsByKey = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// Whether a debounced sidebar refresh after daemon activity is already queued.
+    /// </summary>
+    private bool _daemonRefreshScheduled;
+
+    /// <summary>
+    /// Whether a window-activation sync against the daemon is already in flight.
+    /// </summary>
+    private bool _daemonSyncingOnResume;
+
     /// <summary>Plan usage limits (the status-row ring's popup).</summary>
     public UsageViewModel Usage { get; } = new();
 
@@ -72,6 +92,11 @@ public sealed partial class MainViewModel : ObservableObject
         // The session list is kept beside the settings between runs, so a start re-reads only the transcripts that changed.
         Store = new SessionStore(cachePath: Path.Combine(settingsDirectory, "sessions-cache.json"));
         SessionHost = CreateSessionHost(settings, settingsPath, dev, Store);
+        if (SessionHost is DaemonSessionHost daemonHost)
+        {
+            daemonHost.SessionActivityReceived += OnDaemonSessionActivity;
+        }
+
         IsSidebarOpen = !settings.SidebarCollapsed;
         PlanLabel = string.IsNullOrEmpty(settings.LastPlan) ? null : settings.LastPlan;
 
@@ -1289,6 +1314,11 @@ public sealed partial class MainViewModel : ObservableObject
         if (_open.TryGetValue(item.SessionId, out var live))
         {
             Current = live;
+            if (SessionHost is DaemonSessionHost && !live.IsTurnRunning)
+            {
+                _ = SyncOpenSessionIfStaleAsync(live, item);
+            }
+
             return;
         }
 
@@ -1883,10 +1913,17 @@ public sealed partial class MainViewModel : ObservableObject
     public partial bool ShowSessionsSkeleton { get; set; }
 
     /// <summary>
-    /// The window came to the front: names changed meanwhile (from the Claude app, say) show without waiting for a turn.
+    /// The window came to the front: names changed meanwhile (from the Claude app, say) show without waiting for a turn,
+    /// and in daemon mode any phone-driven sessions are reattached or reloaded if newer on disk.
     /// </summary>
     public void OnWindowActivated()
     {
+        if (SessionHost is DaemonSessionHost)
+        {
+            _ = SyncDaemonOnResumeAsync();
+            return;
+        }
+
         // Before the start's own scan, a second one would cancel it.
         if (_lastRefreshUtc != default && DateTime.UtcNow - _lastRefreshUtc > TimeSpan.FromSeconds(30))
             _ = RefreshSessionsAsync();
@@ -3803,8 +3840,262 @@ public sealed partial class MainViewModel : ObservableObject
     }
 
     /// <summary>
+    /// Marshals a pushed daemon lifecycle notification onto the UI thread.
+    /// </summary>
+    private void OnDaemonSessionActivity(DaemonSessionActivityPayload activity)
+    {
+        if (_shuttingDown) return;
+
+        Dispatcher.UIThread.Post(() => _ = HandleDaemonSessionActivityAsync(activity));
+    }
+
+    /// <summary>
+    /// Attaches newly active daemon sessions, reloads stale open ones after exit, and schedules a sidebar refresh.
+    /// </summary>
+    private async Task HandleDaemonSessionActivityAsync(DaemonSessionActivityPayload activity)
+    {
+        if (_shuttingDown || SessionHost is not DaemonSessionHost daemonHost) return;
+
+        try
+        {
+            if (activity.IsProcessRunning)
+            {
+                if (!IsAttachedToDaemonRuntime(activity.Key))
+                {
+                    await AttachDaemonSessionAsync(
+                        daemonHost,
+                        activity.Key,
+                        activity.Backend,
+                        activity.SessionId,
+                        activity.WorkingDirectory);
+                }
+            }
+            else
+            {
+                _daemonSessionsByKey.Remove(activity.Key);
+                if (!activity.IsTurnRunning
+                    && activity.SessionId is { } sid
+                    && _open.TryGetValue(sid, out var stale)
+                    && !stale.IsAttachedToRuntime(activity.Key)
+                    && !stale.IsTurnRunning)
+                {
+                    await ReloadOpenSessionIfStaleAsync(stale, forceReload: true);
+                }
+            }
+
+            if (!activity.IsTurnRunning || (activity.SessionId is { } newSid && FindItem(newSid) is null))
+            {
+                ScheduleDaemonRefresh();
+            }
+        }
+        catch (Exception)
+        {
+        }
+    }
+
+    /// <summary>
+    /// Whether any tracked or open view model is already attached to daemon runtime <paramref name="key"/>.
+    /// </summary>
+    private bool IsAttachedToDaemonRuntime(string key) =>
+        (_daemonSessionsByKey.TryGetValue(key, out var byKey) && byKey.IsAttachedToRuntime(key))
+        || _open.Values.Any(s => s.IsAttachedToRuntime(key))
+        || Current.IsAttachedToRuntime(key);
+
+    /// <summary>
+    /// Debounces a sidebar session refresh after daemon lifecycle activity.
+    /// </summary>
+    private void ScheduleDaemonRefresh()
+    {
+        if (_shuttingDown || _daemonRefreshScheduled) return;
+
+        _daemonRefreshScheduled = true;
+        _ = Task.Run(async () =>
+        {
+            await Task.Delay(750).ConfigureAwait(false);
+            Dispatcher.UIThread.Post(() =>
+            {
+                _daemonRefreshScheduled = false;
+                if (!_shuttingDown && _lastRefreshUtc != default)
+                {
+                    _ = RefreshSessionsAsync();
+                }
+            });
+        });
+    }
+
+    /// <summary>
+    /// Refreshes the sidebar, reattaches live daemon sessions, and reloads the current chat if stale on window activation.
+    /// </summary>
+    private async Task SyncDaemonOnResumeAsync()
+    {
+        if (_shuttingDown || _daemonSyncingOnResume || _lastRefreshUtc == default) return;
+
+        _daemonSyncingOnResume = true;
+        try
+        {
+            if (DateTime.UtcNow - _lastRefreshUtc > TimeSpan.FromSeconds(2))
+            {
+                await RefreshSessionsAsync();
+            }
+
+            await ReattachDaemonSessionsAsync();
+            await ReloadOpenSessionIfStaleAsync(Current);
+        }
+        catch (Exception)
+        {
+        }
+        finally
+        {
+            _daemonSyncingOnResume = false;
+        }
+    }
+
+    /// <summary>
+    /// Attaches an open view model to its live daemon runtime if one started elsewhere, or reloads it if newer on disk.
+    /// </summary>
+    private async Task SyncOpenSessionIfStaleAsync(SessionViewModel session, SessionListItemViewModel item)
+    {
+        if (_shuttingDown || SessionHost is not DaemonSessionHost daemonHost || session.IsTurnRunning) return;
+
+        try
+        {
+            var remote = await TryFetchRemoteSnapshotsAsync(daemonHost);
+            var running = remote?.FirstOrDefault(s =>
+                s.IsProcessRunning && string.Equals(s.SessionId, item.SessionId, StringComparison.Ordinal));
+            if (running is not null && !session.IsAttachedToRuntime(running.Key))
+            {
+                await AttachDaemonSessionAsync(
+                    daemonHost,
+                    running.Key,
+                    running.Backend,
+                    running.SessionId,
+                    running.WorkingDirectory);
+                return;
+            }
+
+            await ReloadOpenSessionIfStaleAsync(session, item);
+        }
+        catch (Exception)
+        {
+        }
+    }
+
+    /// <summary>
+    /// Reloads a stored open session from disk when its transcript is newer than what the view model last loaded.
+    /// </summary>
+    private async Task ReloadOpenSessionIfStaleAsync(
+        SessionViewModel session,
+        SessionListItemViewModel? item = null,
+        bool forceReload = false)
+    {
+        if (_shuttingDown || session.IsTurnRunning || session.IsLoadingHistory || session.SessionId is not { } sid) return;
+
+        item ??= FindItem(sid);
+        if (item is not { IsStored: true }) return;
+
+        var stale = forceReload || item.LastActivityUtc > session.LastActivityUtc.AddSeconds(1);
+        if (!stale && !string.IsNullOrEmpty(item.FilePath) && File.Exists(item.FilePath))
+        {
+            try
+            {
+                stale = File.GetLastWriteTimeUtc(item.FilePath) > session.LastActivityUtc.AddSeconds(1);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+            }
+        }
+
+        if (!stale) return;
+
+        session.IsLoadingHistory = true;
+        await LoadHistoryAsync(session, item);
+    }
+
+    /// <summary>
+    /// Attaches a view model to the running daemon session <paramref name="key"/>, creating or reloading it first if needed.
+    /// </summary>
+    private async Task AttachDaemonSessionAsync(
+        DaemonSessionHost daemonHost,
+        string key,
+        string backend,
+        string? sessionId,
+        string? workingDirectory)
+    {
+        if (!_daemonAttaching.Add(key)) return;
+
+        try
+        {
+            if (_daemonSessionsByKey.TryGetValue(key, out var existingByKey) && existingByKey.IsAttachedToRuntime(key))
+            {
+                if (sessionId is { } knownSid && !_open.ContainsKey(knownSid))
+                {
+                    _open[knownSid] = existingByKey;
+                }
+
+                return;
+            }
+
+            var session = await ResolveOrCreateDaemonSessionAsync(key, backend, sessionId, workingDirectory);
+            if (session is null) return;
+
+            var (runtime, snapshot) = await daemonHost.AttachAsync(key, backend);
+            session.AttachToRunningRuntime(runtime, snapshot);
+            _daemonSessionsByKey[key] = session;
+            if (session.SessionId is { } attachedId)
+            {
+                _open[attachedId] = session;
+            }
+        }
+        catch (Exception)
+        {
+            // Individual session ended while reattaching; continue reattaching the rest.
+        }
+        finally
+        {
+            _daemonAttaching.Remove(key);
+        }
+    }
+
+    /// <summary>
+    /// Returns the view model to attach to daemon runtime <paramref name="key"/>, or null when already attached.
+    /// </summary>
+    private async Task<SessionViewModel?> ResolveOrCreateDaemonSessionAsync(
+        string key,
+        string backend,
+        string? sessionId,
+        string? workingDirectory)
+    {
+        if (sessionId is not { } sid) return new SessionViewModel(this, workingDirectory, backend);
+
+        if (_open.TryGetValue(sid, out var open))
+        {
+            if (open.IsAttachedToRuntime(key)) return null;
+
+            if (!open.IsTurnRunning && FindItem(sid) is { IsStored: true } storedItem)
+            {
+                open.IsLoadingHistory = true;
+                await LoadHistoryAsync(open, storedItem);
+            }
+
+            return open;
+        }
+
+        var item = _all.FirstOrDefault(i => string.Equals(i.SessionId, sid, StringComparison.Ordinal));
+        if (item is not null)
+        {
+            var stored = CreateStoredSession(item);
+            await LoadHistoryAsync(stored, item);
+            return stored;
+        }
+
+        var created = new SessionViewModel(this, workingDirectory, backend);
+        _open[sid] = created;
+        return created;
+    }
+
+    /// <summary>
     /// When running in background-daemon mode, discovers sessions already alive in <c>Nomad.Daemon</c>
-    /// and reattaches view models to them so active turns survive desktop restarts.
+    /// and reattaches view models to them so active turns survive desktop restarts and stay synced with mobile.
     /// </summary>
     public async Task ReattachDaemonSessionsAsync()
     {
@@ -3817,7 +4108,12 @@ public sealed partial class MainViewModel : ObservableObject
         {
             if (!summary.IsProcessRunning) continue;
 
-            await TryReattachAsync(daemonHost, summary);
+            await AttachDaemonSessionAsync(
+                daemonHost,
+                summary.Key,
+                summary.Backend,
+                summary.SessionId,
+                summary.WorkingDirectory);
         }
     }
 
@@ -3838,53 +4134,6 @@ public sealed partial class MainViewModel : ObservableObject
     }
 
     /// <summary>
-    /// Attaches a session view model to one running daemon session; one that ended meanwhile is skipped.
-    /// </summary>
-    private async Task TryReattachAsync(DaemonSessionHost daemonHost, SessionSnapshot summary)
-    {
-        try
-        {
-            var session = await OpenSessionForDaemonSnapshotAsync(summary);
-
-            var (runtime, snapshot) = await daemonHost.AttachAsync(summary.Key, summary.Backend);
-            session.AttachToRunningRuntime(runtime, snapshot);
-            if (session.SessionId is { } attachedId)
-            {
-                _open[attachedId] = session;
-            }
-        }
-        catch (Exception)
-        {
-            // Individual session ended while reattaching; continue reattaching the rest.
-        }
-    }
-
-    /// <summary>
-    /// The view model for a running daemon session: the one already open, else one for its stored transcript, else a new one.
-    /// </summary>
-    private async Task<SessionViewModel> OpenSessionForDaemonSnapshotAsync(SessionSnapshot summary)
-    {
-        if (summary.SessionId is not { } sid)
-        {
-            return new SessionViewModel(this, summary.WorkingDirectory, summary.Backend);
-        }
-
-        if (_open.TryGetValue(sid, out var open)) return open;
-
-        var item = _all.FirstOrDefault(i => string.Equals(i.SessionId, sid, StringComparison.Ordinal));
-        if (item is not null)
-        {
-            var stored = CreateStoredSession(item);
-            await LoadHistoryAsync(stored, item);
-            return stored;
-        }
-
-        var created = new SessionViewModel(this, summary.WorkingDirectory, summary.Backend);
-        _open[sid] = created;
-        return created;
-    }
-
-    /// <summary>
     /// Whether live sessions run in the external <c>Nomad.Daemon</c> process.
     /// </summary>
     public bool IsDaemonMode => SessionHost.IsExternalHost;
@@ -3896,6 +4145,12 @@ public sealed partial class MainViewModel : ObservableObject
     public async Task ShutdownAsync(bool stopDaemon = false)
     {
         _shuttingDown = true;
+        if (SessionHost is DaemonSessionHost daemonHost)
+        {
+            daemonHost.SessionActivityReceived -= OnDaemonSessionActivity;
+        }
+
+        _daemonSessionsByKey.Clear();
         _idleTimer.Stop();
         _usageTimer.Stop();
         _phoneTimer.Stop();

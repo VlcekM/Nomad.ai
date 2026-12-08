@@ -789,7 +789,7 @@ public sealed class SessionRuntime : ISessionRuntime
 
         try
         {
-            await SendPromptCoreAsync(text, null, images, from, cancellationToken).ConfigureAwait(false);
+            await SendPromptCoreAsync(text, null, images, from, broadcastPrompt: true, cancellationToken).ConfigureAwait(false);
             return false;
         }
         finally
@@ -860,7 +860,7 @@ public sealed class SessionRuntime : ISessionRuntime
         string? uuid = null,
         IReadOnlyList<PromptImage>? images = null,
         CancellationToken cancellationToken = default) =>
-        SendPromptCoreAsync(text, uuid, images, from: null, cancellationToken);
+        SendPromptCoreAsync(text, uuid, images, from: null, broadcastPrompt: false, cancellationToken);
 
     /// <summary>
     /// Sends a prompt into the running turn when the backend supports steering; throws otherwise.
@@ -881,18 +881,68 @@ public sealed class SessionRuntime : ISessionRuntime
     }
 
     /// <summary>
-    /// Records the prompt in the transcript and sends it to the running agent; throws when none is running.
+    /// Records the prompt in the transcript, optionally broadcasts a synthetic <see cref="RemotePromptEvent"/>
+    /// to enveloped subscribers (for prompts originating outside the desktop view model), and sends it to the
+    /// running agent; throws when none is running.
     /// </summary>
-    private Task SendPromptCoreAsync(
+    private async Task SendPromptCoreAsync(
         string text,
         string? uuid,
         IReadOnlyList<PromptImage>? images,
         string? from,
+        bool broadcastPrompt,
         CancellationToken cancellationToken)
     {
         var backend = RequireInner();
+        var effectiveUuid = uuid ?? (broadcastPrompt ? Guid.NewGuid().ToString("D") : null);
         Transcript.RecordUserPrompt(text, from);
-        return backend.SendPromptAsync(text, uuid, images, cancellationToken);
+        var setTurnRunning = false;
+        if (broadcastPrompt) setTurnRunning = PublishExternalPrompt(text, effectiveUuid);
+
+        try
+        {
+            await backend.SendPromptAsync(text, effectiveUuid, images, cancellationToken).ConfigureAwait(false);
+        }
+        catch
+        {
+            if (setTurnRunning)
+            {
+                lock (_stateLock)
+                {
+                    if (_inner is null || !_inner.IsTurnRunning) _isTurnRunning = false;
+                }
+            }
+
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// Broadcasts a synthetic <see cref="RemotePromptEvent"/> to enveloped subscribers and marks a turn running;
+    /// returns whether this call flipped <see cref="_isTurnRunning"/> from false to true.
+    /// </summary>
+    private bool PublishExternalPrompt(string text, string? uuid)
+    {
+        var remoteEvent = new RemotePromptEvent(text, uuid);
+        SessionEventEnvelope envelope;
+        bool flippedToRunning;
+        lock (_stateLock)
+        {
+            flippedToRunning = !_isTurnRunning;
+            if (flippedToRunning) _buffer.Clear();
+
+            _isTurnRunning = true;
+            _lastActivityUtc = DateTime.UtcNow;
+            _sequence++;
+            envelope = new SessionEventEnvelope(_sequence, _processGeneration, remoteEvent);
+            _buffer.Add(envelope);
+            if (_buffer.Count > MaxBufferedEvents) _buffer.RemoveRange(0, _buffer.Count - MaxBufferedEvents);
+        }
+
+        // Only notify enveloped subscribers (daemon pipe / desktop): Transcript.RecordUserPrompt already
+        // recorded this prompt, and RelayPublisher listens to EventReceived and relays TurnStartedEvent.
+        EnvelopedEventReceived?.Invoke(envelope);
+        return flippedToRunning;
     }
 
     #endregion
@@ -1427,7 +1477,7 @@ public sealed class SessionRuntime : ISessionRuntime
         {
             try
             {
-                await SendPromptCoreAsync(queued.Text, null, queued.Images, queued.From, CancellationToken.None).ConfigureAwait(false);
+                await SendPromptCoreAsync(queued.Text, null, queued.Images, queued.From, broadcastPrompt: true, CancellationToken.None).ConfigureAwait(false);
             }
             catch (Exception ex)
             {

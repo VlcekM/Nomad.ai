@@ -9,6 +9,7 @@ namespace Nomad.Core.Tests;
 /// <summary>
 /// Headless transcript projection, daemon-side prompt queue draining, and /goal tracking on <see cref="SessionRuntime"/>.
 /// </summary>
+[Collection(nameof(ChatToolsTests))]
 public sealed class SessionTranscriptTests
 {
     /// <summary>
@@ -115,6 +116,94 @@ public sealed class SessionTranscriptTests
         var drained = await sentPrompts.Task.WaitAsync(TimeSpan.FromSeconds(5));
         Assert.Equal("second prompt edited", drained);
         Assert.Empty(runtime.GetQueuedPrompts());
+    }
+
+    /// <summary>
+    /// <c>SendUserFile</c> and Nomad <c>send_file</c> calls project sent-file notices both live and when reloaded from history without duplicates.
+    /// </summary>
+    [Fact]
+    public void SendUserFile_and_send_file_appear_live_and_when_loaded_from_history()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), "nomad-sent-test-" + Guid.NewGuid().ToString("N")[..8]);
+        Directory.CreateDirectory(tempDir);
+        var previousKeptRoot = AgentTools.KeptRoot;
+        AgentTools.KeptRoot = Path.Combine(tempDir, "agent-files");
+        try
+        {
+            var imgPath = Path.Combine(tempDir, "preview.png");
+            File.WriteAllBytes(imgPath, [0x89, 0x50, 0x4E, 0x47]);
+
+            using var sendUserDoc = JsonDocument.Parse($$"""{"files":["preview.png"],"caption":"Screenshot"}""");
+
+            // 1. Live SendUserFile (Claude Code) resolves relative path against working directory.
+            var live = new SessionTranscript();
+            live.Apply(new SessionStartedEvent("sess-sent-1", "opus", tempDir, "default", [], "1.0"));
+            live.Apply(new ToolCallEvent("tc-1", "SendUserFile", sendUserDoc.RootElement.Clone(), null));
+            live.Apply(new ToolResultEvent("tc-1", false, "Sent", default, null));
+
+            var livePage = live.GetPage(null, 20, "idle", 0);
+            var sentEntry = Assert.Single(livePage.Entries, e => e.Files is not null);
+            Assert.Equal("Screenshot", sentEntry.Files!.Caption);
+            var fileInfo = Assert.Single(sentEntry.Files.Files);
+            Assert.Equal("preview.png", fileInfo.Name);
+            Assert.True(fileInfo.Image);
+            Assert.True(live.TryGetSentFilePath(sentEntry.Index, 0, livePage.Generation, "preview.png", out var resolved));
+            Assert.Equal(Path.GetFullPath(imgPath), resolved);
+
+            // 2. History SendUserFile recovers the same sent file entry on reload.
+            var fromHistory = new SessionTranscript();
+            fromHistory.LoadHistory(new SessionHistory
+            {
+                SessionId = "sess-sent-1",
+                WorkingDirectory = tempDir,
+                Model = "opus",
+                Items =
+                [
+                    new HistoryToolCall("tc-1", "SendUserFile", sendUserDoc.RootElement.Clone()),
+                    new HistoryToolResult("tc-1", false, "Sent", default),
+                ],
+            });
+
+            var histPage = fromHistory.GetPage(null, 20, "idle", 0);
+            var histSent = Assert.Single(histPage.Entries, e => e.Files is not null);
+            Assert.True(fromHistory.TryGetSentFilePath(histSent.Index, 0, histPage.Generation, "preview.png", out var histResolved));
+            Assert.Equal(Path.GetFullPath(imgPath), histResolved);
+
+            // 3. Live RecordSentFile + empty Antigravity ToolResultEvent does not duplicate and records SentFileIndex.
+            var agySessionId = "sess-agy-sent-" + Guid.NewGuid().ToString("N")[..8];
+            using var sendFileDoc = JsonDocument.Parse("""{"path":"preview.png","caption":"Live shot"}""");
+            var agy = new SessionTranscript();
+            agy.Apply(new SessionStartedEvent(agySessionId, "gemini", tempDir, "default", [], "1.0"));
+            agy.Apply(new ToolCallEvent("tc-agy-1", "mcp_nomad_chats_send_file", sendFileDoc.RootElement.Clone(), null));
+            agy.RecordSentFile(imgPath, "Live shot");
+            agy.Apply(new ToolResultEvent("tc-agy-1", false, "", default, null));
+
+            var agyPage = agy.GetPage(null, 20, "idle", 0);
+            Assert.Single(agyPage.Entries, e => e.Files is not null);
+
+            // Reloading Antigravity history (no result text) recovers the file via SentFileIndex.
+            var agyReloaded = new SessionTranscript();
+            agyReloaded.LoadHistory(new SessionHistory
+            {
+                SessionId = agySessionId,
+                WorkingDirectory = tempDir,
+                Model = "gemini",
+                Items =
+                [
+                    new HistoryToolCall("tc-agy-1", "mcp_nomad_chats_send_file", sendFileDoc.RootElement.Clone()),
+                    new HistoryToolResult("tc-agy-1", false, "", default),
+                ],
+            });
+            var agyReloadedPage = agyReloaded.GetPage(null, 20, "idle", 0);
+            var agyReloadedSent = Assert.Single(agyReloadedPage.Entries, e => e.Files is not null);
+            Assert.True(agyReloaded.TryGetSentFilePath(agyReloadedSent.Index, 0, agyReloadedPage.Generation, "preview.png", out var agyResolved));
+            Assert.Equal(Path.GetFullPath(imgPath), agyResolved);
+        }
+        finally
+        {
+            AgentTools.KeptRoot = previousKeptRoot;
+            Directory.Delete(tempDir, recursive: true);
+        }
     }
 
     /// <summary>
