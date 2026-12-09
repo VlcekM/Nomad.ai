@@ -6,8 +6,8 @@ using Nomad.Hub.Contracts;
 namespace Nomad.Mobile.ViewModels;
 
 /// <summary>
-/// The chats screen: every PC's open chats, grouped by PC. Chats waiting on the user come first, then working ones, then the rest
-/// by last activity. The board updates live; pulling down fetches it whole again.
+/// The chats screen: every PC's chats in one flat list, ordered by latest activity first. The board updates live; pulling down
+/// fetches it whole again.
 /// </summary>
 public sealed partial class ChatsViewModel(MainViewModel main) : ObservableObject
 {
@@ -16,10 +16,10 @@ public sealed partial class ChatsViewModel(MainViewModel main) : ObservableObjec
     // The newest sequence seen for each PC, including PCs that have left: an older snapshot never brings one back.
     private readonly Dictionary<Guid, long> _seen = [];
 
-    public ObservableCollection<PcGroupViewModel> Groups { get; } = [];
-
-    /// <summary>Flattened headers and chat rows for the virtualized chats list.</summary>
-    public ObservableCollection<object> Rows { get; } = [];
+    /// <summary>
+    /// Flat list of chats across all PCs, ordered by latest activity first.
+    /// </summary>
+    public ObservableCollection<ChatRowViewModel> Rows { get; } = [];
 
     /// <summary>The board changed (Settings lists the PCs).</summary>
     public event Action? BoardChanged;
@@ -126,7 +126,6 @@ public sealed partial class ChatsViewModel(MainViewModel main) : ObservableObjec
     {
         _seen.Clear();
         _devices.Clear();
-        Groups.Clear();
         Rows.Clear();
         Status = "Connecting to the hub…";
     }
@@ -141,58 +140,44 @@ public sealed partial class ChatsViewModel(MainViewModel main) : ObservableObjec
     [RelayCommand]
     private void NewChat() => main.OpenNewChat();
 
-    /// <summary>A chat's row, when it is on the board (under Alive or Idle).</summary>
+    /// <summary>
+    /// A chat's row, when it is on the board.
+    /// </summary>
     public ChatRowViewModel? Find(Guid device, string backend, string sessionId) =>
-        Groups.FirstOrDefault(g => g.DeviceId == device) is { } group
-            ? group.Chats.Concat(group.Idle).FirstOrDefault(c => c.Backend == backend && c.SessionId == sessionId)
-            : null;
+        Rows.FirstOrDefault(c => c.DeviceId == device && c.Backend == backend && c.SessionId == sessionId);
 
-    /// <summary>The order chats show in: waiting on you, then working, then the rest, newest activity first within each.</summary>
-    public static int Rank(string state) => state switch
-    {
-        "waiting" => 0,
-        "working" => 1,
-        _ => 2,
-    };
+    /// <summary>
+    /// The chats open on a PC (alive or stopped, excluding closed ones).
+    /// </summary>
+    public IEnumerable<ChatRowViewModel> OpenRows(Guid device) =>
+        Rows.Where(c => c.DeviceId == device && c.State != "closed");
 
     private void Rebuild()
     {
-        // PCs by name. Nothing moves as chats work or wait (a moving row takes the tap meant for another); rows and groups are
-        // kept and updated, not rebuilt.
         var ordered = _devices.Values
-            .OrderBy(d => d.DeviceName, StringComparer.CurrentCultureIgnoreCase)
+            .SelectMany(d => d.Chats.Select(c => (Device: d, Chat: c)))
+            .OrderByDescending(x => x.Chat.LastActivityUtc)
+            .ThenBy(x => x.Device.DeviceName, StringComparer.CurrentCultureIgnoreCase)
+            .ThenBy(x => x.Chat.Backend, StringComparer.Ordinal)
+            .ThenBy(x => x.Chat.SessionId, StringComparer.Ordinal)
             .ToList();
-        Sync(Groups, ordered, g => g.DeviceId, d => d.DeviceId, d => new PcGroupViewModel(d.DeviceId), (g, d) => g.Update(d));
-        List<object> flat = [];
-        foreach (var group in Groups)
-        {
-            flat.Add(group.HeaderRow);
-            if (group.ShowsAliveHeading)
-            {
-                flat.Add(group.AliveHeadingRow);
-            }
 
-            foreach (var chat in group.Chats)
-            {
-                flat.Add(chat);
-            }
+        Sync(
+            Rows,
+            ordered,
+            r => (r.DeviceId, r.Backend, r.SessionId),
+            x => (x.Device.DeviceId, x.Chat.Backend, x.Chat.SessionId),
+            x => new ChatRowViewModel(x.Device.DeviceId, x.Chat.Backend, x.Chat.SessionId),
+            (r, x) => r.Update(x.Device.DeviceName, x.Chat));
 
-            if (group.HasIdle)
-            {
-                flat.Add(group.IdleHeadingRow);
-                foreach (var chat in group.Idle)
-                {
-                    flat.Add(chat);
-                }
-            }
-        }
-
-        Sync(Rows, flat, static r => r, static r => r, static r => r, static (_, _) => { });
         Status = _devices.Count == 0
             ? main.IsConnected
                 ? "No chats are shared right now. On a PC, open Nomad's Settings › Hub and turn on Stream live sessions; its open chats show here."
                 : "Connecting to the hub…"
-            : null;
+            : Rows.Count == 0
+                ? "No chats yet. Tap + to start one."
+                : null;
+
         BoardChanged?.Invoke();
     }
 
@@ -241,119 +226,6 @@ public sealed partial class ChatsViewModel(MainViewModel main) : ObservableObjec
             update(item, source[i]);
         }
     }
-}
-
-/// <summary>A PC and its open chats, in the order they show.</summary>
-public sealed partial class PcGroupViewModel : ObservableObject
-{
-    public PcGroupViewModel(Guid deviceId)
-    {
-        DeviceId = deviceId;
-        HeaderRow = new PcHeaderRow(this);
-        AliveHeadingRow = new AliveHeadingRow(this);
-        IdleHeadingRow = new IdleHeadingRow(this);
-    }
-
-    public Guid DeviceId { get; }
-
-    public PcHeaderRow HeaderRow { get; }
-
-    public AliveHeadingRow AliveHeadingRow { get; }
-
-    public IdleHeadingRow IdleHeadingRow { get; }
-
-    // Where each chat first appeared: its place for good, so the list never reorders under a finger. New chats go last.
-    private readonly Dictionary<(string Backend, string SessionId), int> _place = [];
-
-    [ObservableProperty]
-    public partial string Name { get; set; } = "";
-
-    [ObservableProperty]
-    public partial string Summary { get; set; } = "";
-
-    public ObservableCollection<ChatRowViewModel> Chats { get; } = [];
-
-    /// <summary>
-    /// The PC's Idle list: chats open there without a process, then those not open (the PC sends them pinned first, then by time).
-    /// </summary>
-    public ObservableCollection<ChatRowViewModel> Idle { get; } = [];
-
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(ShowsAliveHeading))]
-    public partial bool HasIdle { get; set; }
-
-    /// <summary>
-    /// How many chats run on the PC (its Alive list).
-    /// </summary>
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(ShowsAliveHeading))]
-    public partial int AliveCount { get; set; }
-
-    /// <summary>
-    /// The open chats are headed Alive when Idle ones follow them; alone they need no heading.
-    /// </summary>
-    public bool ShowsAliveHeading => HasIdle && AliveCount > 0;
-
-    /// <summary>
-    /// The chats open on the PC, with a process (Alive) or not (the first of Idle).
-    /// </summary>
-    public IEnumerable<ChatRowViewModel> OpenRows => Chats.Concat(Idle.Where(c => c.State != "closed"));
-
-    /// <summary>
-    /// The desktop's Alive: the chat's process runs (a stopped chat, open there but without one, is Idle).
-    /// </summary>
-    private static bool IsAlive(BoardChat chat) => chat.State is not ("stopped" or "closed");
-
-    public void Update(BoardDevice device)
-    {
-        Name = device.DeviceName;
-        var open = device.Chats.Where(c => c.State != "closed").ToList();
-        var alive = open.Where(IsAlive).ToList();
-        var waiting = open.Count(c => c.State == "waiting");
-        Summary = waiting > 0 ? $"{waiting} waiting on you" : open.Count switch
-        {
-            0 => "No open chats",
-            1 => "1 open chat",
-            var n => $"{n} open chats",
-        };
-        // The first time a PC is seen its chats come in board order (waiting, working, newest); after that each keeps its place.
-        foreach (var chat in alive.OrderBy(c => ChatsViewModel.Rank(c.State)).ThenByDescending(c => c.LastActivityUtc))
-        {
-            _place.TryAdd((chat.Backend, chat.SessionId), _place.Count);
-        }
-
-        var ordered = alive.OrderBy(c => _place[(c.Backend, c.SessionId)]).ToList();
-        ChatsViewModel.Sync(Chats, ordered, r => (r.Backend, r.SessionId), c => (c.Backend, c.SessionId), c => new ChatRowViewModel(device.DeviceId, c.Backend, c.SessionId),
-            (r, c) => r.Update(device.DeviceName, c));
-        // Idle, as on the desktop: chats open there whose process has ended (newest first), then those not open at all.
-        List<BoardChat> closed =
-        [
-            .. open.Where(c => !IsAlive(c)).OrderByDescending(c => c.LastActivityUtc),
-            .. device.Chats.Where(c => c.State == "closed"),
-        ];
-        ChatsViewModel.Sync(Idle, closed, r => (r.Backend, r.SessionId), c => (c.Backend, c.SessionId), c => new ChatRowViewModel(device.DeviceId, c.Backend, c.SessionId),
-            (r, c) => r.Update(device.DeviceName, c));
-        AliveCount = Chats.Count;
-        HasIdle = Idle.Count > 0;
-    }
-}
-
-/// <summary>A PC heading row in the flattened chats list.</summary>
-public sealed class PcHeaderRow(PcGroupViewModel group)
-{
-    public PcGroupViewModel Group { get; } = group;
-}
-
-/// <summary>An "Alive" section heading row in the flattened chats list.</summary>
-public sealed class AliveHeadingRow(PcGroupViewModel group)
-{
-    public PcGroupViewModel Group { get; } = group;
-}
-
-/// <summary>An "Idle" section heading row in the flattened chats list.</summary>
-public sealed class IdleHeadingRow(PcGroupViewModel group)
-{
-    public PcGroupViewModel Group { get; } = group;
 }
 
 /// <summary>One chat on the board.</summary>

@@ -27,7 +27,7 @@ public sealed class ViewModelTests
 
     private static async Task<ChatViewModel> OpenAsync(MainViewModel main, string sessionId)
     {
-        var row = main.Chats.Groups.SelectMany(g => g.Chats).Single(c => c.SessionId == sessionId);
+        var row = main.Chats.Rows.Single(c => c.SessionId == sessionId);
         main.OpenChatRow(row);
         var chat = Assert.IsType<ChatViewModel>(main.Page);
         await chat.AttachAsync();
@@ -35,78 +35,58 @@ public sealed class ViewModelTests
     }
 
     [Fact]
-    public async Task Chats_wait_first_then_working_then_newest()
+    public async Task Chats_order_by_latest_activity_across_PCs()
     {
         var (main, _, _) = await SignedInAsync();
 
         Assert.True(main.IsConnected);
         Assert.Null(main.Chats.Status);
-        // PCs by name; within one, at first sight: waiting, working, then by last activity.
-        Assert.Equal(["Desk PC", "Laptop"], main.Chats.Groups.Select(g => g.Name));
-        Assert.Equal(["d3", "d2", "d1"], main.Chats.Groups[0].Chats.Select(c => c.SessionId));
-        Assert.Equal("1 waiting on you", main.Chats.Groups[0].Summary);
-        var waiting = main.Chats.Groups[0].Chats[0];
+        // Flat list across all PCs, newest activity at the top.
+        Assert.Equal(["d1", "d2", "d3", "l1", "d4", "d5", "d6"], main.Chats.Rows.Select(c => c.SessionId));
+        var waiting = main.Chats.Rows.Single(c => c.SessionId == "d3");
         Assert.Equal("Waiting: allow Bash", waiting.StateText);
         Assert.Equal("notes", waiting.Folder);
-        Assert.Equal("Nomad.ai", main.Chats.Groups[0].Chats[1].Folder); // A Windows path, read on a phone.
+        Assert.Equal("Nomad.ai", main.Chats.Rows.Single(c => c.SessionId == "d2").Folder); // A Windows path, read on a phone.
     }
 
     [Fact]
-    public async Task The_PCs_idle_list_shows_under_its_open_chats_and_opens_there_when_tapped()
+    public async Task Closed_chats_show_in_activity_order_and_open_when_tapped()
     {
         var (main, hub, _) = await SignedInAsync();
-        var desk = main.Chats.Groups.Single(g => g.Name == "Desk PC");
 
-        // As on the desktop, Idle holds the chats without a process: one open on the PC whose process ended, then those not open
-        // there, in the PC's order. Alive is headed only because Idle follows it.
-        Assert.Equal(["d3", "d2", "d1"], desk.Chats.Select(c => c.SessionId));
-        Assert.Equal(["d4", "d5", "d6"], desk.Idle.Select(c => c.SessionId));
-        Assert.True(desk.HasIdle);
-        Assert.Equal(3, desk.AliveCount);
-        Assert.True(desk.ShowsAliveHeading);
-        Assert.Equal("Stopped", desk.Idle[0].StateText);
-        Assert.Equal("Not open", desk.Idle[1].StateText);
-        Assert.Equal("yesterday", desk.Idle[1].LastLine); // When it was last used, as the desktop's Idle list says.
-        var laptop = main.Chats.Groups.Single(g => g.Name == "Laptop");
-        Assert.False(laptop.HasIdle);
-        Assert.False(laptop.ShowsAliveHeading);
+        var stopped = main.Chats.Rows.Single(c => c.SessionId == "d4");
+        var closed = main.Chats.Rows.Single(c => c.SessionId == "d5");
+        Assert.Equal("Stopped", stopped.StateText);
+        Assert.Equal("Not open", closed.StateText);
+        Assert.Equal("yesterday", closed.LastLine); // When it was last used, as the desktop's Idle list says.
 
         // Tapped, it opens as any chat does: its history is asked of the PC, which opens it there.
-        var row = desk.Idle[1];
-        main.OpenChatRow(row);
+        main.OpenChatRow(closed);
         var chat = Assert.IsType<ChatViewModel>(main.Page);
         await chat.AttachAsync();
         Assert.Contains("History d5 newest", hub.Calls);
 
-        // Open on the PC but with no process until its next prompt, it stays Idle there, and so here; running, it moves up to Alive.
-        hub.RaiseBoard(new BoardDevice(Samples.Desk, "Desk PC",
-            [Samples.Chat("d1", "Fix the parser bug", "idle", 2), Samples.Chat("d5", "Plan the phone app", "stopped", 1500),
-             Samples.Chat("d6", "Tidy the docs", "closed", 3000, last: "")], 30));
-        Assert.Equal(["d1"], desk.Chats.Select(c => c.SessionId));
-        Assert.Equal(["d5", "d6"], desk.Idle.Select(c => c.SessionId));
+        // When a chat gets newer activity, it moves to the top.
         hub.RaiseBoard(new BoardDevice(Samples.Desk, "Desk PC",
             [Samples.Chat("d1", "Fix the parser bug", "idle", 2), Samples.Chat("d5", "Plan the phone app", "working", 0),
              Samples.Chat("d6", "Tidy the docs", "closed", 3000, last: "")], 31));
-        Assert.Equal(["d1", "d5"], desk.Chats.Select(c => c.SessionId));
-        Assert.Equal(["d6"], desk.Idle.Select(c => c.SessionId));
+        Assert.Equal(["d5", "d1", "l1", "d6"], main.Chats.Rows.Select(c => c.SessionId));
     }
 
     [Fact]
-    public async Task Chats_keep_their_place_as_they_work_and_new_ones_go_last()
+    public async Task Newer_activity_moves_a_chat_to_the_top()
     {
         var (main, hub, _) = await SignedInAsync();
-        var desk = main.Chats.Groups[0];
-        var before = desk.Chats.Select(c => c.SessionId).ToList();
 
-        // The last chat starts working and the rest go idle: nothing moves under the finger.
-        hub.RaiseBoard(new BoardDevice(Samples.Desk, "Desk PC",
-            [.. before.Select((id, n) => Samples.Chat(id, "Chat " + id, n == before.Count - 1 ? "working" : "idle", n))], 20));
-        Assert.Equal(before, desk.Chats.Select(c => c.SessionId));
+        // A chat with newer activity moves to the top of the list.
+        hub.RaiseBoard(new BoardDevice(Samples.Laptop, "Laptop",
+            [Samples.Chat("l1", "Write the release notes", "working", 0)], 20));
+        Assert.Equal("l1", main.Chats.Rows[0].SessionId);
 
-        // A new chat goes at the end, though it is the newest and waiting.
+        // A brand-new chat with the latest activity also goes to the top.
         hub.RaiseBoard(new BoardDevice(Samples.Desk, "Desk PC",
-            [Samples.Chat("d9", "New", "waiting", 0, waiting: "a question"), .. before.Select((id, n) => Samples.Chat(id, "Chat " + id, "idle", n + 1))], 21));
-        Assert.Equal([.. before, "d9"], desk.Chats.Select(c => c.SessionId));
+            [Samples.Chat("d9", "New", "waiting", 0, waiting: "a question"), Samples.Chat("d1", "Fix the parser bug", "idle", 5)], 21));
+        Assert.Equal("d9", main.Chats.Rows[0].SessionId);
     }
 
     [Fact]
@@ -245,25 +225,26 @@ public sealed class ViewModelTests
         var (main, hub, _) = await SignedInAsync();
 
         hub.RaiseBoard(new BoardDevice(Samples.Laptop, "Laptop", [], 30, Online: true));
-        Assert.Equal("No open chats", main.Chats.Groups.Single(g => g.Name == "Laptop").Summary);
         Assert.Contains(main.Chats.Devices, d => d.DeviceName == "Laptop"); // A new chat can start there.
+        Assert.DoesNotContain(main.Chats.Rows, r => r.DeviceId == Samples.Laptop);
 
         hub.RaiseBoard(new BoardDevice(Samples.Laptop, "Laptop", [], 31));
-        Assert.DoesNotContain(main.Chats.Groups, g => g.Name == "Laptop");
+        Assert.DoesNotContain(main.Chats.Devices, d => d.DeviceName == "Laptop");
     }
 
     [Fact]
     public async Task Connecting_to_another_hub_drops_the_old_hubs_PCs()
     {
         var (main, hub, _) = await SignedInAsync();
-        Assert.Equal(2, main.Chats.Groups.Count);
+        Assert.Equal(2, main.Chats.Devices.Count);
 
         // The new hub has seen fewer changes, so its sequence numbers are lower: the old PCs must still go.
         hub.Board.Clear();
         hub.Board.Add(new BoardDevice(Guid.NewGuid(), "Test PC", [Samples.Chat("t1", "Test chat", "idle", 1)], 2, Online: true));
         await main.EnrollAsync(new Uri("http://10.0.2.2:8096/"), "token", "Test phone");
 
-        Assert.Equal(["Test PC"], main.Chats.Groups.Select(g => g.Name));
+        Assert.Equal(["Test PC"], main.Chats.Devices.Select(d => d.DeviceName));
+        Assert.Equal(["t1"], main.Chats.Rows.Select(r => r.SessionId));
     }
 
     [Fact]
@@ -312,22 +293,20 @@ public sealed class ViewModelTests
     public async Task Board_keeps_the_newest_update_and_drops_a_PC_that_left()
     {
         var (main, hub, _) = await SignedInAsync();
-        var desk = main.Chats.Groups[0];
-        var row = desk.Chats.Single(c => c.SessionId == "d1");
+        var row = main.Chats.Rows.Single(c => c.SessionId == "d1");
 
         hub.RaiseBoard(new BoardDevice(Samples.Desk, "Desk PC", [Samples.Chat("d1", "Fix the parser bug", "waiting", 0, waiting: "a question")], 8));
-        Assert.Same(desk, main.Chats.Groups[0]); // Kept and updated, not rebuilt.
-        Assert.Same(row, desk.Chats.Single());
+        Assert.Same(row, main.Chats.Rows.Single(c => c.DeviceId == Samples.Desk)); // Kept and updated, not rebuilt.
         Assert.True(row.IsWaiting);
 
         hub.RaiseBoard(new BoardDevice(Samples.Desk, "Desk PC", [Samples.Chat("d9", "Stale", "idle", 0)], 5)); // Older: ignored.
-        Assert.Equal("d1", desk.Chats.Single().SessionId);
+        Assert.Equal("d1", main.Chats.Rows.Single(c => c.DeviceId == Samples.Desk).SessionId);
 
         hub.RaiseBoard(new BoardDevice(Samples.Laptop, "Laptop", [], 9));
-        Assert.Equal(["Desk PC"], main.Chats.Groups.Select(g => g.Name));
+        Assert.Equal(["Desk PC"], main.Chats.Devices.Select(d => d.DeviceName));
 
         hub.RaiseBoard(new BoardDevice(Samples.Desk, "Desk PC", [], 10));
-        Assert.Empty(main.Chats.Groups);
+        Assert.Empty(main.Chats.Rows);
         Assert.Contains("Stream live sessions", main.Chats.Status);
     }
 
@@ -453,11 +432,11 @@ public sealed class ViewModelTests
         hub.Board.Add(new BoardDevice(Samples.Desk, "Desk PC", [Samples.Chat("d1", "After the restart", "idle", 0)], 1));
         hub.SetConnected(true);
         await Task.Yield();
-        Assert.Equal(["Desk PC"], main.Chats.Groups.Select(g => g.Name));
-        Assert.Equal("After the restart", main.Chats.Groups[0].Chats.Single().Title);
+        Assert.Equal(["Desk PC"], main.Chats.Devices.Select(d => d.DeviceName));
+        Assert.Equal("After the restart", main.Chats.Rows.Single().Title);
 
         hub.RaiseBoard(new BoardDevice(Samples.Desk, "Desk PC", [Samples.Chat("d2", "New since", "working", 0)], 2));
-        Assert.Equal("New since", main.Chats.Groups[0].Chats.Single().Title);
+        Assert.Equal("New since", main.Chats.Rows.Single().Title);
     }
 
     [Fact]
@@ -644,8 +623,8 @@ public sealed class ViewModelTests
         hub.RaiseBoard(new BoardDevice(Samples.Desk, "Desk PC", [Samples.Chat("d1", "Fix the parser bug", "working", 0)], 21));
         await main.Chats.RefreshAsync(); // hub.Board still holds the sequence 3 and 7 entries.
 
-        Assert.Equal(["Desk PC"], main.Chats.Groups.Select(g => g.Name));
-        Assert.Equal("working", Assert.Single(main.Chats.Groups[0].Chats).State);
+        Assert.Equal(["Desk PC"], main.Chats.Devices.Select(d => d.DeviceName));
+        Assert.Equal("working", Assert.Single(main.Chats.Rows).State);
     }
 
     [Fact]
@@ -707,7 +686,7 @@ public sealed class ViewModelTests
         Assert.Equal("abc123", hub.EnrolledToken);
         var saved = Enrollment.Load(store)!;
         Assert.Equal((hub.EnrolledId, "Test phone", "secret-abc123"), (saved.DeviceId, saved.DeviceName, saved.Secret));
-        Assert.Equal(2, main.Chats.Groups.Count);
+        Assert.Equal(2, main.Chats.Devices.Count);
     }
 
     [Fact]
@@ -743,7 +722,7 @@ public sealed class ViewModelTests
         Assert.Equal([id], hub.Revoked);
         Assert.Null(Enrollment.Load(store));
         Assert.IsType<ConnectViewModel>(main.Page);
-        Assert.Empty(main.Chats.Groups);
+        Assert.Empty(main.Chats.Rows);
     }
 
     [Fact]

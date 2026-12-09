@@ -121,7 +121,8 @@ public sealed class ScreenTests
         var window = Show(main.Chats, main, theme);
 
         Find<TextBlock>(window, t => t.Text == "Update the README");
-        Find<TextBlock>(window, t => t.Text == "Laptop");
+        Find<TextBlock>(window, t => t.Text == "Write the release notes");
+        Assert.Empty(window.GetVisualDescendants().OfType<Nomad.App.Controls.AgentLogo>());
         Save(window, "2-chats", theme);
     }
 
@@ -146,7 +147,7 @@ public sealed class ScreenTests
         var theme = Theme(themeName);
         var (main, hub) = await SignedInAsync();
         hub.Pages["d1"] = Samples.Page();
-        main.OpenChatRow(main.Chats.Groups.SelectMany(g => g.Chats).Single(c => c.SessionId == "d1"));
+        main.OpenChatRow(main.Chats.Rows.Single(c => c.SessionId == "d1"));
         var chat = (ChatViewModel)main.Page;
         await chat.AttachAsync();
         var window = Show(chat, main, theme);
@@ -165,7 +166,7 @@ public sealed class ScreenTests
         var theme = Theme(themeName);
         var (main, hub) = await SignedInAsync();
         hub.Pages["d1"] = Samples.Page();
-        main.OpenChatRow(main.Chats.Groups.SelectMany(g => g.Chats).Single(c => c.SessionId == "d1"));
+        main.OpenChatRow(main.Chats.Rows.Single(c => c.SessionId == "d1"));
         var chat = (ChatViewModel)main.Page;
         await chat.AttachAsync();
         var picture = await File.ReadAllBytesAsync(Path.Combine(AppContext.BaseDirectory, "nomad.png"));
@@ -197,7 +198,7 @@ public sealed class ScreenTests
                 new ChatEntry(5, "user", "", From: "Pixel 8", Images: [Convert.ToBase64String(picture)], AttachedFiles: ["notes.txt"]),
             ],
         };
-        main.OpenChatRow(main.Chats.Groups.SelectMany(g => g.Chats).Single(c => c.SessionId == "d1"));
+        main.OpenChatRow(main.Chats.Rows.Single(c => c.SessionId == "d1"));
         var chat = (ChatViewModel)main.Page;
         await chat.AttachAsync();
         var window = Show(chat, main, ThemeVariant.Dark);
@@ -236,7 +237,7 @@ public sealed class ScreenTests
         };
         hub.SentFiles["d1/5/0"] = ("nomad.png", picture);
         hub.SentFiles["d1/5/1"] = ("Quarterly report.pdf", [1, 2, 3]);
-        main.OpenChatRow(main.Chats.Groups.SelectMany(g => g.Chats).Single(c => c.SessionId == "d1"));
+        main.OpenChatRow(main.Chats.Rows.Single(c => c.SessionId == "d1"));
         var chat = (ChatViewModel)main.Page;
         await chat.AttachAsync();
         await Task.Delay(300); // The picture is read off the UI thread.
@@ -260,7 +261,7 @@ public sealed class ScreenTests
         var theme = Theme(themeName);
         var (main, hub) = await SignedInAsync();
         hub.Pages["d1"] = Samples.Page();
-        main.OpenChatRow(main.Chats.Groups.SelectMany(g => g.Chats).Single(c => c.SessionId == "d1"));
+        main.OpenChatRow(main.Chats.Rows.Single(c => c.SessionId == "d1"));
         var chat = (ChatViewModel)main.Page;
         await chat.AttachAsync();
         chat.Draft = "Go ahead and fix it.";
@@ -284,7 +285,7 @@ public sealed class ScreenTests
         var theme = Theme(themeName);
         var (main, hub) = await SignedInAsync();
         hub.Pages["d1"] = Samples.Page() with { Entries = [.. Samples.Page().Entries, new ChatEntry(5, "thinking", "The test that failed is the quote one, as expected.\nNow the fix.")] };
-        main.OpenChatRow(main.Chats.Groups.SelectMany(g => g.Chats).Single(c => c.SessionId == "d1"));
+        main.OpenChatRow(main.Chats.Rows.Single(c => c.SessionId == "d1"));
         var chat = (ChatViewModel)main.Page;
         await chat.AttachAsync();
         chat.Entries[1].IsOpen = true;
@@ -309,7 +310,7 @@ public sealed class ScreenTests
                 new ChatEntry(6, "error", "API Error: 529 Overloaded. The server is busy; try again in a moment."),
             ],
         };
-        main.OpenChatRow(main.Chats.Groups.SelectMany(g => g.Chats).Single(c => c.SessionId == "d1"));
+        main.OpenChatRow(main.Chats.Rows.Single(c => c.SessionId == "d1"));
         var chat = (ChatViewModel)main.Page;
         await chat.AttachAsync();
         chat.Entries[5].IsOpen = true;
@@ -327,7 +328,7 @@ public sealed class ScreenTests
         var theme = Theme(themeName);
         var (main, hub) = await SignedInAsync();
         hub.Pages["d2"] = Samples.Page(state: "working");
-        main.OpenChatRow(main.Chats.Groups.SelectMany(g => g.Chats).Single(c => c.SessionId == "d2"));
+        main.OpenChatRow(main.Chats.Rows.Single(c => c.SessionId == "d2"));
         var chat = (ChatViewModel)main.Page;
         await chat.AttachAsync();
         hub.RaiseRelay("claude-code", "d2", 0,
@@ -348,7 +349,7 @@ public sealed class ScreenTests
         var theme = Theme(themeName);
         var (main, hub) = await SignedInAsync();
         hub.Pages["d3"] = Samples.Page(withCard: true);
-        main.OpenChatRow(main.Chats.Groups.SelectMany(g => g.Chats).Single(c => c.SessionId == "d3"));
+        main.OpenChatRow(main.Chats.Rows.Single(c => c.SessionId == "d3"));
         var chat = (ChatViewModel)main.Page;
         await chat.AttachAsync();
         var window = Show(chat, main, theme);
@@ -365,7 +366,7 @@ public sealed class ScreenTests
         var theme = Theme(themeName);
         var (main, hub) = await SignedInAsync();
         hub.Pages["d3"] = Samples.Page(withCard: true, question: true);
-        main.OpenChatRow(main.Chats.Groups.SelectMany(g => g.Chats).Single(c => c.SessionId == "d3"));
+        main.OpenChatRow(main.Chats.Rows.Single(c => c.SessionId == "d3"));
         var chat = (ChatViewModel)main.Page;
         await chat.AttachAsync();
         chat.Card!.Questions[0].Options[0].IsSelected = true;
@@ -382,7 +383,7 @@ public sealed class ScreenTests
         var theme = Theme(themeName);
         var (main, hub) = await SignedInAsync();
         hub.Pages["d3"] = Samples.PageWithLongQuestion();
-        main.OpenChatRow(main.Chats.Groups.SelectMany(g => g.Chats).Single(c => c.SessionId == "d3"));
+        main.OpenChatRow(main.Chats.Rows.Single(c => c.SessionId == "d3"));
         var chat = (ChatViewModel)main.Page;
         await chat.AttachAsync();
         var window = Show(chat, main, theme);
@@ -404,7 +405,7 @@ public sealed class ScreenTests
     {
         var (main, hub) = await SignedInAsync();
         hub.Pages["d3"] = Samples.PageWithLongQuestion();
-        main.OpenChatRow(main.Chats.Groups.SelectMany(g => g.Chats).Single(c => c.SessionId == "d3"));
+        main.OpenChatRow(main.Chats.Rows.Single(c => c.SessionId == "d3"));
         var chat = (ChatViewModel)main.Page;
         await chat.AttachAsync();
         var window = Show(chat, main, ThemeVariant.Dark);
@@ -464,7 +465,7 @@ public sealed class ScreenTests
         var theme = Theme(themeName);
         var (main, hub) = await SignedInAsync();
         hub.Pages["d1"] = Samples.Page();
-        main.OpenChatRow(main.Chats.Groups.SelectMany(g => g.Chats).Single(c => c.SessionId == "d1"));
+        main.OpenChatRow(main.Chats.Rows.Single(c => c.SessionId == "d1"));
         var chat = (ChatViewModel)main.Page;
         await chat.AttachAsync();
         chat.OpenSettingsCommand.Execute(null);

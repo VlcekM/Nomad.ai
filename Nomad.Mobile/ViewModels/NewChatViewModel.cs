@@ -127,7 +127,7 @@ public sealed partial class NewChatViewModel : ObservableObject
 
         IsStarting = true;
         Show("Starting…", problem: false);
-        var before = _main.Chats.Groups.FirstOrDefault(g => g.DeviceId == device)?.OpenRows.Select(c => c.SessionId).ToHashSet() ?? [];
+        var before = _main.Chats.OpenRows(device).Select(c => c.SessionId).ToHashSet();
         var chat = new NewChat(agent.Id, Folder.Selected is { Id.Length: > 0 } folder ? folder.Id : null,
             Model.Selected?.Id, Effort.Selected?.Id, Mode.Selected?.Id, Prompt.Trim());
         chat = _lastStart is { } last && last with { Id = null } == chat ? last : chat with { Id = Guid.NewGuid().ToString("N") };
@@ -174,7 +174,7 @@ public sealed partial class NewChatViewModel : ObservableObject
         {
             var row = sessionId is not null
                 ? _main.Chats.Find(device, backend, sessionId)
-                : _main.Chats.Groups.FirstOrDefault(g => g.DeviceId == device)?.OpenRows.FirstOrDefault(c => c.Backend == backend && !before.Contains(c.SessionId));
+                : _main.Chats.OpenRows(device).FirstOrDefault(c => c.Backend == backend && !before.Contains(c.SessionId));
             if (row is not null)
             {
                 return row;

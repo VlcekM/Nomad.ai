@@ -50,46 +50,22 @@
         <StackPanel Margin="0,0,0,16">
           <TextBlock Text="{Binding Status}" IsVisible="{Binding Status, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
                      Classes="rowhint" Margin="18,16" />
-          <!-- Virtualized flat list of PC headers, Alive/Idle headings and chat rows. -->
+          <!-- Virtualized flat list of chats, ordered by latest activity first. -->
           <ItemsControl x:Name="ChatList" ItemsSource="{Binding Rows}">
             <ItemsControl.ItemsPanel>
               <ItemsPanelTemplate><c:TranscriptPanel /></ItemsPanelTemplate>
             </ItemsControl.ItemsPanel>
-            <ItemsControl.DataTemplates>
-              <DataTemplate DataType="vm:PcHeaderRow">
-                <!-- The PC: its name and how many chats it shares, muted, as the desktop's group headings. -->
-                <Grid ColumnDefinitions="*,Auto" Margin="18,14,18,4">
-                  <TextBlock Classes="section" Text="{Binding Group.Name}" FontWeight="Medium" />
-                  <TextBlock Grid.Column="1" Classes="section" Text="{Binding Group.Summary}" />
-                </Grid>
-              </DataTemplate>
-              <DataTemplate DataType="vm:AliveHeadingRow">
-                <!-- The PC's Alive list, as the desktop's: its open chats, headed once it has Idle ones to set them apart from. -->
-                <StackPanel Orientation="Horizontal" Spacing="6" Margin="18,8,18,2">
-                  <TextBlock Classes="section" Text="Alive" FontWeight="Medium" VerticalAlignment="Center" />
-                  <TextBlock Classes="section" Text="{Binding Group.AliveCount}" VerticalAlignment="Center" />
-                </StackPanel>
-              </DataTemplate>
-              <DataTemplate DataType="vm:IdleHeadingRow">
-                <!-- The PC's Idle list: chats without a process there, as the desktop's. Opening one opens it on the PC, as clicking its row does. -->
-                <StackPanel Orientation="Horizontal" Spacing="6" Margin="18,18,18,2">
-                  <TextBlock Classes="section" Text="Idle" FontWeight="Medium" VerticalAlignment="Center" />
-                  <c:Icon Size="12" Data="{StaticResource IconSleep}" Stroke="{DynamicResource TextMutedBrush}" VerticalAlignment="Center" />
-                </StackPanel>
-              </DataTemplate>
+            <ItemsControl.ItemTemplate>
               <DataTemplate DataType="vm:ChatRowViewModel">
-                <!-- The desktop sidebar's row: the title with the agent's logo after it, the state's mark on the right;
-                     under it the chat's last line, muted (or what it waits for, in the waiting color). -->
+                <!-- The chat title and state mark on the right; under it the folder and last line,
+                     muted (or what it waits for, in the waiting color). -->
                 <Button Theme="{StaticResource PhoneRowButton}" Classes="chatrow" Classes.stopped="{Binding State, Converter={x:Static v:StringIs.Stopped}}"
                         Classes.closed="{Binding State, Converter={x:Static v:StringIs.Closed}}"
                         Margin="6,0"
                         Command="{Binding #Root.((vm:ChatsViewModel)DataContext).OpenCommand}" CommandParameter="{Binding}">
                   <Grid ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto">
-                    <c:TrailPanel VerticalAlignment="Center">
-                      <TextBlock Classes="rowtitle" Text="{Binding Title}" FontSize="{DynamicResource UiFontSizeLarge}"
-                                 TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-                      <c:AgentLogo Size="14" Backend="{Binding Backend}" FillOpacity="0.6" Margin="7,0,0,0" />
-                    </c:TrailPanel>
+                    <TextBlock Classes="rowtitle" Text="{Binding Title}" FontSize="{DynamicResource UiFontSizeLarge}"
+                               TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
                     <c:StatusMark Grid.Column="1" Width="16" Height="16" Margin="12,0,0,0" VerticalAlignment="Center"
                                   Mark="{Binding State, Converter={x:Static v:StateMarkConverter.Instance}}"
                                   WorkingBrush="{DynamicResource AccentBrush}"
@@ -106,7 +82,7 @@
                   </Grid>
                 </Button>
               </DataTemplate>
-            </ItemsControl.DataTemplates>
+            </ItemsControl.ItemTemplate>
           </ItemsControl>
         </StackPanel>
       </ScrollViewer>

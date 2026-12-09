@@ -1291,6 +1291,17 @@ public sealed class DaemonMobileHost : IAsyncDisposable
     #region Chat settings and new chats
 
     /// <summary>
+    /// The primary Claude models offered by Nomad, most capable first; settings.ClaudeModels only holds additional models.
+    /// </summary>
+    private static readonly (string Id, string Name)[] DefaultClaudeModels =
+    [
+        ("claude-fable-5-2", "Fable 5.2"),
+        ("claude-opus-5-5", "Opus 5.5"),
+        ("claude-sonnet-5-5", "Sonnet 5.5"),
+        ("claude-haiku-5-5", "Haiku 5.5"),
+    ];
+
+    /// <summary>
     /// A chat's settings as its menus on the PC show them.
     /// </summary>
     private Task<ChatSettings> SettingsOfAsync(string backend, string id)
@@ -1519,7 +1530,7 @@ public sealed class DaemonMobileHost : IAsyncDisposable
     private static List<ChatChoice> ModelChoices(string backend, string? model, NomadSettings settings)
     {
         var models = new List<ChatChoice>();
-        var seenModels = new HashSet<string>(StringComparer.Ordinal);
+        var seenModels = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         void AddModel(string? id, string? name = null)
         {
@@ -1535,6 +1546,11 @@ public sealed class DaemonMobileHost : IAsyncDisposable
         switch (backend)
         {
             case AgentBackends.ClaudeCode:
+                foreach (var (id, name) in DefaultClaudeModels)
+                {
+                    AddModel(id, name);
+                }
+
                 foreach (var m in settings.ClaudeModels)
                 {
                     AddModel(m.Id, m.Name);

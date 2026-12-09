@@ -3,6 +3,12 @@
 Released with tags `v<version>` by `.github/workflows/release.yml`, which needs a non-empty `## v<version>` section here.
 Newest first: the newest heading is also the version of local builds (`Directory.Build.props`).
 
+## v4.1.0
+
+- Nomad Mobile: the main chat list is now a single flat list ordered by latest activity at the top (no PC grouping) and no longer shows the agent logo on each row.
+- Nomad Mobile / Daemon: starting a new Claude Code chat (or changing its model) from the phone now includes all built-in Claude models, including Fable 5.2.
+- Desktop / Daemon: live daemon sessions, mobile turns, chat titles, and sent file attachments now stay in sync with the open desktop window.
+
 ## v4.0.2
 
 - Desktop: a chat synced from another PC whose folder doesn't exist here (other drive letters or paths, say) now opens instead of failing to read (Antigravity chats failed with "The directory name is invalid"), and a card above the composer offers "Choose folder…": picking this PC's copy of the project moves every chat from that folder there, and tells Nomad Hub so chats synced later land there too.
