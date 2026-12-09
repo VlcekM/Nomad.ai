@@ -149,7 +149,7 @@ public sealed partial class SessionListItemViewModel : ObservableObject
 
     /// <summary>The other PC that runs it now (holds its hub lease), by name; null when none does.</summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsOnOtherPc), nameof(RemoteHostToolTip))]
+    [NotifyPropertyChangedFor(nameof(IsOnOtherPc), nameof(RemoteHostToolTip), nameof(CanManage), nameof(ToolTipText))]
     public partial string? RemoteHost { get; set; }
 
     public bool IsOnOtherPc => RemoteHost is not null;
@@ -157,7 +157,7 @@ public sealed partial class SessionListItemViewModel : ObservableObject
     public string RemoteHostToolTip => $"Running on {RemoteHost}";
 
     /// <summary>Its process is this Nomad's to start, end, archive or delete.</summary>
-    public bool CanManage => !IsPhone && !IsElsewhere;
+    public bool CanManage => !IsPhone && !IsElsewhere && !IsOnOtherPc;
 
     /// <summary>Archived from the sidebar: listed only with "Show archived" on, or when a search finds it.</summary>
     [ObservableProperty]
@@ -290,7 +290,7 @@ public sealed partial class SessionListItemViewModel : ObservableObject
     /// <summary>"Moved to worktree x", on a line of its own, when it works in another checkout than the one it started in.</summary>
     private string MoveText => Nomad.Core.Git.GitInfo.WorktreeMoveNotice(WorkingDirectory, WorkFolder) is { } move ? move + "\n" : "";
 
-    public string ToolTipText =>$"{WorkingDirectory ?? "No folder"}\n{MoveText}{Format.Relative(LastActivityUtc)}" + (IsClaudeCode ? "" : "\n" + BackendName) + (IsElsewhere ? "\nRunning in another Nomad window or a terminal" : "");
+    public string ToolTipText =>$"{WorkingDirectory ?? "No folder"}\n{MoveText}{Format.Relative(LastActivityUtc)}" + (IsClaudeCode ? "" : "\n" + BackendName) + (IsOnOtherPc ? $"\nRunning on {RemoteHost}" : IsElsewhere ? "\nRunning in another Nomad window or a terminal" : "");
 }
 
 /// <summary>A group heading in the sidebar's Alive or Idle list ("Today", a folder, "Archived"): a click folds its rows away.</summary>

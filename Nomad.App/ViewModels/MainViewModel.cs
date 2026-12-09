@@ -428,13 +428,19 @@ public sealed partial class MainViewModel : ObservableObject
         }
     }
 
+    private bool IsRowAlive(SessionListItemViewModel vm) =>
+        (_open.TryGetValue(vm.SessionId, out var live) && live.IsProcessRunning)
+        || vm.IsPhone
+        || vm.IsElsewhere
+        || vm.IsOnOtherPc;
+
     private void ApplyElsewhere()
     {
         var changed = false;
         foreach (var vm in _all)
         {
             var elsewhere = IsRunningElsewhere(vm.SessionId);
-            var alive = (_open.TryGetValue(vm.SessionId, out var live) && live.IsProcessRunning) || vm.IsPhone || elsewhere;
+            var alive = (_open.TryGetValue(vm.SessionId, out var live) && live.IsProcessRunning) || vm.IsPhone || elsewhere || vm.IsOnOtherPc;
             changed |= vm.IsElsewhere != elsewhere || vm.IsAlive != alive;
             vm.IsElsewhere = elsewhere;
             vm.IsAlive = alive;
@@ -462,7 +468,7 @@ public sealed partial class MainViewModel : ObservableObject
         if (_all.FirstOrDefault(s => s.SessionId == id) is { } vm)
         {
             vm.IsPhone = false;
-            vm.IsAlive = session.IsProcessRunning;
+            vm.IsAlive = IsRowAlive(vm);
             ApplyFilter();
         }
     }
@@ -2038,7 +2044,7 @@ public sealed partial class MainViewModel : ObservableObject
             vm.IsPhone = IsPhone(s.SessionId);
             vm.IsElsewhere = IsRunningElsewhere(s.SessionId);
             vm.RemoteHost = RemoteHostOf(s.SessionId);
-            vm.IsAlive = live?.IsProcessRunning == true || vm.IsPhone || vm.IsElsewhere;
+            vm.IsAlive = live?.IsProcessRunning == true || vm.IsPhone || vm.IsElsewhere || vm.IsOnOtherPc;
             if (live is not null)
             {
                 // A row made anew for an open session takes its mark from it.
@@ -3053,7 +3059,7 @@ public sealed partial class MainViewModel : ObservableObject
         vm.HasRunningSubagents = session.HasRunningSubagents;
         vm.HasRunningWorkflows = session.HasRunningWorkflows;
         vm.IsAwaiting = session.IsAwaitingBackground;
-        vm.IsAlive = session.IsProcessRunning;
+        vm.IsAlive = IsRowAlive(vm);
         vm.IsSelected = ReferenceEquals(session, Current);
         MoveToTop(vm);
         if (vm.WorkingDirectory is not null && (HasGitBranch(vm.GitBranch) || vm.PullRequestUrl is not null || vm.IssueUrl is not null))
@@ -3179,11 +3185,15 @@ public sealed partial class MainViewModel : ObservableObject
     public void OnAliveChanged(SessionViewModel session)
     {
         HubAliveChanged(session);
-        if (session.SessionId is { } id && _all.FirstOrDefault(s => s.SessionId == id) is { } vm && vm.IsAlive != (session.IsProcessRunning || IsRunningElsewhere(id)))
+        if (session.SessionId is { } id && _all.FirstOrDefault(s => s.SessionId == id) is { } vm)
         {
-            vm.IsAlive = session.IsProcessRunning || IsRunningElsewhere(id);
             vm.IsElsewhere = IsRunningElsewhere(id);
-            ApplyFilter();
+            var alive = IsRowAlive(vm);
+            if (vm.IsAlive != alive)
+            {
+                vm.IsAlive = alive;
+                ApplyFilter();
+            }
         }
     }
 
@@ -3482,6 +3492,16 @@ public sealed partial class MainViewModel : ObservableObject
             if (_open.TryGetValue(row.SessionId, out var session)) MoveOpenSession(session, row, folder);
         }
 
+        // An open session whose sidebar row was already mapped (e.g. by hub sync) still needs its own Folder updated.
+        foreach (var (id, session) in _open)
+        {
+            if (SameFolder(session.Folder, key) && _all.FirstOrDefault(s => s.SessionId == id) is { } row)
+            {
+                Settings.MovedSessionFolders[id] = folder;
+                MoveOpenSession(session, row, folder);
+            }
+        }
+
         SaveSettings();
         RememberFolder(folder);
         ApplyFilter();
@@ -3490,13 +3510,14 @@ public sealed partial class MainViewModel : ObservableObject
 
     /// <summary>
     /// An open chat in a folder that was missing goes to <paramref name="folder"/>, and its history is read again if it couldn't be.
+    /// Relay viewers update their local folder too so the missing-folder banner clears if the stream ends.
     /// </summary>
     private static void MoveOpenSession(SessionViewModel session, SessionListItemViewModel row, string folder)
     {
-        if (session.IsProcessRunning) return;
+        if (session.IsProcessRunning && !session.IsRelayViewer) return;
 
         session.Folder = folder;
-        if (!session.HistoryFailed) return;
+        if (session.IsProcessRunning || !session.HistoryFailed) return;
 
         session.Items.Clear();
         session.IsLoadingHistory = true;

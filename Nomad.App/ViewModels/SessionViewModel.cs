@@ -381,8 +381,9 @@ public sealed partial class SessionViewModel : ObservableObject
 
     /// <summary>
     /// A stored chat whose folder isn't on this PC (one from another PC with other paths): the composer offers to choose this PC's.
+    /// Hidden while watching a live session on the PC that runs it, since prompts go there.
     /// </summary>
-    public bool IsFolderMissing => !IsNew && Folder is { Length: > 0 } folder && !Directory.Exists(folder);
+    public bool IsFolderMissing => !IsNew && !IsRelayViewer && Folder is { Length: > 0 } folder && !Directory.Exists(folder);
 
     /// <summary>
     /// The missing folder, as the composer's card names it.
@@ -4071,6 +4072,7 @@ public sealed partial class SessionViewModel : ObservableObject
         if (_backend is RelayBackend oldRelay)
         {
             _backend = null;
+            OnPropertyChanged(nameof(IsFolderMissing));
             DetachRelay();
             await oldRelay.DisposeAsync();
         }
@@ -4613,6 +4615,7 @@ public sealed partial class SessionViewModel : ObservableObject
         {
             var b = _backend;
             _backend = null;
+            OnPropertyChanged(nameof(IsFolderMissing));
             ForgetBridgeProcess();
             DetachRelay();
             await b.DisposeAsync();
@@ -5122,6 +5125,7 @@ public sealed partial class SessionViewModel : ObservableObject
                 }
 
                 _backend = null;
+                OnPropertyChanged(nameof(IsFolderMissing));
                 ForgetBridgeProcess();
                 _activeTimers.Clear();
                 FinishSubagents(includingBackground: true);

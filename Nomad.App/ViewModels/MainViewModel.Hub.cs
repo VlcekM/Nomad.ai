@@ -79,6 +79,13 @@ public sealed partial class MainViewModel
         {
             Settings.MovedSessionFolders[pulled.SessionId] = pulled.Folder;
             SaveSettings();
+            if (_open.TryGetValue(pulled.SessionId, out var openSession)
+                && (!openSession.IsProcessRunning || openSession.IsRelayViewer)
+                && openSession.Folder is { Length: > 0 } currentFolder
+                && !Directory.Exists(currentFolder))
+            {
+                openSession.Folder = pulled.Folder;
+            }
         }
 
         // Antigravity keeps no list Nomad can read: its chats are listed from the settings, so a fetched one is added there.
@@ -111,12 +118,15 @@ public sealed partial class MainViewModel
     /// <summary>Deleted on another PC: deleted here too, unless it is open with unsaved edits or running.</summary>
     public async Task OnHubSessionDeletedAsync(string sessionId)
     {
-        if (_all.FirstOrDefault(s => s.SessionId == sessionId) is not { CanManage: true } item
+        if (_all.FirstOrDefault(s => s.SessionId == sessionId) is not { } item
+            || item.IsPhone
+            || item.IsElsewhere
             || (_open.TryGetValue(sessionId, out var session) && (session.IsTurnRunning || session.Files.EditedFiles.Any())))
         {
             return;
         }
 
+        item.RemoteHost = null;
         await FoldAwayAsync(item);
         await DeleteFoldedAsync(item);
         ApplyFilter();
@@ -162,13 +172,25 @@ public sealed partial class MainViewModel
     /// <summary>The PC that runs a session now, when that's another one (its name); null otherwise.</summary>
     private string? RemoteHostOf(string sessionId) => _remoteHosts.GetValueOrDefault(sessionId);
 
-    /// <summary>The sessions other PCs run changed: their rows show (or drop) the other-PC mark.</summary>
+    /// <summary>The sessions other PCs run changed: their rows show (or drop) the other-PC mark and move into Alive.</summary>
     public void OnHubRemoteHostsChanged(IReadOnlyDictionary<string, string> hosts)
     {
         _remoteHosts = hosts;
+        var changed = false;
         foreach (var vm in _all)
         {
             vm.RemoteHost = RemoteHostOf(vm.SessionId);
+            var alive = IsRowAlive(vm);
+            if (vm.IsAlive != alive)
+            {
+                vm.IsAlive = alive;
+                changed = true;
+            }
+        }
+
+        if (changed)
+        {
+            ApplyFilter();
         }
     }
 

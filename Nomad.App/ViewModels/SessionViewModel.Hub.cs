@@ -53,6 +53,7 @@ public sealed partial class SessionViewModel
 
         // Set first: the turn so far arrives while it starts, and Apply takes only the current backend's events.
         _backend = relay;
+        OnPropertyChanged(nameof(IsFolderMissing));
         relay.EventReceived += e => EnqueueEvent(relay, e);
         relay.EventReceived += e =>
         {
@@ -70,6 +71,7 @@ public sealed partial class SessionViewModel
             if (ReferenceEquals(_backend, relay))
             {
                 _backend = null;
+                OnPropertyChanged(nameof(IsFolderMissing));
             }
 
             throw;

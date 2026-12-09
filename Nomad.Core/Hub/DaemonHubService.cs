@@ -120,6 +120,7 @@ public sealed class DaemonHubService : IAsyncDisposable
             _disposed = true;
             _host.SessionCreated -= OnSessionCreated;
             _host.SessionRemoved -= OnSessionRemoved;
+            DetachRuntimeListeners();
             await StopLockedAsync().ConfigureAwait(false);
         }
         finally
@@ -246,13 +247,18 @@ public sealed class DaemonHubService : IAsyncDisposable
         new(_host, _store, sync.Client, _settingsPath, GetSettingsSnapshot, MutateSettings, IsSharingEnabled);
 
     /// <summary>
-    /// Publishes every session that is already running through <paramref name="sync"/>.
+    /// Publishes every session that is already running through <paramref name="sync"/> and takes its lease.
     /// </summary>
     private void AttachExistingRelays(HubSync sync)
     {
         foreach (var runtime in _host.ListRuntimes())
         {
             AttachRelay(runtime, sync);
+            AttachRuntimeListener(runtime);
+            if (runtime.IsProcessRunning && runtime.SessionId is { Length: > 0 } sid && !sync.Holds(runtime.Backend, sid))
+            {
+                _ = sync.TakeLeaseAsync(runtime.Backend, sid);
+            }
         }
     }
 
@@ -462,6 +468,7 @@ public sealed class DaemonHubService : IAsyncDisposable
         sync.Status += s => OnSyncStatus(sync, s);
         sync.ProgressChanged += p => OnProgressChanged(sync, p);
         sync.SessionSynced += (_, id) => OnSessionSynced(sync, id);
+        sync.SessionPulled += pulled => OnSessionPulled(sync, pulled);
         sync.ConnectionChanged += up => OnConnectionChanged(sync, up);
         sync.RemoteHostsChanged += hosts => OnRemoteHostsChanged(sync, hosts);
         sync.StateChanged += dto => OnRemoteStateChanged(sync, dto);
@@ -530,6 +537,48 @@ public sealed class DaemonHubService : IAsyncDisposable
     private void OnSessionSynced(HubSync sync, string sessionId)
     {
         if (IsCurrent(sync)) RaiseStateChanged(sessionId);
+    }
+
+    /// <summary>
+    /// Records the local folder mapping (and Antigravity listing) of a session pulled from the hub.
+    /// </summary>
+    private void OnSessionPulled(HubSync sync, PulledSession pulled)
+    {
+        lock (_stateLock)
+        {
+            if (!IsCurrent(sync)) return;
+        }
+
+        var mapFolder = !string.Equals(pulled.Folder.TrimEnd('\\', '/'), pulled.OriginalFolder?.TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase)
+            && Directory.Exists(pulled.Folder);
+        var isAntigravity = pulled.Backend == AgentBackends.Antigravity;
+        if (mapFolder || isAntigravity)
+        {
+            MutateSettings(s =>
+            {
+                if (mapFolder)
+                {
+                    s.MovedSessionFolders[pulled.SessionId] = pulled.Folder;
+                }
+
+                if (isAntigravity)
+                {
+                    var known = s.AntigravitySessions.GetValueOrDefault(pulled.SessionId);
+                    var title = string.IsNullOrWhiteSpace(pulled.Title) ? known?.Title ?? "" : pulled.Title;
+                    s.AntigravitySessions[pulled.SessionId] = new SessionSummary(
+                        pulled.SessionId,
+                        "",
+                        known?.WorkingDirectory ?? pulled.Folder,
+                        title,
+                        pulled.LastActivityUtc,
+                        0,
+                        Backend: AgentBackends.Antigravity);
+                }
+            }, pushToHub: false);
+        }
+
+        _mobile?.InvalidateBoard();
+        RaiseStateChanged(pulled.SessionId);
     }
 
     /// <summary>
@@ -869,15 +918,22 @@ public sealed class DaemonHubService : IAsyncDisposable
     private readonly ConcurrentDictionary<string, RelayPublisher> _relays = new(StringComparer.Ordinal);
 
     /// <summary>
-    /// Publishes a new session and takes its lease.
+    /// Event handlers attached to live runtimes so new sessions take a lease once their session id is assigned.
+    /// </summary>
+    private readonly ConcurrentDictionary<string, (SessionRuntime Runtime, Action<AgentEvent> Handler)> _runtimeListeners = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// Publishes a new session and takes its lease (now if it already has an id, else as soon as its id is assigned).
     /// </summary>
     private void OnSessionCreated(SessionRuntime runtime)
     {
+        AttachRuntimeListener(runtime);
+
         var sync = GetCurrentSync();
         if (sync is not null)
         {
             AttachRelay(runtime, sync);
-            if (runtime.SessionId is { Length: > 0 } sid)
+            if (runtime.SessionId is { Length: > 0 } sid && !sync.Holds(runtime.Backend, sid))
             {
                 _ = sync.TakeLeaseAsync(runtime.Backend, sid);
             }
@@ -891,6 +947,11 @@ public sealed class DaemonHubService : IAsyncDisposable
     /// </summary>
     private void OnSessionRemoved(SessionRuntime runtime)
     {
+        if (_runtimeListeners.TryRemove(runtime.Key, out var entry))
+        {
+            entry.Runtime.EventReceived -= entry.Handler;
+        }
+
         if (_relays.TryRemove(runtime.Key, out var relay))
         {
             _ = relay.DisposeAsync();
@@ -903,6 +964,60 @@ public sealed class DaemonHubService : IAsyncDisposable
         }
 
         _mobile?.InvalidateBoard();
+    }
+
+    /// <summary>
+    /// Watches a runtime's lifecycle events so brand-new sessions take a hub lease as soon as they get a session id,
+    /// push promptly when turns finish, and release their lease when the process exits.
+    /// </summary>
+    private void AttachRuntimeListener(SessionRuntime runtime)
+    {
+        Action<AgentEvent> handler = e => OnRuntimeEvent(runtime, e);
+        if (_runtimeListeners.TryAdd(runtime.Key, (runtime, handler)))
+        {
+            runtime.EventReceived += handler;
+        }
+    }
+
+    private void DetachRuntimeListeners()
+    {
+        foreach (var key in _runtimeListeners.Keys.ToList())
+        {
+            if (_runtimeListeners.TryRemove(key, out var entry))
+            {
+                entry.Runtime.EventReceived -= entry.Handler;
+            }
+        }
+    }
+
+    private void OnRuntimeEvent(SessionRuntime runtime, AgentEvent e)
+    {
+        var sync = GetCurrentSync();
+        if (sync is null) return;
+
+        switch (e)
+        {
+            case SessionStartedEvent or TurnCompletedEvent:
+                if (runtime.IsProcessRunning && runtime.SessionId is { Length: > 0 } sid && !sync.Holds(runtime.Backend, sid))
+                {
+                    _ = sync.TakeLeaseAsync(runtime.Backend, sid);
+                }
+
+                if (e is TurnCompletedEvent)
+                {
+                    sync.Wake();
+                }
+
+                break;
+
+            case ProcessExitedEvent:
+                if (runtime.SessionId is { Length: > 0 } exitedId)
+                {
+                    _ = sync.ReleaseLeaseAsync(runtime.Backend, exitedId);
+                }
+
+                break;
+        }
     }
 
     /// <summary>
