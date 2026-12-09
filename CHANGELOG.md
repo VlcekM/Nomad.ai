@@ -3,6 +3,12 @@
 Released with tags `v<version>` by `.github/workflows/release.yml`, which needs a non-empty `## v<version>` section here.
 Newest first: the newest heading is also the version of local builds (`Directory.Build.props`).
 
+## v4.1.1
+
+- Desktop / Hub: chats currently running on another PC now appear under Alive (with the monitor icon) and can't be accidentally idled, archived, or deleted from another PC.
+- Desktop / Hub: the "This chat's folder isn't on this PC" banner is now hidden while watching a live relayed session from another PC, and "Choose folder…" / hub sync folder mapping now updates already-open and relayed chats.
+- Daemon / Hub: brand-new chats started in daemon mode now take a hub lease as soon as their session id is assigned (and release it on exit), and daemon sync now records mapped local folders for pulled chats.
+
 ## v4.1.0
 
 - Nomad Mobile: the main chat list is now a single flat list ordered by latest activity at the top (no PC grouping) and no longer shows the agent logo on each row.
