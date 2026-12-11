@@ -3,6 +3,10 @@
 Released with tags `v<version>` by `.github/workflows/release.yml`, which needs a non-empty `## v<version>` section here.
 Newest first: the newest heading is also the version of local builds (`Directory.Build.props`).
 
+## v4.1.4
+
+- Desktop / Hub: a chat that changed on two PCs is kept as one "(from <PC>)" copy, no longer a new copy every sync round while the other PC's version can't take its place.
+
 ## v4.1.3
 
 - Desktop / Hub: rows of chats another PC runs now show whether they're working, waiting for an answer, or waiting for background agents, commands or workflows, as rows of local chats do.
