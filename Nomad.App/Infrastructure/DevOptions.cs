@@ -16,10 +16,11 @@ namespace Nomad.App.Infrastructure;
 /// --dev-size &lt;W&gt;x&lt;H&gt;           initial window size
 /// --dev-overlays [fps,render,layout,dirty]  Avalonia's renderer overlays in the window's corner: the FPS counter and the render / layout
 ///                               frame-time graphs (the default three), dirty rects
-/// --dev-menu model|mode|folder|branch|plus|workflows|usage|remote|update|list|alivelist|row|forkrow|group|composer   open a menu (the update prompt, the composer's edit menu, the Idle or Alive list options, the first Idle row's, forked row's or folder heading's context menu) before the screenshot
+/// --dev-menu model|mode|folder|branch|plus|workflows|prompts|usage|remote|update|list|alivelist|row|forkrow|group|composer   open a menu (the update prompt, the composer's edit menu, the Idle or Alive list options, the first Idle row's, forked row's or folder heading's context menu) before the screenshot
 /// --dev-settings-open [appearance|files|agents|remotecontrol|hub|updates]  open the settings dialog (or that page) before the screenshot
 /// --dev-settings &lt;path&gt;        settings file to use instead of %APPDATA%\Nomad\settings.json
 /// --dev-settings-search "text" [seconds]  filter the open settings by that search, that long after they open (0.5 s; repeatable)
+/// --dev-load-prompt "name"  load that saved prompt into the composer before the screenshot (as clicking it in Saved prompts does)
 /// --dev-add-phone               press Settings › Hub's Add phone once the hub is connected (with --dev-hub and --dev-settings-open hub)
 /// --dev-lean                    run the CLI with a small tool set and no MCP servers/skills
 /// --dev-phone                   start the phone folders' Remote Control servers (scripted runs skip them)
@@ -97,6 +98,11 @@ public sealed class DevOptions
     /// <c>--dev-settings-search text [seconds]</c>: what the open settings are filtered by, and how long after they open.
     /// </summary>
     public List<(string Text, double Seconds)> SettingsSearches { get; } = [];
+
+    /// <summary>
+    /// <c>--dev-load-prompt name</c>: the saved prompt loaded into the composer before the screenshot; null for none.
+    /// </summary>
+    public string? LoadPrompt { get; private set; }
     public string? SettingsPath { get; private set; }
     public bool Lean { get; private set; }
 
@@ -222,6 +228,7 @@ public sealed class DevOptions
 
                     break;
                 case "--dev-queue": o.Queue.Add(Next().Replace("\\n", "\n")); break;
+                case "--dev-load-prompt": o.LoadPrompt = Next(); break;
                 case "--dev-settings-search":
                     var query = Next();
                     var searchAt = 0.5;

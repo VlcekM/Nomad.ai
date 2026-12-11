@@ -960,6 +960,10 @@ public partial class SessionView : UserControl
                 PlusButton.Flyout?.ShowAt(PlusButton);
                 Dispatcher.UIThread.Post(() => FlyoutBase.ShowAttachedFlyout(WorkflowRow), DispatcherPriority.Loaded);
                 break;
+            case "prompts":
+                PlusButton.Flyout?.ShowAt(PlusButton);
+                Dispatcher.UIThread.Post(() => FlyoutBase.ShowAttachedFlyout(PromptsRow), DispatcherPriority.Loaded);
+                break;
             case "usage":
                 UsageChip.Flyout?.ShowAt(UsageChip);
                 break;
@@ -981,6 +985,7 @@ public partial class SessionView : UserControl
         ModelChip.Flyout?.Hide();
         FlyoutBase.GetAttachedFlyout(ModeRow)?.Hide();
         FlyoutBase.GetAttachedFlyout(WorkflowRow)?.Hide();
+        FlyoutBase.GetAttachedFlyout(PromptsRow)?.Hide();
         PlusButton.Flyout?.Hide();
         UsageChip.Flyout?.Hide();
         RemoteChip.Flyout?.Hide();

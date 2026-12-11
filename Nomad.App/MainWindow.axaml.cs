@@ -1853,6 +1853,11 @@ public partial class MainWindow : Window
             await Task.Delay(500);
         }
 
+        if (dev.LoadPrompt is { } name && _vm.PromptPresets.Rows.FirstOrDefault(r => r.Name == name) is { } saved)
+        {
+            await _vm.PromptPresets.LoadIntoAsync(saved, _vm.Current);
+        }
+
         if (dev.SettingsOpen)
         {
             _vm.OpenSettingsCommand.Execute(null);

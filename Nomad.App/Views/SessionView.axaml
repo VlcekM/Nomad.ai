@@ -615,6 +615,31 @@
       <Setter Property="RenderTransform" Value="translateY(0px)" />
     </Style>
 
+    <!-- A saved prompt's buttons fade in over its agent while the pointer is on the row. -->
+    <Style Selector="Panel.presetrow StackPanel.presetactions">
+      <Setter Property="Opacity" Value="0" />
+      <Setter Property="IsHitTestVisible" Value="False" />
+      <Setter Property="Transitions">
+        <Transitions>
+          <DoubleTransition Property="Opacity" Duration="0:0:0.15" Easing="CubicEaseOut" />
+        </Transitions>
+      </Setter>
+    </Style>
+    <Style Selector="Panel.presetrow:pointerover StackPanel.presetactions">
+      <Setter Property="Opacity" Value="1" />
+      <Setter Property="IsHitTestVisible" Value="True" />
+    </Style>
+    <Style Selector="Panel.presetrow TextBlock.agentline">
+      <Setter Property="Transitions">
+        <Transitions>
+          <DoubleTransition Property="Opacity" Duration="0:0:0.15" Easing="CubicEaseOut" />
+        </Transitions>
+      </Setter>
+    </Style>
+    <Style Selector="Panel.presetrow:pointerover TextBlock.agentline">
+      <Setter Property="Opacity" Value="0" />
+    </Style>
+
     <!-- Section headers inside menus -->
     <Style Selector="TextBlock.menuheader">
       <Setter Property="FontSize" Value="{DynamicResource UiFontSizeSmall}" />
@@ -2033,6 +2058,93 @@
                               </DataTemplate>
                             </ItemsControl.ItemTemplate>
                           </ItemsControl>
+                        </StackPanel>
+                      </Flyout>
+                    </FlyoutBase.AttachedFlyout>
+                  </Button>
+                  <!-- Saved prompts (prompts.json beside the settings): load one into the composer, save the composer's text, share them. -->
+                  <Button Name="PromptsRow" Theme="{StaticResource MenuItemButton}" Click="OnPromptsRowClick">
+                    <Grid ColumnDefinitions="Auto,*,Auto">
+                      <c:Icon Size="13" Data="{StaticResource IconBookmark}" Margin="0,0,8,0" />
+                      <TextBlock Grid.Column="1" Text="Saved prompts" VerticalAlignment="Center" />
+                      <c:Icon Grid.Column="2" Size="12" Data="{StaticResource IconChevronRight}" Margin="12,0,0,0" />
+                    </Grid>
+                    <FlyoutBase.AttachedFlyout>
+                      <Flyout Placement="RightEdgeAlignedBottom" FlyoutPresenterClasses="menu">
+                        <StackPanel Width="360" DataContext="{Binding PromptPresets}" x:DataType="vm:PromptPresetsViewModel">
+                          <TextBlock Text="Saved prompts" Classes="menuheader" />
+                          <TextBlock Text="None yet: type a prompt in the composer, name it below and save it."
+                                     c:Fold.IsOpen="{Binding !HasPresets}" IsVisible="False"
+                                     Classes="muted" TextWrapping="Wrap" FontSize="{DynamicResource UiFontSizeSmall}" Margin="8,2,8,6" />
+                          <ScrollViewer MaxHeight="320" HorizontalScrollBarVisibility="Disabled">
+                            <ItemsControl ItemsSource="{Binding Rows}">
+                              <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="vm:PromptPresetRow">
+                                  <Panel Classes="presetrow" c:Fold.IsOpen="{Binding IsShown}" IsVisible="False">
+                                    <Button Theme="{StaticResource MenuItemButton}" Click="OnPromptPresetClick" ToolTip.Tip="{Binding Preset.Text}">
+                                      <Grid ColumnDefinitions="*,Auto">
+                                        <StackPanel Spacing="1">
+                                          <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+                                          <TextBlock Text="{Binding Preview}" Classes="muted" FontSize="{DynamicResource UiFontSizeSmall}"
+                                                     TextTrimming="CharacterEllipsis" />
+                                        </StackPanel>
+                                        <!-- Room for the row's buttons, which show over the agent on hover. -->
+                                        <Panel Grid.Column="1" MinWidth="80" Margin="10,0,0,0">
+                                          <TextBlock Classes="hint agentline" Text="{Binding AgentLine}" IsVisible="{Binding HasAgent}"
+                                                     HorizontalAlignment="Right" MaxWidth="150" TextTrimming="CharacterEllipsis"
+                                                     ToolTip.Tip="Loading it switches a new chat to this agent and model" />
+                                        </Panel>
+                                      </Grid>
+                                    </Button>
+                                    <StackPanel Classes="presetactions" Orientation="Horizontal" Spacing="2" HorizontalAlignment="Right"
+                                                VerticalAlignment="Center" Margin="0,0,6,0">
+                                      <Button Theme="{StaticResource IconButton}" Width="24" Height="24" Click="OnOverwritePromptPresetClick"
+                                              ToolTip.Tip="Save the composer's text over it">
+                                        <c:Icon Size="13" Data="{StaticResource IconSave}" />
+                                      </Button>
+                                      <Button Theme="{StaticResource IconButton}" Width="24" Height="24" Click="OnCopyPromptPresetClick"
+                                              ToolTip.Tip="Copy, to paste into another Nomad's saved prompts">
+                                        <c:Icon Size="13" Data="{StaticResource IconCopy}" />
+                                      </Button>
+                                      <Button Theme="{StaticResource IconButton}" Width="24" Height="24" Click="OnDeletePromptPresetClick"
+                                              ToolTip.Tip="Delete">
+                                        <c:Icon Size="13" Data="{StaticResource IconTrash}" />
+                                      </Button>
+                                    </StackPanel>
+                                  </Panel>
+                                </DataTemplate>
+                              </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                          </ScrollViewer>
+                          <TextBlock Text="{Binding Problem}" c:Fold.IsOpen="{Binding HasProblem}" IsVisible="False"
+                                     Classes="muted" TextWrapping="Wrap" FontSize="{DynamicResource UiFontSizeSmall}" Margin="8,4,8,2" />
+                          <Border Classes="rule" />
+                          <Grid ColumnDefinitions="*,Auto" Margin="6,4,6,2">
+                            <TextBox Name="PresetNameBox" Text="{Binding NewName}" PlaceholderText="Name for the composer's prompt"
+                                     KeyDown="OnPresetNameKeyDown" />
+                            <Button Grid.Column="1" Theme="{StaticResource SecondaryButton}" Content="{Binding SaveLabel}"
+                                    IsEnabled="{Binding CanSave}" Click="OnSavePromptPresetClick" Margin="6,0,0,0" />
+                          </Grid>
+                          <Button Theme="{StaticResource MenuItemButton}" Click="OnIncludeAgentClick"
+                                  ToolTip.Tip="Loading the prompt then switches a new chat to the agent and model this chat uses">
+                            <Grid ColumnDefinitions="*,Auto">
+                              <TextBlock Text="Save the agent and model with it" VerticalAlignment="Center" />
+                              <Border Grid.Column="1" Classes="switch" Classes.on="{Binding IncludeAgent}" VerticalAlignment="Center" Margin="12,0,0,0">
+                                <Ellipse />
+                              </Border>
+                            </Grid>
+                          </Button>
+                          <Border Classes="rule" />
+                          <Button Theme="{StaticResource MenuItemButton}" Click="OnPastePromptPresetsClick"
+                                  ToolTip.Tip="Adds the prompts copied from another Nomad's saved prompts">
+                            <TextBlock Text="Paste copied prompts" />
+                          </Button>
+                          <Button Theme="{StaticResource MenuItemButton}" Click="OnImportPromptPresetsClick">
+                            <TextBlock Text="Import from a file…" />
+                          </Button>
+                          <Button Theme="{StaticResource MenuItemButton}" Click="OnExportPromptPresetsClick" IsEnabled="{Binding HasPresets}">
+                            <TextBlock Text="Export all to a file…" />
+                          </Button>
                         </StackPanel>
                       </Flyout>
                     </FlyoutBase.AttachedFlyout>

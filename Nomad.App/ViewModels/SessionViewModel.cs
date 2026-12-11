@@ -3105,6 +3105,11 @@ public sealed partial class SessionViewModel : ObservableObject
     }
 
     /// <summary>The saved workflows Claude can run here (the + menu's "Run a workflow"), listed as the menu opens.</summary>
+    /// <summary>
+    /// The saved prompts (the + menu's Saved prompts), the same in every chat.
+    /// </summary>
+    public PromptPresetsViewModel PromptPresets => _main.PromptPresets;
+
     public ObservableCollection<SavedWorkflow> SavedWorkflows { get; } = [];
 
     public bool HasSavedWorkflows => SavedWorkflows.Count > 0;

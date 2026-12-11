@@ -800,6 +800,16 @@ public sealed partial class MainViewModel : ObservableObject
 
     public string SettingsPath => _settingsPath;
 
+    /// <summary>
+    /// The saved prompts, shared by every chat's + menu (loaded the first time one asks).
+    /// </summary>
+    public PromptPresetsViewModel PromptPresets => _promptPresets ??= new PromptPresetsViewModel(_settingsPath);
+
+    /// <summary>
+    /// Backs <see cref="PromptPresets"/>.
+    /// </summary>
+    private PromptPresetsViewModel? _promptPresets;
+
     /// <summary>The open settings dialog's model (null while closed).</summary>
     [ObservableProperty]
     public partial SettingsViewModel? SettingsPage { get; set; }
