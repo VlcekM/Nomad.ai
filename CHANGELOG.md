@@ -3,6 +3,11 @@
 Released with tags `v<version>` by `.github/workflows/release.yml`, which needs a non-empty `## v<version>` section here.
 Newest first: the newest heading is also the version of local builds (`Directory.Build.props`).
 
+## v4.1.2
+
+- Desktop / Hub: permission and question cards of a chat watched from another PC no longer vanish when its transcript reloads (which left a yellow dot with nothing to answer), and the PC running the chat now streams its open cards, so a watching PC closes cards answered while it missed events and shows ones it never got.
+- Desktop: a chat whose first prompt is very large (a pasted screenshot, say) no longer shows "No folder" in the sidebar, and folders the CLI records in Git Bash form (`/r/…`) are read as Windows paths.
+
 ## v4.1.1
 
 - Desktop / Hub: chats currently running on another PC now appear under Alive (with the monitor icon) and can't be accidentally idled, archived, or deleted from another PC.
