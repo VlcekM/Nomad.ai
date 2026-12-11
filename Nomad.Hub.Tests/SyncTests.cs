@@ -120,6 +120,40 @@ public sealed class SyncTests : IDisposable
     }
 
     [Fact]
+    public async Task ADivergedCopyThatCantBeReplacedIsForkedOnce()
+    {
+        var a = await PcAsync("A");
+        var b = await PcAsync("B");
+        var dirA = Path.Combine(a.Store.ProjectsRoot, RemoteSessionScanner.ProjectDirectoryName(a.Folder));
+        Directory.CreateDirectory(dirA);
+        var transcriptA = Path.Combine(dirA, Id + ".jsonl");
+        Append(transcriptA, Line(a.Folder, "user", "Start", 1));
+        await a.Sync.SyncNowAsync();
+        var project = Assert.Single((await b.Http.GetFromJsonAsync("/api/projects", HubJson.Default.ListProjectDto))!);
+        await b.Http.PutAsJsonAsync($"/api/projects/{project.Id}/folder", new ProjectFolderRequest(b.Folder), HubJson.Default.ProjectFolderRequest);
+        await b.Sync.SyncNowAsync();
+
+        // Both go on; B uploads first. A's copy can't be replaced (its temporary file's place is taken), round after round.
+        Append(transcriptA, Line(a.Folder, "user", "A's own turn", 2));
+        Append(b.Transcript()!, Line(b.Folder, "user", "B's own turn", 3));
+        await b.Sync.SyncNowAsync();
+        var blocker = Directory.CreateDirectory(transcriptA + ".nomad-hub");
+        for (var round = 0; round < 3; round++)
+        {
+            await a.Sync.SyncNowAsync();
+        }
+
+        Assert.Single(Directory.GetFiles(dirA, "*.jsonl"), f => !f.EndsWith(Id + ".jsonl"));
+        Assert.Contains("A's own turn", File.ReadAllText(transcriptA));
+
+        // Once it can be, the hub's version takes its place, and still only the one fork.
+        blocker.Delete();
+        await a.Sync.SyncNowAsync();
+        Assert.Single(Directory.GetFiles(dirA, "*.jsonl"), f => !f.EndsWith(Id + ".jsonl"));
+        Assert.Equal(File.ReadAllText(b.Transcript()!), File.ReadAllText(transcriptA));
+    }
+
+    [Fact]
     public async Task ACopyAheadOfTheHubIsNeverOverwritten()
     {
         var a = await PcAsync("A");
