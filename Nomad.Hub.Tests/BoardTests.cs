@@ -56,6 +56,21 @@ public sealed class BoardTests
     }
 
     [Fact]
+    public async Task AnotherPcWatchesTheBoardWithTheChatsBackgroundWork()
+    {
+        using var hub = new HubFactory();
+        await using var pc = hub.Connect(await hub.EnrollAsync("PC-A"));
+        await using var other = hub.Connect(await hub.EnrollAsync("PC-B"));
+        await pc.StartAsync();
+        await other.StartAsync();
+
+        await pc.InvokeAsync(HubNames.BoardPublish, new List<BoardChat> { Chat("s1") with { Background = true } });
+
+        var chat = Assert.Single(Assert.Single(await other.InvokeAsync<IReadOnlyList<BoardDevice>>(HubNames.BoardWatch)).Chats);
+        Assert.True(chat.Background);
+    }
+
+    [Fact]
     public async Task APcThatStopsSharingLeavesTheBoardButStaysConnected()
     {
         using var hub = new HubFactory();

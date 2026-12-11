@@ -2054,6 +2054,10 @@ public sealed partial class MainViewModel : ObservableObject
                 vm.HasRunningWorkflows = live.HasRunningWorkflows;
                 vm.IsAwaiting = live.IsAwaitingBackground;
             }
+            else
+            {
+                ApplyRemoteChat(vm);
+            }
 
             vm.IsArchived = archived.Contains(s.SessionId);
             vm.IsPinned = pinned.Contains(s.SessionId);

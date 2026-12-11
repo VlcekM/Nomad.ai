@@ -185,6 +185,7 @@ public sealed record WatchResult(bool Live, string? HostName, IReadOnlyList<stri
 /// One chat in Nomad's list on a PC. <paramref name="State"/> is <c>waiting</c> (a card waits on the user), <c>working</c>,
 /// <c>idle</c> (its process runs), <c>stopped</c>, or <c>closed</c>: in the PC's Idle list and not open there (no last line);
 /// the phone can read its history, and input to it (a prompt, a setting) opens it on the PC, as clicking its row does. <paramref name="Waiting"/> says what waits, in a few words.
+/// <paramref name="Background"/>: background work of it runs (subagents, commands, workflows), maybe after its turn ended.
 /// </summary>
 public sealed record BoardChat(
     string Backend,
@@ -196,7 +197,8 @@ public sealed record BoardChat(
     string? Waiting,
     string LastLine,
     DateTime LastActivityUtc,
-    int Queued);
+    int Queued,
+    bool Background = false);
 
 /// <summary>
 /// A PC on the board and the chats open in its Nomad; no chats when it has gone. <paramref name="Seq"/> grows with every change

@@ -305,7 +305,8 @@ public sealed class DaemonMobileHost : IAsyncDisposable
             Waiting: waiting,
             LastLine: Clip(lastLine, 200),
             LastActivityUtc: snap.LastActivityUtc,
-            Queued: queued.Count);
+            Queued: queued.Count,
+            Background: snap.BackgroundTasks > 0);
     }
 
     /// <summary>

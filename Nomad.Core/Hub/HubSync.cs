@@ -87,9 +87,15 @@ public sealed partial class HubSync : IAsyncDisposable
             ConnectionChanged?.Invoke(up);
         };
         client.HandoffRequested += r => HandoffRequested?.Invoke(r);
+        Board = new BoardWatcher(client, () => _me);
     }
 
     public HubClient Client => _client;
+
+    /// <summary>
+    /// What the chats other PCs run are doing, from the board.
+    /// </summary>
+    public BoardWatcher Board { get; }
 
     public Guid DeviceId => _me;
 
@@ -1379,6 +1385,7 @@ public sealed partial class HubSync : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
+        Board.Dispose();
         await _stop.CancelAsync().ConfigureAwait(false);
         foreach (var task in new[] { _loop, _renewals })
         {

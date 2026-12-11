@@ -134,6 +134,11 @@ public sealed class SessionRuntime : ISessionRuntime
     private bool _isTurnRunning;
 
     /// <summary>
+    /// The ids of its background tasks that run (subagents, commands, workflows): started and not ended yet.
+    /// </summary>
+    private readonly HashSet<string> _backgroundTasks = new(StringComparer.Ordinal);
+
+    /// <summary>
     /// Set while a prompt sent through <see cref="EnqueueOrSendAsync"/> is on its way, so a second one queues behind it.
     /// </summary>
     private bool _sendInFlight;
@@ -1221,6 +1226,7 @@ public sealed class SessionRuntime : ISessionRuntime
                 RemoteControlStatus = _remoteControlStatus,
                 IsProcessRunning = inner?.IsProcessRunning == true,
                 IsTurnRunning = _isTurnRunning,
+                BackgroundTasks = _backgroundTasks.Count,
                 SupportsSteering = inner is ISteerableBackend,
                 CanSteer = inner is ISteerableBackend { CanSteer: true },
                 ProcessGeneration = _processGeneration,
@@ -1353,6 +1359,10 @@ public sealed class SessionRuntime : ISessionRuntime
                 nextQueued = CompleteTurnLocked(completed.Result);
                 break;
 
+            case TaskStartedEvent or WorkflowStartedEvent or TaskNotificationEvent or TaskUpdatedEvent or ForegroundTaskEndedEvent:
+                TrackBackgroundTaskLocked(e);
+                break;
+
             case ProcessExitedEvent:
                 exitedBackend = ClearExitedProcessLocked();
                 break;
@@ -1415,9 +1425,35 @@ public sealed class SessionRuntime : ISessionRuntime
     /// <summary>
     /// Clears the state tied to the exited process and returns its backend for disposal. Call with the state lock held.
     /// </summary>
+    /// <summary>
+    /// A background task started or ended. Call with the state lock held.
+    /// </summary>
+    private void TrackBackgroundTaskLocked(AgentEvent e)
+    {
+        switch (e)
+        {
+            case TaskStartedEvent { IsBackground: true } started:
+                _backgroundTasks.Add(started.TaskId);
+                break;
+            case WorkflowStartedEvent workflow:
+                _backgroundTasks.Add(workflow.TaskId);
+                break;
+            case TaskNotificationEvent { TaskId: { } ended }:
+                _backgroundTasks.Remove(ended);
+                break;
+            case TaskUpdatedEvent { Status: not ("running" or "pending") } updated:
+                _backgroundTasks.Remove(updated.TaskId);
+                break;
+            case ForegroundTaskEndedEvent ended:
+                _backgroundTasks.Remove(ended.TaskId);
+                break;
+        }
+    }
+
     private IAgentBackend? ClearExitedProcessLocked()
     {
         _isTurnRunning = false;
+        _backgroundTasks.Clear();
         _sendInFlight = false;
         _remoteControl = false;
         _remoteControlStatus = null;

@@ -82,6 +82,11 @@ public sealed record SessionSnapshot
     public bool IsTurnRunning { get; init; }
 
     /// <summary>
+    /// How many background tasks of it run (subagents, commands, workflows), maybe after its turn ended.
+    /// </summary>
+    public int BackgroundTasks { get; init; }
+
+    /// <summary>
     /// Whether the backend supports mid-turn steering at all.
     /// </summary>
     public bool SupportsSteering { get; init; }

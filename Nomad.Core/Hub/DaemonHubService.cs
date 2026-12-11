@@ -309,6 +309,7 @@ public sealed class DaemonHubService : IAsyncDisposable
             _hubRelays = false;
             _hubAsked = false;
             _remoteHosts.Clear();
+            _remoteChats.Clear();
             return sync;
         }
     }
@@ -389,6 +390,11 @@ public sealed class DaemonHubService : IAsyncDisposable
     private Dictionary<string, string> _remoteHosts = new(StringComparer.Ordinal);
 
     /// <summary>
+    /// What the chats other PCs run are doing, by session id.
+    /// </summary>
+    private Dictionary<string, RemoteChat> _remoteChats = new(StringComparer.Ordinal);
+
+    /// <summary>
     /// Raised whenever Hub connection, sync progress, remote hosts, or a session's sync status changes.
     /// </summary>
     public event Action<DaemonHubState, string?>? StateChanged;
@@ -434,6 +440,7 @@ public sealed class DaemonHubService : IAsyncDisposable
                 PinnedSessions = pinned,
                 ArchivedSessions = archived,
                 RemoteHosts = new Dictionary<string, string>(_remoteHosts, StringComparer.Ordinal),
+                RemoteChats = new Dictionary<string, RemoteChat>(_remoteChats, StringComparer.Ordinal),
             };
         }
     }
@@ -471,6 +478,7 @@ public sealed class DaemonHubService : IAsyncDisposable
         sync.SessionPulled += pulled => OnSessionPulled(sync, pulled);
         sync.ConnectionChanged += up => OnConnectionChanged(sync, up);
         sync.RemoteHostsChanged += hosts => OnRemoteHostsChanged(sync, hosts);
+        sync.Board.Changed += chats => OnRemoteChatsChanged(sync, chats);
         sync.StateChanged += dto => OnRemoteStateChanged(sync, dto);
         sync.LeaseLost += key => OnLeaseLost(sync, key);
         sync.HandoffRequested += req => OnHandoffRequested(sync, req);
@@ -609,6 +617,21 @@ public sealed class DaemonHubService : IAsyncDisposable
             if (!IsCurrent(sync)) return;
 
             _remoteHosts = new Dictionary<string, string>(hosts, StringComparer.Ordinal);
+        }
+
+        RaiseStateChanged(null);
+    }
+
+    /// <summary>
+    /// Stores what the chats other PCs run are doing.
+    /// </summary>
+    private void OnRemoteChatsChanged(HubSync sync, IReadOnlyDictionary<string, RemoteChat> chats)
+    {
+        lock (_stateLock)
+        {
+            if (!IsCurrent(sync)) return;
+
+            _remoteChats = new Dictionary<string, RemoteChat>(chats, StringComparer.Ordinal);
         }
 
         RaiseStateChanged(null);

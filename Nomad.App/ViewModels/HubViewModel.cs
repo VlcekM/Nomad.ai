@@ -318,6 +318,7 @@ public sealed partial class HubViewModel : ObservableObject
         _sync.StateChanged += s => Dispatcher.UIThread.Post(() => ApplyState(s));
         _sync.LeaseLost += key => Dispatcher.UIThread.Post(() => _ = _main.OnHubLeaseLostAsync(key.SessionId));
         _sync.RemoteHostsChanged += hosts => Dispatcher.UIThread.Post(() => _main.OnHubRemoteHostsChanged(hosts));
+        _sync.Board.Changed += chats => Dispatcher.UIThread.Post(() => _main.OnHubRemoteChatsChanged(chats));
         _sync.HandoffRequested += r => Dispatcher.UIThread.Post(() => _ = _main.OnHubHandoffRequestedAsync(r));
         _main.LocalTokens.HubTotals = UsageSinceAsync;
         _sync.Start();
@@ -359,6 +360,7 @@ public sealed partial class HubViewModel : ObservableObject
             SyncFraction = 0;
             SyncPhaseText = "";
             _main.OnHubRemoteHostsChanged(new Dictionary<string, string>());
+            _main.OnHubRemoteChatsChanged(new Dictionary<string, RemoteChat>());
             _main.OnHubSessionSyncChanged(null);
             _main.LocalTokens.HubTotals = null;
             await sync.DisposeAsync();
@@ -462,6 +464,7 @@ public sealed partial class HubViewModel : ObservableObject
         HubRelays = state.HubRelays;
         OnPropertyChanged(nameof(RelayOffOnHub));
         _main.OnHubRemoteHostsChanged(state.RemoteHosts);
+        _main.OnHubRemoteChatsChanged(state.RemoteChats);
 
         MergePhoneSettings(state);
         InvalidateDaemonSyncCache(syncedSessionId);

@@ -180,6 +180,7 @@ public sealed partial class MainViewModel
         foreach (var vm in _all)
         {
             vm.RemoteHost = RemoteHostOf(vm.SessionId);
+            ApplyRemoteChat(vm);
             var alive = IsRowAlive(vm);
             if (vm.IsAlive != alive)
             {
@@ -192,6 +193,46 @@ public sealed partial class MainViewModel
         {
             ApplyFilter();
         }
+    }
+
+    private IReadOnlyDictionary<string, RemoteChat> _remoteChats = new Dictionary<string, RemoteChat>();
+
+    /// <summary>
+    /// The rows whose mark says what another PC's chat does: cleared once it no longer does anything there.
+    /// </summary>
+    private readonly HashSet<string> _remoteMarked = new(StringComparer.Ordinal);
+
+    /// <summary>What the chats other PCs run are doing changed (from the board): their rows' marks follow.</summary>
+    public void OnHubRemoteChatsChanged(IReadOnlyDictionary<string, RemoteChat> chats)
+    {
+        _remoteChats = chats;
+        foreach (var vm in _all)
+        {
+            ApplyRemoteChat(vm);
+        }
+    }
+
+    /// <summary>
+    /// The mark of a row another PC runs and this one doesn't have open: working, asking, or waiting for background work, as
+    /// that PC says. An open chat (watched from here, say) marks its row itself.
+    /// </summary>
+    private void ApplyRemoteChat(SessionListItemViewModel vm)
+    {
+        if (_open.ContainsKey(vm.SessionId)) return;
+
+        var chat = vm.IsOnOtherPc ? _remoteChats.GetValueOrDefault(vm.SessionId) : null;
+        if (chat is null && !_remoteMarked.Remove(vm.SessionId)) return;
+
+        if (chat is not null)
+        {
+            _remoteMarked.Add(vm.SessionId);
+        }
+
+        var working = chat?.State == "working";
+        vm.IsWaiting = chat?.State == "waiting";
+        vm.IsRunning = working;
+        vm.HasRunningSubagents = working && chat!.Background;
+        vm.IsAwaiting = !working && chat?.Background == true;
     }
 
     /// <summary>Another PC took over a session this one was running (after its hold lapsed): this process stops.</summary>

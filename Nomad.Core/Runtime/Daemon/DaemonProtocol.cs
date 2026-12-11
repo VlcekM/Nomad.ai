@@ -268,6 +268,11 @@ public sealed record DaemonHubState
     /// Remote hosts by name.
     /// </summary>
     public Dictionary<string, string> RemoteHosts { get; init; } = [];
+
+    /// <summary>
+    /// What the chats other PCs run are doing, by session id (from the board).
+    /// </summary>
+    public Dictionary<string, RemoteChat> RemoteChats { get; init; } = [];
 }
 
 /// <summary>

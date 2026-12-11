@@ -140,7 +140,7 @@ internal sealed class MobileHost : IDisposable
         new(r.Backend, r.SessionId, r.Title, r.BackendName, r.WorkFolder, "closed", null, "", r.LastActivityUtc, 0);
 
     private static BoardChat Board(SessionViewModel s) => new(s.Backend, s.SessionId!, s.TitleOrPlaceholder, s.BackendName, s.Folder, State(s),
-        Waiting(s), Clip(LastLine(s), 200), s.LastActivityUtc, s.Queued.Count);
+        Waiting(s), Clip(LastLine(s), 200), s.LastActivityUtc, s.Queued.Count, s.IsAwaitingBackground || s.HasRunningSubagents);
 
     private static string State(SessionViewModel s) =>
         s.PendingPermission is { IsAnswered: false } ? "waiting" : s.IsTurnRunning ? "working" : s.IsProcessRunning ? "idle" : "stopped";
