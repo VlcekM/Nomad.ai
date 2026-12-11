@@ -3788,6 +3788,9 @@ public sealed partial class SessionViewModel : ObservableObject
         _heldSuggestions.Clear();
         _historyCount = 0;
         AppendHistory(history, summary.LastActivityUtc);
+
+        // Its cards went with the old items: no dot for a card that isn't there.
+        PendingPermission = Items.OfType<PermissionItem>().LastOrDefault(i => !i.IsAnswered);
     }
 
     private static Avalonia.Media.Imaging.Bitmap? DecodeImage(HistoryImage image)

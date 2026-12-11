@@ -361,6 +361,9 @@ public sealed partial class SessionViewModel
 
         if (CanReloadFromStore)
         {
+            // Cards still waiting for an answer aren't in the file: they stay, after the reloaded transcript.
+            var waiting = whole ? Items.OfType<PermissionItem>().Where(i => !i.IsAnswered).ToList() : [];
+
             // Relayed turns showed without being in the file: the file's version replaces them all.
             if (whole)
             {
@@ -381,6 +384,12 @@ public sealed partial class SessionViewModel
                 ShowHubNotice(LiveNotice(relay));
             }
 
+            foreach (var card in waiting)
+            {
+                Items.Add(card);
+            }
+
+            PendingPermission = Items.OfType<PermissionItem>().LastOrDefault(i => !i.IsAnswered);
             ContentChanged?.Invoke();
         }
     }
