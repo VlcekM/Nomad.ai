@@ -323,6 +323,30 @@ public sealed partial class SessionViewModel
         PendingPermission = Items.OfType<PermissionItem>().LastOrDefault(i => !i.IsAnswered);
     }
 
+    /// <summary>
+    /// The host's open cards: the others here were answered there (an answer this PC missed), and those this PC lacks show.
+    /// </summary>
+    private void OnRelayPending(RelayPendingEvent pending)
+    {
+        if (!IsRelayViewer) return;
+
+        var open = pending.Requests.Select(r => r.RequestId).ToHashSet(StringComparer.Ordinal);
+        var host = (_backend as RelayBackend)?.HostName ?? "another PC";
+        foreach (var card in Items.OfType<PermissionItem>().Where(i => !i.IsAnswered && !open.Contains(i.Request.RequestId)))
+        {
+            card.MarkAnswered("Answered on " + host);
+        }
+
+        // Not one answered here already, which the host may list until the answer gets there.
+        foreach (var request in pending.Requests.Where(r => !Items.OfType<PermissionItem>().Any(i => i.Request.RequestId == r.RequestId)))
+        {
+            ShowCard(request);
+        }
+
+        PendingPermission = Items.OfType<PermissionItem>().LastOrDefault(i => !i.IsAnswered);
+        ContentChanged?.Invoke();
+    }
+
     /// <summary>Idle here, or watched between turns: a newer version from the hub may replace the transcript.</summary>
     public bool CanReloadFromStore => !IsProcessRunning || (IsRelayViewer && !IsTurnRunning);
 

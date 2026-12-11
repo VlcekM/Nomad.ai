@@ -16,6 +16,12 @@ namespace Nomad.Core.Hub;
 /// <summary>A permission or question card answered (on the host or by a viewer): the other PCs close theirs.</summary>
 public sealed record RelayAnsweredEvent(string RequestId, string By) : AgentEvent;
 
+/// <summary>
+/// The host's open permission and question cards, all of them (a standing event): a viewer that missed an answer closes
+/// its other cards, and one that joined late shows these.
+/// </summary>
+public sealed record RelayPendingEvent(IReadOnlyList<PermissionRequest> Requests) : AgentEvent;
+
 /// <summary>The host's context meter: tokens in use after the last turn, of a window this big.</summary>
 public sealed record RelayContextEvent(long Tokens, long Window) : AgentEvent;
 
@@ -60,7 +66,7 @@ public static class RelayCodec
                      c.AssistantMessageStartedEvent, c.BlockStartedEvent, c.TextDeltaEvent, c.ThinkingDeltaEvent, c.BlockCompletedEvent,
                      c.ToolCallEvent, c.ToolResultEvent, c.PermissionRequestedEvent, c.PermissionCancelledEvent, c.FolderMoveApprovedEvent,
                      c.PermissionModeChangedEvent, c.ModelChangedEvent, c.StatusEvent, c.TurnCompletedEvent, c.AgentErrorEvent,
-                     c.ProcessExitedEvent, c.RelayAnsweredEvent, c.RelayPromptEvent, c.RelayContextEvent,
+                     c.ProcessExitedEvent, c.RelayAnsweredEvent, c.RelayPromptEvent, c.RelayContextEvent, c.RelayPendingEvent,
                  })
         {
             ByType[info.Type] = info;
@@ -243,10 +249,15 @@ public sealed class RelayBackend : IAgentBackend
                 return;
             }
 
-            // Numbered afresh if the hub restarted; what was missed meanwhile shows when the transcript reloads.
+            // Numbered afresh if the hub restarted; what was missed meanwhile shows when the transcript reloads, and the
+            // host's open cards (a standing event, in every buffer) close the ones answered meanwhile.
             lock (_order)
             {
                 _next = watch.Next;
+                if (watch.Buffer.Select(RelayCodec.Decode).OfType<RelayPendingEvent>().LastOrDefault() is { } pending)
+                {
+                    EventReceived?.Invoke(pending);
+                }
             }
         }
         catch (Exception)
@@ -445,6 +456,40 @@ public sealed class RelayPublisher : IAsyncDisposable
         {
             _queue.Enqueue(json);
         }
+
+        TrackPending(e);
+    }
+
+    /// <summary>
+    /// The session's open cards, as far as the events sent say: a card requested and not yet answered or withdrawn.
+    /// </summary>
+    private readonly List<PermissionRequest> _pending = [];
+
+    /// <summary>A card opened or closed: the viewers get the whole list again, so one that missed an event catches up.</summary>
+    private void TrackPending(AgentEvent e)
+    {
+        lock (_pending)
+        {
+            var changed = e switch
+            {
+                PermissionRequestedEvent requested => AddPending(requested.Request),
+                PermissionCancelledEvent cancelled => _pending.RemoveAll(r => r.RequestId == cancelled.RequestId) > 0,
+                RelayAnsweredEvent answered => _pending.RemoveAll(r => r.RequestId == answered.RequestId) > 0,
+                ProcessExitedEvent => _pending.RemoveAll(_ => true) > 0,
+                _ => false,
+            };
+            if (!changed) return;
+
+            PublishStanding(new RelayPendingEvent([.. _pending]));
+        }
+    }
+
+    private bool AddPending(PermissionRequest request)
+    {
+        if (_pending.Any(r => r.RequestId == request.RequestId)) return false;
+
+        _pending.Add(request);
+        return true;
     }
 
     private readonly ConcurrentDictionary<Type, string> _standing = new();
@@ -620,5 +665,6 @@ internal sealed class OptionalJsonElementConverter : JsonConverter<JsonElement>
 [JsonSerializable(typeof(RelayAnsweredEvent))]
 [JsonSerializable(typeof(RelayPromptEvent))]
 [JsonSerializable(typeof(RelayContextEvent))]
+[JsonSerializable(typeof(RelayPendingEvent))]
 [JsonSerializable(typeof(RelayInput))]
 internal sealed partial class RelayJson : JsonSerializerContext;

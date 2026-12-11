@@ -4455,15 +4455,27 @@ public sealed partial class SessionViewModel : ObservableObject
     {
         foreach (var pending in snapshot.PendingPermissions)
         {
-            var alreadyShown = Items.OfType<PermissionItem>().Any(i => i.Request.RequestId == pending.RequestId && !i.IsAnswered);
-            if (alreadyShown) continue;
+            ShowCard(pending);
 
-            var card = QuestionItem.CanShow(pending)
-                ? new QuestionItem(pending, Folder, Answer)
-                : new PermissionItem(pending, Folder, Answer);
-            Items.Add(card);
-            PendingPermission = card;
+            // The stream started after the request: the watching PCs get it now.
+            _relay?.Publish(new PermissionRequestedEvent(pending));
         }
+    }
+
+    /// <summary>
+    /// Shows a card for a permission request, unless one shows it already; false when one did.
+    /// </summary>
+    private bool ShowCard(PermissionRequest request)
+    {
+        var alreadyShown = Items.OfType<PermissionItem>().Any(i => i.Request.RequestId == request.RequestId && !i.IsAnswered);
+        if (alreadyShown) return false;
+
+        var card = QuestionItem.CanShow(request)
+            ? new QuestionItem(request, Folder, Answer)
+            : new PermissionItem(request, Folder, Answer);
+        Items.Add(card);
+        PendingPermission = card;
+        return true;
     }
 
     /// <summary>
@@ -4838,6 +4850,10 @@ public sealed partial class SessionViewModel : ObservableObject
                 OnRelayAnswered(answered);
                 break;
 
+            case RelayPendingEvent pending:
+                OnRelayPending(pending);
+                break;
+
             case RelayContextEvent context:
                 ShowRelayedContext(context);
                 break;
@@ -5055,11 +5071,8 @@ public sealed partial class SessionViewModel : ObservableObject
                 break;
 
             case PermissionRequestedEvent p:
-                var card = QuestionItem.CanShow(p.Request)
-                    ? new QuestionItem(p.Request, Folder, Answer)
-                    : new PermissionItem(p.Request, Folder, Answer);
-                Items.Add(card);
-                PendingPermission = card;
+                if (!ShowCard(p.Request)) break;
+
                 ContentChanged?.Invoke();
                 _main.OnPermissionRequested(this);
                 break;

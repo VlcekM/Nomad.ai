@@ -42,6 +42,8 @@ public sealed class RelayCodecTests
         new RelayAnsweredEvent("r", "PC-B"),
         new RelayPromptEvent("hi", "u", "PC-A"),
         new RelayContextEvent(23_000, 200_000),
+        new RelayPendingEvent([new PermissionRequest { RequestId = "r", ToolName = "AskUserQuestion", Input = Input }]),
+        new RelayPendingEvent([]),
     ];
 
     [Theory]
