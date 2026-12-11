@@ -453,7 +453,7 @@ public partial class MainWindow : Window
         {
             if (e.PropertyName == nameof(MainViewModel.IsSettingsOpen) && vm.IsSettingsOpen)
             {
-                Dispatcher.UIThread.Post(() => SettingsHost.Focus(), DispatcherPriority.Loaded);
+                Dispatcher.UIThread.Post(SettingsHost.FocusSearch, DispatcherPriority.Loaded);
             }
         };
     }
@@ -1848,6 +1848,12 @@ public partial class MainWindow : Window
             _vm.OpenSettingsCommand.Execute(null);
             var page = Enum.TryParse<SettingsPageKind>(dev.SettingsPage, ignoreCase: true, out var asked) ? asked : SettingsPageKind.General;
             if (_vm.SettingsPage is { } settings) settings.Page = page;
+            if (dev.SettingsSearch is { } query && _vm.SettingsPage is { } searched)
+            {
+                // After the settings' field has taken focus (which clears a search from before).
+                DispatcherTimer.RunOnce(() => searched.SearchText = query, TimeSpan.FromMilliseconds(500));
+            }
+
             if (page == SettingsPageKind.Updates)
             {
                 // The release list comes from GitHub: wait for it (at most 20 s).

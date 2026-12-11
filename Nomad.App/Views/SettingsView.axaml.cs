@@ -15,6 +15,80 @@ public partial class SettingsView : UserControl
         AddHandler(KeyDownEvent, OnKeyDown, RoutingStrategies.Tunnel);
     }
 
+    #region Search
+
+    /// <summary>
+    /// Filters the pages by the view model's <see cref="SettingsViewModel.SearchText"/>.
+    /// </summary>
+    private readonly SettingsSearch _search = new();
+
+    /// <summary>
+    /// The view model whose search is followed.
+    /// </summary>
+    private SettingsViewModel? _searched;
+
+    /// <summary>
+    /// The settings opened: a search from before is gone, and typing goes into the search field.
+    /// </summary>
+    public void FocusSearch()
+    {
+        if (DataContext is SettingsViewModel vm) vm.SearchText = "";
+
+        SearchBox.Focus();
+    }
+
+    protected override void OnDataContextChanged(EventArgs e)
+    {
+        base.OnDataContextChanged(e);
+        if (_searched is not null) _searched.PropertyChanged -= OnViewModelChanged;
+
+        _searched = DataContext as SettingsViewModel;
+        if (_searched is not null) _searched.PropertyChanged += OnViewModelChanged;
+
+        ApplySearch();
+    }
+
+    private void OnViewModelChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(SettingsViewModel.SearchText)) ApplySearch();
+    }
+
+    /// <summary>
+    /// Shows the pages' matches for the current search (the current page whole without one), from the top.
+    /// </summary>
+    private void ApplySearch()
+    {
+        var query = _searched?.IsSearching == true ? _searched.SearchText : "";
+        var any = _search.Apply(Pages, query);
+
+        Pages.Classes.Set("searching", query.Length > 0);
+        NoMatches.IsVisible = !any;
+        PageScroll.Offset = default;
+    }
+
+    /// <summary>
+    /// Ctrl+F goes to the search field; Esc in it clears a search before it closes the settings. Returns whether the key was used.
+    /// </summary>
+    private bool HandleSearchKey(KeyEventArgs e)
+    {
+        if (e.Key == Key.F && e.KeyModifiers == KeyModifiers.Control)
+        {
+            SearchBox.Focus();
+            SearchBox.SelectAll();
+            return true;
+        }
+
+        if (e.Key == Key.Escape && _searched is { IsSearching: true } vm)
+        {
+            vm.SearchText = "";
+            return true;
+        }
+
+        return false;
+    }
+
+    #endregion
+
     private void OnCloseClick(object? sender, RoutedEventArgs e) => Close();
 
     private async void OnCopyDeviceCodeClick(object? sender, RoutedEventArgs e)
@@ -251,6 +325,12 @@ public partial class SettingsView : UserControl
                 vm.SetFilesViewKey(new KeyGesture(e.Key, e.KeyModifiers).ToString());
             }
 
+            return;
+        }
+
+        if (HandleSearchKey(e))
+        {
+            e.Handled = true;
             return;
         }
 

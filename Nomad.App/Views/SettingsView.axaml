@@ -27,6 +27,43 @@
       <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
       <Setter Property="Margin" Value="0,0,0,10" />
     </Style>
+    <!-- Search: the page a result is on, over its sections; the field's frame and its clear button, as the sidebar's. -->
+    <Style Selector="TextBlock.searchpage">
+      <Setter Property="FontSize" Value="{DynamicResource UiFontSizeSmall}" />
+      <Setter Property="FontWeight" Value="Medium" />
+      <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
+      <Setter Property="Margin" Value="0,0,0,6" />
+    </Style>
+    <Style Selector="StackPanel#Pages.searching > StackPanel.page">
+      <Setter Property="Margin" Value="0,0,0,36" />
+    </Style>
+    <Style Selector="Border.searchframe">
+      <Setter Property="BorderBrush" Value="Transparent" />
+      <Setter Property="Transitions">
+        <Transitions>
+          <BrushTransition Property="BorderBrush" Duration="0:0:0.15" Easing="CubicEaseOut" />
+        </Transitions>
+      </Setter>
+    </Style>
+    <Style Selector="Border.searchframe:pointerover">
+      <Setter Property="BorderBrush" Value="{DynamicResource BorderInputBrush}" />
+    </Style>
+    <Style Selector="Border.searchframe:focus-within">
+      <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+    </Style>
+    <Style Selector="Button#ClearSearchButton">
+      <Setter Property="Opacity" Value="0" />
+      <Setter Property="IsHitTestVisible" Value="False" />
+      <Setter Property="Transitions">
+        <Transitions>
+          <DoubleTransition Property="Opacity" Duration="0:0:0.15" Easing="CubicEaseOut" />
+        </Transitions>
+      </Setter>
+    </Style>
+    <Style Selector="Button#ClearSearchButton.shown">
+      <Setter Property="Opacity" Value="1" />
+      <Setter Property="IsHitTestVisible" Value="True" />
+    </Style>
     <Style Selector="TextBlock.rowlabel">
       <Setter Property="FontSize" Value="{DynamicResource UiFontSizeLarge}" />
       <Setter Property="FontWeight" Value="Medium" />
@@ -230,6 +267,30 @@
       <Border Background="{DynamicResource BgMainBrush}" BorderBrush="{DynamicResource BorderCardBrush}" BorderThickness="0,0,1,0">
         <StackPanel Margin="12,0" Spacing="1">
           <TextBlock Text="Settings" Classes="section" FontSize="{DynamicResource UiFontSizeSmall}" Margin="8,30,0,10" />
+          <Border Classes="searchframe" Height="30" CornerRadius="8" Margin="0,0,0,8" BorderThickness="1"
+                  Background="{DynamicResource BgSearchBrush}">
+            <Grid ColumnDefinitions="Auto,*,Auto">
+              <c:Icon Size="13" Data="{StaticResource IconSearch}" Stroke="{DynamicResource TextMutedBrush}" Margin="9,0,8,0" />
+              <TextBox Name="SearchBox"
+                       Grid.Column="1"
+                       Theme="{StaticResource BareTextBox}"
+                       PlaceholderText="Search settings"
+                       Text="{Binding SearchText}"
+                       FontSize="{DynamicResource UiFontSize}"
+                       Margin="0,0,4,0" />
+              <Button Grid.Column="2"
+                      Name="ClearSearchButton"
+                      Theme="{StaticResource IconButton}"
+                      Width="20" Height="20"
+                      Margin="0,0,3,0"
+                      Focusable="False"
+                      Command="{Binding ClearSearchCommand}"
+                      Classes.shown="{Binding IsSearching}"
+                      ToolTip.Tip="Clear search">
+                <c:Icon Size="10" Data="{StaticResource IconClose}" Stroke="{DynamicResource TextMutedBrush}" />
+              </Button>
+            </Grid>
+          </Border>
           <Button Theme="{StaticResource NavButton}" Classes.selected="{Binding IsGeneralPage}"
                   Command="{Binding ShowPageCommand}" CommandParameter="{x:Static vm:SettingsPageKind.General}">
             <StackPanel Orientation="Horizontal" Spacing="10">
@@ -284,12 +345,14 @@
 
       <!-- Pages -->
       <Panel Grid.Column="1">
-        <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
-          <Panel Margin="24,58,34,32">
+        <ScrollViewer Name="PageScroll" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+          <StackPanel Name="Pages" Margin="24,58,34,32">
+            <TextBlock Name="NoMatches" Classes="rowhint" IsVisible="False" Text="No settings match." />
 
             <!-- General: the window, old sessions -->
             <StackPanel Classes="page" IsVisible="{Binding IsGeneralPage}">
               <StackPanel.RenderTransform><TranslateTransform /></StackPanel.RenderTransform>
+              <TextBlock Classes="searchpage" Text="General" IsVisible="{Binding IsSearching}" />
               <TextBlock Text="Window" Classes="pagetitle" />
 
               <Grid Classes="row" ColumnDefinitions="*,Auto">
@@ -534,6 +597,7 @@
             <!-- Appearance: colors, text, layout -->
             <StackPanel Classes="page" IsVisible="{Binding IsAppearancePage}">
               <StackPanel.RenderTransform><TranslateTransform /></StackPanel.RenderTransform>
+              <TextBlock Classes="searchpage" Text="Appearance" IsVisible="{Binding IsSearching}" />
               <TextBlock Text="Theme" Classes="pagetitle" />
 
               <Grid Classes="row" ColumnDefinitions="*,Auto">
@@ -760,6 +824,7 @@
             <!-- Files: the Files view and its editor -->
             <StackPanel Classes="page" IsVisible="{Binding IsFilesPage}">
               <StackPanel.RenderTransform><TranslateTransform /></StackPanel.RenderTransform>
+              <TextBlock Classes="searchpage" Text="Files" IsVisible="{Binding IsSearching}" />
               <TextBlock Text="Files view" Classes="pagetitle" />
 
               <Grid Classes="row" ColumnDefinitions="*,Auto">
@@ -848,6 +913,7 @@
             <!-- Agents: the CLIs, subscription sign-in, new sessions' defaults, models -->
             <StackPanel Classes="page" IsVisible="{Binding IsAgentsPage}">
               <StackPanel.RenderTransform><TranslateTransform /></StackPanel.RenderTransform>
+              <TextBlock Classes="searchpage" Text="Agents" IsVisible="{Binding IsSearching}" />
               <TextBlock Text="Coding agents" Classes="pagetitle" />
               <TextBlock Text="Sign in to each CLI with your subscription in the browser, or point Nomad.ai at a custom executable path."
                          Classes="rowhint" Margin="0,-4,0,14" />
@@ -1433,6 +1499,7 @@
             <!-- Remote Control -->
             <StackPanel Classes="page" IsVisible="{Binding IsRemoteControlPage}">
               <StackPanel.RenderTransform><TranslateTransform /></StackPanel.RenderTransform>
+              <TextBlock Classes="searchpage" Text="Remote Control" IsVisible="{Binding IsSearching}" />
               <TextBlock Text="Remote Control" Classes="pagetitle" />
 
               <Grid Classes="row" ColumnDefinitions="*,Auto">
@@ -1507,6 +1574,7 @@
             <!-- Hub -->
             <StackPanel Classes="page" IsVisible="{Binding IsHubPage}">
               <StackPanel.RenderTransform><TranslateTransform /></StackPanel.RenderTransform>
+              <TextBlock Classes="searchpage" Text="Hub" IsVisible="{Binding IsSearching}" />
               <TextBlock Text="Nomad Hub" Classes="pagetitle" />
               <TextBlock Text="A hub you host keeps this PC's sessions and your other PCs' in step, and adds up everyone's token use. Without one, Nomad works on its own."
                          Classes="rowhint" TextWrapping="Wrap" Margin="0,0,0,8" />
@@ -1719,6 +1787,7 @@
             <!-- Updates -->
             <StackPanel Classes="page" IsVisible="{Binding IsUpdatesPage}">
               <StackPanel.RenderTransform><TranslateTransform /></StackPanel.RenderTransform>
+              <TextBlock Classes="searchpage" Text="Updates" IsVisible="{Binding IsSearching}" />
               <TextBlock Text="Updates" Classes="pagetitle" />
 
               <Grid Classes="row" ColumnDefinitions="*,Auto">
@@ -1825,7 +1894,7 @@
                 </ItemsControl.ItemTemplate>
               </ItemsControl>
             </StackPanel>
-          </Panel>
+          </StackPanel>
         </ScrollViewer>
 
         <Button Theme="{StaticResource IconButton}"

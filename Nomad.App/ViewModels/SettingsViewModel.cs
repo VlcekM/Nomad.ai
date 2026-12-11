@@ -1,4 +1,4 @@
-using System.Collections.ObjectModel;
+﻿using System.Collections.ObjectModel;
 using Avalonia;
 using Avalonia.Media;
 using Avalonia.Styling;
@@ -181,28 +181,54 @@ public sealed partial class SettingsViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(IsRemoteControlPage), nameof(IsHubPage), nameof(IsUpdatesPage))]
     public partial SettingsPageKind Page { get; set; }
 
-    public bool IsGeneralPage => Page == SettingsPageKind.General;
+    // While a search shows every page's matches, no page is the current one (none is selected in the navigation).
+    public bool IsGeneralPage => IsPage(SettingsPageKind.General);
 
-    public bool IsAppearancePage => Page == SettingsPageKind.Appearance;
+    public bool IsAppearancePage => IsPage(SettingsPageKind.Appearance);
 
-    public bool IsFilesPage => Page == SettingsPageKind.Files;
+    public bool IsFilesPage => IsPage(SettingsPageKind.Files);
 
-    public bool IsAgentsPage => Page == SettingsPageKind.Agents;
+    public bool IsAgentsPage => IsPage(SettingsPageKind.Agents);
 
-    public bool IsRemoteControlPage => Page == SettingsPageKind.RemoteControl;
+    public bool IsRemoteControlPage => IsPage(SettingsPageKind.RemoteControl);
 
-    public bool IsHubPage => Page == SettingsPageKind.Hub;
+    public bool IsHubPage => IsPage(SettingsPageKind.Hub);
 
-    public bool IsUpdatesPage => Page == SettingsPageKind.Updates;
+    public bool IsUpdatesPage => IsPage(SettingsPageKind.Updates);
+
+    private bool IsPage(SettingsPageKind page) => !IsSearching && Page == page;
 
     /// <summary>Nomad Hub (Settings › Hub).</summary>
     public HubViewModel Hub => _main.Hub;
 
     /// <summary>
-    /// Shows a page; the navigation's buttons pass theirs.
+    /// Shows a page; the navigation's buttons pass theirs. Ends a search, which shows every page's matches instead.
     /// </summary>
     [RelayCommand]
-    private void ShowPage(SettingsPageKind page) => Page = page;
+    private void ShowPage(SettingsPageKind page)
+    {
+        SearchText = "";
+        Page = page;
+    }
+
+    /// <summary>
+    /// What the settings are filtered by (the field over the navigation); empty shows the current page whole.
+    /// </summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsSearching), nameof(IsGeneralPage), nameof(IsAppearancePage), nameof(IsFilesPage), nameof(IsAgentsPage))]
+    [NotifyPropertyChangedFor(nameof(IsRemoteControlPage), nameof(IsHubPage), nameof(IsUpdatesPage))]
+    public partial string SearchText { get; set; } = "";
+
+    /// <summary>
+    /// Whether a search filters the settings: every page with a match shows, under its name.
+    /// </summary>
+    public bool IsSearching => !string.IsNullOrWhiteSpace(SearchText);
+
+    /// <summary>
+    /// Ends the search (its field's clear button, or Esc in it).
+    /// </summary>
+    [RelayCommand]
+    private void ClearSearch() => SearchText = "";
 
     /// <summary>
     /// The Agents page checks each CLI's sign-in status, Hub refreshes devices, and Updates loads releases when shown.

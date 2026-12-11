@@ -19,6 +19,7 @@ namespace Nomad.App.Infrastructure;
 /// --dev-menu model|mode|folder|branch|plus|workflows|usage|remote|update|list|alivelist|row|forkrow|group|composer   open a menu (the update prompt, the composer's edit menu, the Idle or Alive list options, the first Idle row's, forked row's or folder heading's context menu) before the screenshot
 /// --dev-settings-open [appearance|files|agents|remotecontrol|hub|updates]  open the settings dialog (or that page) before the screenshot
 /// --dev-settings &lt;path&gt;        settings file to use instead of %APPDATA%\Nomad\settings.json
+/// --dev-settings-search "text"  filter the open settings by that search (with --dev-settings-open)
 /// --dev-add-phone               press Settings › Hub's Add phone once the hub is connected (with --dev-hub and --dev-settings-open hub)
 /// --dev-lean                    run the CLI with a small tool set and no MCP servers/skills
 /// --dev-phone                   start the phone folders' Remote Control servers (scripted runs skip them)
@@ -91,6 +92,11 @@ public sealed class DevOptions
     /// <c>--dev-settings-open page</c>: the settings page to show (a <c>SettingsPageKind</c> name, any case); null for General.
     /// </summary>
     public string? SettingsPage { get; private set; }
+
+    /// <summary>
+    /// <c>--dev-settings-search text</c>: what the open settings are filtered by; null for no search.
+    /// </summary>
+    public string? SettingsSearch { get; private set; }
     public string? SettingsPath { get; private set; }
     public bool Lean { get; private set; }
 
@@ -216,6 +222,7 @@ public sealed class DevOptions
 
                     break;
                 case "--dev-queue": o.Queue.Add(Next().Replace("\\n", "\n")); break;
+                case "--dev-settings-search": o.SettingsSearch = Next(); break;
                 case "--dev-settings-open":
                     o.SettingsOpen = true;
                     if (i + 1 < args.Length && !args[i + 1].StartsWith("--", StringComparison.Ordinal)) o.SettingsPage = args[++i];
