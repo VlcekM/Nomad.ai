@@ -13,19 +13,20 @@ namespace Nomad.App.Views;
 /// Filters the settings pages by a search. A page's children are its sections: a <c>pagetitle</c> and the rows under it, split by
 /// <c>rowline</c>s. A row stays when every word of the search is in its text, its section's title or its page's name (the page's
 /// <c>searchpage</c> heading); a section stays with any row, a page with any section. What a search hides is hidden over the
-/// controls' own visibility (above their bindings), and given back to them as it was when the search changes or ends.
+/// controls' own visibility (above their bindings), and given back to them when the search changes or ends; a value that stays the
+/// same from one search to the next is left in place, so nothing shown already plays its entrance again.
 /// </summary>
 internal sealed class SettingsSearch
 {
     /// <summary>
-    /// What the current search puts over controls' own values (visibility, a first title's margin), each undone by disposing it.
+    /// What the current search puts over controls' own values (visibility, a first title's margin): the value, and how to undo it.
     /// </summary>
-    private readonly List<IDisposable> _overrides = [];
+    private readonly Dictionary<(Control Control, AvaloniaProperty Property), (object? Value, IDisposable Undo)> _overrides = [];
 
     /// <summary>
-    /// The controls the current search hides.
+    /// What the search being applied wants over controls' own values; becomes <see cref="_overrides"/> once it is worked out.
     /// </summary>
-    private readonly HashSet<Control> _hidden = [];
+    private readonly Dictionary<(Control Control, AvaloniaProperty Property), object?> _wanted = [];
 
     /// <summary>
     /// How a row a search change brings back fades in.
@@ -43,22 +44,24 @@ internal sealed class SettingsSearch
 
     /// <summary>
     /// Filters the <c>page</c> panels among <paramref name="pages"/>' children by <paramref name="query"/>; an empty one gives every
-    /// control its own visibility back. Returns whether anything matched (always, with no query).
+    /// control its own values back. Returns whether anything matched (always, with no query).
     /// </summary>
     public bool Apply(Panel pages, string query)
     {
-        var hiddenBefore = _hidden.ToHashSet();
-        Clear();
+        var hiddenBefore = Hidden();
+        _wanted.Clear();
 
         var words = query.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
-        if (words.Length == 0) return true;
-
-        var any = false;
-        foreach (var page in pages.Children.OfType<StackPanel>().Where(p => p.Classes.Contains("page")))
+        var any = words.Length == 0;
+        if (!any)
         {
-            any |= FilterPage(page, words);
+            foreach (var page in pages.Children.OfType<StackPanel>().Where(p => p.Classes.Contains("page")))
+            {
+                any |= FilterPage(page, words);
+            }
         }
 
+        Commit();
         FadeInShown(hiddenBefore);
         return any;
     }
@@ -74,12 +77,12 @@ internal sealed class SettingsSearch
         foreach (var (title, items) in Sections(page))
         {
             var shown = FilterSection(name + " " + title?.Text, title, items, words);
-            if (shown && !matched && title is not null) Override(title, Layoutable.MarginProperty, new Thickness(0, 0, 0, 10));
+            if (shown && !matched && title is not null) Want(title, Layoutable.MarginProperty, new Thickness(0, 0, 0, 10));
 
             matched |= shown;
         }
 
-        Force(page, matched);
+        Want(page, Visual.IsVisibleProperty, matched);
         return matched;
     }
 
@@ -112,15 +115,15 @@ internal sealed class SettingsSearch
     /// </summary>
     private bool FilterSection(string context, TextBlock? title, List<Control> items, string[] words)
     {
-        var shown = items.Where(i => !IsRowline(i) && i.IsVisible && Matches(context + " " + TextOf(i), words)).ToHashSet();
+        var shown = items.Where(i => !IsRowline(i) && OwnVisibility(i) && Matches(context + " " + TextOf(i), words)).ToHashSet();
         for (var i = 0; i < items.Count; i++)
         {
             var item = items[i];
             var keep = IsRowline(item) ? KeepsRowline(items, i, shown) : shown.Contains(item);
-            if (!keep) Force(item, false);
+            if (!keep) Want(item, Visual.IsVisibleProperty, false);
         }
 
-        if (title is not null && shown.Count == 0) Force(title, false);
+        if (title is not null && shown.Count == 0) Want(title, Visual.IsVisibleProperty, false);
 
         return shown.Count > 0;
     }
@@ -136,7 +139,16 @@ internal sealed class SettingsSearch
         return shownBefore && next is not null && shown.Contains(next);
     }
 
+    /// <summary>
+    /// Whether a page's child is one of the thin lines between rows.
+    /// </summary>
     private static bool IsRowline(Control control) => control is Border && control.Classes.Contains("rowline");
+
+    /// <summary>
+    /// A control's visibility without the search's: what its binding or its own value says, else visible (the default).
+    /// </summary>
+    private static bool OwnVisibility(Control control) => control.GetBaseValue(Visual.IsVisibleProperty) is not { HasValue: true } own
+        || own.Value;
 
     /// <summary>
     /// The text a row shows: its text blocks' (the ones not hidden inside it), joined.
@@ -160,39 +172,46 @@ internal sealed class SettingsSearch
         return true;
     }
 
+    /// <summary>
+    /// Whether every word of the search is in <paramref name="text"/>, in any case.
+    /// </summary>
     private static bool Matches(string text, string[] words) =>
         words.All(w => text.Contains(w, StringComparison.CurrentCultureIgnoreCase));
 
     /// <summary>
-    /// Puts a visibility over a control's own until the search changes.
+    /// Notes a value the search being applied puts over a control's own.
     /// </summary>
-    private void Force(Control control, bool visible)
-    {
-        Override(control, Visual.IsVisibleProperty, visible);
-        if (!visible) _hidden.Add(control);
-    }
+    private void Want<T>(Control control, StyledProperty<T> property, T value) => _wanted[(control, property)] = value;
 
     /// <summary>
-    /// Puts a value over a control's own (its binding's or style's too) until the search changes.
+    /// Makes the overrides what <see cref="_wanted"/> says: undoes the ones no longer wanted or wanted with another value, and puts
+    /// the new ones in place (above bindings and styles); the ones that stay the same are left alone.
     /// </summary>
-    private void Override<T>(Control control, StyledProperty<T> property, T value)
+    private void Commit()
     {
-        if (control.SetValue(property, value, BindingPriority.Animation) is { } undo) _overrides.Add(undo);
-    }
-
-    /// <summary>
-    /// Gives every control its own visibility back.
-    /// </summary>
-    private void Clear()
-    {
-        foreach (var undo in _overrides)
+        foreach (var key in _overrides.Keys.ToList())
         {
-            undo.Dispose();
+            if (_wanted.TryGetValue(key, out var value) && Equals(value, _overrides[key].Value)) continue;
+
+            _overrides[key].Undo.Dispose();
+            _overrides.Remove(key);
         }
 
-        _overrides.Clear();
-        _hidden.Clear();
+        foreach (var ((control, property), value) in _wanted)
+        {
+            if (_overrides.ContainsKey((control, property))) continue;
+
+            if (control.SetValue(property, value, BindingPriority.Animation) is { } undo) _overrides[(control, property)] = (value, undo);
+        }
     }
+
+    /// <summary>
+    /// The controls the current search hides.
+    /// </summary>
+    private HashSet<Control> Hidden() =>
+        _overrides.Where(o => o.Key.Property == Visual.IsVisibleProperty && Equals(o.Value.Value, false))
+            .Select(o => o.Key.Control)
+            .ToHashSet();
 
     /// <summary>
     /// Fades in the rows (and titles) the last search hid that this one shows. Pages fade in by their own style as they show.

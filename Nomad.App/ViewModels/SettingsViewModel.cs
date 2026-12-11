@@ -181,7 +181,6 @@ public sealed partial class SettingsViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(IsRemoteControlPage), nameof(IsHubPage), nameof(IsUpdatesPage))]
     public partial SettingsPageKind Page { get; set; }
 
-    // While a search shows every page's matches, no page is the current one (none is selected in the navigation).
     public bool IsGeneralPage => IsPage(SettingsPageKind.General);
 
     public bool IsAppearancePage => IsPage(SettingsPageKind.Appearance);
@@ -196,6 +195,9 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     public bool IsUpdatesPage => IsPage(SettingsPageKind.Updates);
 
+    /// <summary>
+    /// Whether a page is the one shown (and selected in the navigation). While a search shows every page's matches, none is.
+    /// </summary>
     private bool IsPage(SettingsPageKind page) => !IsSearching && Page == page;
 
     /// <summary>Nomad Hub (Settings › Hub).</summary>

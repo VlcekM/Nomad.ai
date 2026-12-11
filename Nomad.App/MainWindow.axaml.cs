@@ -1,4 +1,4 @@
-using System.Runtime.InteropServices;
+﻿using System.Runtime.InteropServices;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
@@ -1775,6 +1775,16 @@ public partial class MainWindow : Window
         }
     }
 
+    /// <summary>
+    /// <c>--dev-settings-search</c>: filters the open settings.
+    /// </summary>
+    private void SearchSettings(string query)
+    {
+        if (_vm.SettingsPage is { } settings) settings.SearchText = query;
+
+        Console.Error.WriteLine($"--dev-settings-search {query}");
+    }
+
     /// <summary><c>--dev-key</c>: a key press routed like a real one, from the focused control up.</summary>
     private void PressKey(KeyGesture gesture)
     {
@@ -1848,10 +1858,10 @@ public partial class MainWindow : Window
             _vm.OpenSettingsCommand.Execute(null);
             var page = Enum.TryParse<SettingsPageKind>(dev.SettingsPage, ignoreCase: true, out var asked) ? asked : SettingsPageKind.General;
             if (_vm.SettingsPage is { } settings) settings.Page = page;
-            if (dev.SettingsSearch is { } query && _vm.SettingsPage is { } searched)
+            foreach (var (query, at) in dev.SettingsSearches)
             {
                 // After the settings' field has taken focus (which clears a search from before).
-                DispatcherTimer.RunOnce(() => searched.SearchText = query, TimeSpan.FromMilliseconds(500));
+                DispatcherTimer.RunOnce(() => SearchSettings(query), TimeSpan.FromSeconds(at));
             }
 
             if (page == SettingsPageKind.Updates)

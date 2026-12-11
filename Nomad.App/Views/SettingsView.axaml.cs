@@ -1,4 +1,4 @@
-using Avalonia.Input.Platform;
+﻿using Avalonia.Input.Platform;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
@@ -37,6 +37,9 @@ public partial class SettingsView : UserControl
         SearchBox.Focus();
     }
 
+    /// <summary>
+    /// Follows the new view model's search, and shows the pages for it.
+    /// </summary>
     protected override void OnDataContextChanged(EventArgs e)
     {
         base.OnDataContextChanged(e);
@@ -48,6 +51,9 @@ public partial class SettingsView : UserControl
         ApplySearch();
     }
 
+    /// <summary>
+    /// The search changed: the pages show its matches.
+    /// </summary>
     private void OnViewModelChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
     {
         if (e.PropertyName == nameof(SettingsViewModel.SearchText)) ApplySearch();
