@@ -21,6 +21,7 @@ namespace Nomad.App.Infrastructure;
 /// --dev-settings &lt;path&gt;        settings file to use instead of %APPDATA%\Nomad\settings.json
 /// --dev-settings-search "text" [seconds]  filter the open settings by that search, that long after they open (0.5 s; repeatable)
 /// --dev-load-prompt "name"  load that saved prompt into the composer before the screenshot (as clicking it in Saved prompts does)
+/// --dev-save-prompt "name" / --dev-delete-prompt "name"  save the composer's text (with its agent and model) as, or delete, that saved prompt 450 ms after the menu opens
 /// --dev-add-phone               press Settings › Hub's Add phone once the hub is connected (with --dev-hub and --dev-settings-open hub)
 /// --dev-lean                    run the CLI with a small tool set and no MCP servers/skills
 /// --dev-phone                   start the phone folders' Remote Control servers (scripted runs skip them)
@@ -103,6 +104,17 @@ public sealed class DevOptions
     /// <c>--dev-load-prompt name</c>: the saved prompt loaded into the composer before the screenshot; null for none.
     /// </summary>
     public string? LoadPrompt { get; private set; }
+
+    /// <summary>
+    /// <c>--dev-save-prompt name</c>: the name the composer's text is saved under (with its agent and model), shortly after the menu
+    /// opens, as Save does; null for none.
+    /// </summary>
+    public string? SavePrompt { get; private set; }
+
+    /// <summary>
+    /// <c>--dev-delete-prompt name</c>: the saved prompt deleted shortly after the menu opens, as its delete button does; null for none.
+    /// </summary>
+    public string? DeletePrompt { get; private set; }
     public string? SettingsPath { get; private set; }
     public bool Lean { get; private set; }
 
@@ -229,6 +241,8 @@ public sealed class DevOptions
                     break;
                 case "--dev-queue": o.Queue.Add(Next().Replace("\\n", "\n")); break;
                 case "--dev-load-prompt": o.LoadPrompt = Next(); break;
+                case "--dev-save-prompt": o.SavePrompt = Next(); break;
+                case "--dev-delete-prompt": o.DeletePrompt = Next(); break;
                 case "--dev-settings-search":
                     var query = Next();
                     var searchAt = 0.5;

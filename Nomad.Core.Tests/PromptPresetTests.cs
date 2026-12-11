@@ -42,6 +42,12 @@ public class PromptPresetTests
 
             File.WriteAllText(path, "{ not json");
             Assert.Empty(PromptPresetStore.Load(path));
+
+            // Kept out of the way of the next save.
+            Assert.Equal(path + ".unreadable", PromptPresetStore.SetAsideUnreadable(path));
+            Assert.False(File.Exists(path));
+            Assert.Equal("{ not json", File.ReadAllText(path + ".unreadable"));
+            Assert.Null(PromptPresetStore.SetAsideUnreadable(path));
         }
         finally
         {
@@ -61,6 +67,9 @@ public class PromptPresetTests
         Assert.Null(PromptPresetStore.Parse("""{"dark":{"Accent":"#fff"}}"""));
         Assert.Null(PromptPresetStore.Parse("hello"));
         Assert.Null(PromptPresetStore.Parse("42"));
+        Assert.Null(PromptPresetStore.Parse("[null]"));
+        Assert.Null(PromptPresetStore.Parse("""{"prompts":[null]}"""));
+        Assert.Equal("D", Assert.Single(PromptPresetStore.Parse("""{"prompts":[null,{"name":"D","text":"Do d."}]}""")!).Name);
     }
 
     [Fact]

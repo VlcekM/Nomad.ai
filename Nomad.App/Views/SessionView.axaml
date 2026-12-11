@@ -1,4 +1,4 @@
-<UserControl xmlns="https://github.com/avaloniaui"
+﻿<UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="using:Nomad.App.ViewModels"
              xmlns:md="using:Nomad.App.Markdown"
@@ -615,7 +615,7 @@
       <Setter Property="RenderTransform" Value="translateY(0px)" />
     </Style>
 
-    <!-- A saved prompt's buttons fade in over its agent while the pointer is on the row. -->
+    <!-- A saved prompt's buttons fade in at its right while the pointer is on the row. -->
     <Style Selector="Panel.presetrow StackPanel.presetactions">
       <Setter Property="Opacity" Value="0" />
       <Setter Property="IsHitTestVisible" Value="False" />
@@ -629,15 +629,9 @@
       <Setter Property="Opacity" Value="1" />
       <Setter Property="IsHitTestVisible" Value="True" />
     </Style>
-    <Style Selector="Panel.presetrow TextBlock.agentline">
-      <Setter Property="Transitions">
-        <Transitions>
-          <DoubleTransition Property="Opacity" Duration="0:0:0.15" Easing="CubicEaseOut" />
-        </Transitions>
-      </Setter>
-    </Style>
-    <Style Selector="Panel.presetrow:pointerover TextBlock.agentline">
-      <Setter Property="Opacity" Value="0" />
+    <Style Selector="TextBlock.agentline.nothere">
+      <Setter Property="Opacity" Value="0.5" />
+      <Setter Property="TextDecorations" Value="Strikethrough" />
     </Style>
 
     <!-- Section headers inside menus -->
@@ -2088,12 +2082,10 @@
                                           <TextBlock Text="{Binding Preview}" Classes="muted" FontSize="{DynamicResource UiFontSizeSmall}"
                                                      TextTrimming="CharacterEllipsis" />
                                         </StackPanel>
-                                        <!-- Room for the row's buttons, which show over the agent on hover. -->
-                                        <Panel Grid.Column="1" MinWidth="80" Margin="10,0,0,0">
-                                          <TextBlock Classes="hint agentline" Text="{Binding AgentLine}" IsVisible="{Binding HasAgent}"
-                                                     HorizontalAlignment="Right" MaxWidth="150" TextTrimming="CharacterEllipsis"
-                                                     ToolTip.Tip="Loading it switches a new chat to this agent and model" />
-                                        </Panel>
+                                        <!-- Left of the row's buttons, which fade in at the right on hover; dimmed where it won't switch. -->
+                                        <TextBlock Grid.Column="1" Classes="hint agentline" Classes.nothere="{Binding !AppliesHere}"
+                                                   Text="{Binding AgentLine}" IsVisible="{Binding HasAgent}" Margin="10,0,82,0"
+                                                   MaxWidth="140" TextTrimming="CharacterEllipsis" ToolTip.Tip="{Binding AgentTip}" />
                                       </Grid>
                                     </Button>
                                     <StackPanel Classes="presetactions" Orientation="Horizontal" Spacing="2" HorizontalAlignment="Right"

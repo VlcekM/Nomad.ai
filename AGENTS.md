@@ -31,7 +31,7 @@ Then look at the PNG. Useful extras (all listed in `Nomad.App/Infrastructure/Dev
 
 - `--dev-menu model|mode|folder|branch|plus|workflows|usage|remote` opens a status-row menu first (`workflows` the + menu's saved workflows, `prompts` its saved prompts, `list` / `alivelist` the Idle / Alive list options, `row` an Idle row's context menu, `forkrow` a forked row's, `group` a folder heading's, `composer` the composer's edit menu); `--dev-settings-open` the settings (`--dev-settings-search "text" [seconds]` filters them, that long after they open; repeatable);
   `--dev-side-panel` the right-hand panel; `--dev-work-page` the pull requests and issues page (its lists take a few seconds; `--dev-work-sample` adds a made-up repository with every kind of row); `--dev-files [a|b|…]` a chat's Files view, with those files open in tabs (`--dev-files-split` opens the last to the side too).
-- `--dev-compose "/co"` types into the composer (`--dev-load-prompt "name"` loads a saved prompt into it), `--dev-paste-image <file>` attaches an image or file, and
+- `--dev-compose "/co"` types into the composer (`--dev-load-prompt "name"` loads a saved prompt into it; `--dev-save-prompt` / `--dev-delete-prompt "name"` save or delete one while the menu is open), `--dev-paste-image <file>` attaches an image or file, and
   `--dev-drag x1,y1,x2,y2 <seconds>` (repeatable) drags the mouse inside the window (clicks, text selection, a hover at the end; add
   `--dev-drag-ctrl` for a Ctrl+click, `--dev-drag-middle` for a middle-button autoscroll left held).
 - `--dev-key Ctrl+B <seconds>` presses a key on the focused control. Every capture waits 600 ms

@@ -902,7 +902,9 @@ public sealed partial class SessionViewModel : ObservableObject
 
     private void OnCatalogChanged()
     {
-        if (string.IsNullOrEmpty(Model) && IsNew)
+        // A new chat without a model takes the default, as does one on a model the list turns out not to have (a saved prompt's
+        // from another PC, loaded before the list came).
+        if (IsNew && (string.IsNullOrEmpty(Model) || !KnowsModel(Model)))
         {
             Model = DefaultModelFor(Backend);
         }
@@ -1001,6 +1003,18 @@ public sealed partial class SessionViewModel : ObservableObject
     // ------------------------------------------------------------------ menus
 
     public ObservableCollection<MenuOption> ModelOptions { get; } = [];
+
+    /// <summary>
+    /// Whether the agent can run on a model: any id for Claude Code (its CLI takes ones the menu doesn't list), and for the others
+    /// one their list has, or any while the list is still loading.
+    /// </summary>
+    public bool KnowsModel(string id) => Backend switch
+    {
+        AgentBackends.OpenCode => OpenCodeCatalog.Models.Count == 0 || OpenCodeCatalog.Models.Any(m => m.Id == id),
+        AgentBackends.Codex => CodexCatalog.Models.Count == 0 || CodexCatalog.Models.Any(m => m.Id == id),
+        AgentBackends.Antigravity => ModelOptions.Count == 0 || ModelOptions.Any(o => o.Id == id),
+        _ => true,
+    };
 
     /// <summary>
     /// The model menu's "Other models": Claude's newer and older versions besides the four (<see cref="FillOtherModels"/>).

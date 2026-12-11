@@ -1,4 +1,4 @@
-using Avalonia.Input.Platform;
+﻿using Avalonia.Input.Platform;
 using System.Diagnostics;
 using Avalonia;
 using Avalonia.Controls;
@@ -962,7 +962,7 @@ public partial class SessionView : UserControl
                 break;
             case "prompts":
                 PlusButton.Flyout?.ShowAt(PlusButton);
-                Dispatcher.UIThread.Post(() => FlyoutBase.ShowAttachedFlyout(PromptsRow), DispatcherPriority.Loaded);
+                Dispatcher.UIThread.Post(ShowPromptsMenu, DispatcherPriority.Loaded);
                 break;
             case "usage":
                 UsageChip.Flyout?.ShowAt(UsageChip);

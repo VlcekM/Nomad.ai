@@ -29,9 +29,15 @@ public sealed partial class PromptPresetsViewModel : ObservableObject
     /// </summary>
     private readonly List<PromptPreset> _presets;
 
+    /// <summary>
+    /// Loads the saved prompts kept beside the settings at <paramref name="settingsPath"/>. A file that can't be read is moved
+    /// out of the way first (and said), so saving doesn't write over what is in it.
+    /// </summary>
     public PromptPresetsViewModel(string settingsPath)
     {
         _path = PromptPresetStore.PathFor(settingsPath);
+        if (PromptPresetStore.SetAsideUnreadable(_path) is { } aside) Problem = $"The saved prompts couldn't be read; the file is kept as {aside}.";
+
         _presets = PromptPresetStore.Load(_path);
         foreach (var preset in _presets)
         {
@@ -206,22 +212,57 @@ public sealed partial class PromptPresetsViewModel : ObservableObject
             ? preset.Text
             : session.ComposerText.TrimEnd() + "\n\n" + preset.Text;
 
-        if (preset.Backend is not { } backend) return;
-
-        backend = AgentBackends.Normalize(backend);
+        // An agent this Nomad doesn't have (from a newer one, shared), or one a chat past its first prompt can't switch to: the
+        // text only.
+        if (preset.Backend is not { } backend || !AgentBackends.All.Any(b => b.Id == backend)) return;
         if (session.Backend != backend && !session.IsNew) return;
 
         // A new chat takes them as they are, not as the next chats' defaults (as picking them in the menus makes them); a chat
         // with a conversation switches its model as the menu does, asking first when that rereads the conversation.
+        // A model the agent doesn't list on this PC (OpenCode connected to other providers, say) leaves the chat's.
+        if (session.IsNew) session.Backend = backend;
+
+        if (preset.Model is not { Length: > 0 } model || !session.KnowsModel(model)) return;
+
         if (session.IsNew)
         {
-            session.Backend = backend;
-            if (preset.Model is { Length: > 0 } fresh) session.Model = fresh;
+            session.Model = model;
         }
-        else if (preset.Model is { Length: > 0 } model)
+        else
         {
             await session.SelectModelAsync(model);
         }
+    }
+
+    /// <summary>
+    /// Notes on each row whether loading it in <paramref name="session"/> switches to its agent and model, and why not (the menu
+    /// is about to open there).
+    /// </summary>
+    public void Describe(SessionViewModel session)
+    {
+        foreach (var row in Rows)
+        {
+            row.NotHere = WhyNotHere(row.Preset, session);
+        }
+    }
+
+    /// <summary>
+    /// Why loading a preset in a chat puts in only its text, though it was saved with an agent and model; null when it switches.
+    /// </summary>
+    private static string? WhyNotHere(PromptPreset preset, SessionViewModel session)
+    {
+        if (preset.Backend is not { } backend) return null;
+
+        if (!AgentBackends.All.Any(b => b.Id == backend)) return $"This Nomad has no agent \"{backend}\": only the text goes in.";
+
+        var agent = AgentBackends.Name(backend);
+        if (session.Backend != backend && !session.IsNew)
+        {
+            return $"This chat runs on {session.BackendName}, so only the text goes in; in a new chat it switches to {agent}.";
+        }
+
+        var knowsModel = preset.Model is not { Length: > 0 } model || session.Backend != backend || session.KnowsModel(model);
+        return knowsModel ? null : $"{agent} doesn't list {preset.ModelName ?? preset.Model} on this PC: the chat keeps its model.";
     }
 
     #endregion
@@ -305,4 +346,21 @@ public sealed partial class PromptPresetRow(PromptPreset preset) : ObservableObj
     /// Whether loading it switches the agent and model.
     /// </summary>
     public bool HasAgent => Preset.Backend is not null;
+
+    /// <summary>
+    /// Why loading it in the chat whose menu is open puts in only the text (its agent line dims, saying so); null when it switches.
+    /// </summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(AppliesHere), nameof(AgentTip))]
+    public partial string? NotHere { get; set; }
+
+    /// <summary>
+    /// Whether loading it in the chat whose menu is open switches to its agent and model.
+    /// </summary>
+    public bool AppliesHere => NotHere is null;
+
+    /// <summary>
+    /// The agent line's tooltip: what loading it does here.
+    /// </summary>
+    public string AgentTip => NotHere ?? "Loading it switches a new chat to this agent and model";
 }

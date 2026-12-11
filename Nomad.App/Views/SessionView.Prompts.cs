@@ -27,7 +27,16 @@ public partial class SessionView
     /// <summary>
     /// Opens the Saved prompts menu beside the + menu.
     /// </summary>
-    private void OnPromptsRowClick(object? sender, RoutedEventArgs e) => FlyoutBase.ShowAttachedFlyout(PromptsRow);
+    private void OnPromptsRowClick(object? sender, RoutedEventArgs e) => ShowPromptsMenu();
+
+    /// <summary>
+    /// Opens the Saved prompts menu, its rows saying which won't switch this chat's agent and model.
+    /// </summary>
+    private void ShowPromptsMenu()
+    {
+        Vm?.PromptPresets.Describe(Vm);
+        FlyoutBase.ShowAttachedFlyout(PromptsRow);
+    }
 
     /// <summary>
     /// A saved prompt clicked: it goes into the composer (with its agent and model, if saved with them).

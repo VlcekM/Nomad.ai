@@ -1,3 +1,4 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -52,7 +53,7 @@ public sealed class PromptPresetFile
     /// <summary>
     /// The prompts, in the order they are listed.
     /// </summary>
-    public List<PromptPreset> Prompts { get; set; } = [];
+    public List<PromptPreset?> Prompts { get; set; } = [];
 }
 
 /// <summary>
@@ -115,19 +116,45 @@ public static class PromptPresetStore
         try
         {
             using var document = JsonDocument.Parse(json);
-            var root = document.RootElement;
-            var presets = root.ValueKind switch
-            {
-                JsonValueKind.Array => root.Deserialize(PromptPresetJsonContext.Default.ListPromptPreset),
-                JsonValueKind.Object when root.TryGetProperty("prompts", out _) => root.Deserialize(PromptPresetJsonContext.Default.PromptPresetFile)?.Prompts,
-                JsonValueKind.Object => [root.Deserialize(PromptPresetJsonContext.Default.PromptPreset)!],
-                _ => null,
-            };
-
-            var usable = presets?.Where(IsUsable).ToList();
+            var usable = Deserialize(document.RootElement)?.Where(IsUsable).ToList();
             return usable is { Count: > 0 } ? usable : null;
         }
         catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// The prompts in one of the shapes <see cref="Parse"/> reads, nulls and all; null for another shape.
+    /// </summary>
+    private static List<PromptPreset?>? Deserialize(JsonElement root)
+    {
+        var context = PromptPresetJsonContext.Default;
+        return root.ValueKind switch
+        {
+            JsonValueKind.Array => root.Deserialize(context.ListPromptPreset),
+            JsonValueKind.Object when root.TryGetProperty("prompts", out _) => root.Deserialize(context.PromptPresetFile)?.Prompts,
+            JsonValueKind.Object => [root.Deserialize(context.PromptPreset)],
+            _ => null,
+        };
+    }
+
+    /// <summary>
+    /// Moves a saved prompts file that can't be read out of the way (to "prompts.json.unreadable"), so the next save doesn't
+    /// write over what is in it. Returns where it went; null when there is nothing to move, or it can be read.
+    /// </summary>
+    public static string? SetAsideUnreadable(string path)
+    {
+        try
+        {
+            if (!File.Exists(path) || new FileInfo(path).Length == 0 || Parse(File.ReadAllText(path)) is not null) return null;
+
+            var aside = path + ".unreadable";
+            File.Move(path, aside, overwrite: true);
+            return aside;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             return null;
         }
@@ -191,8 +218,8 @@ public static class PromptPresetStore
     /// <summary>
     /// Whether a prompt from a file can be listed: it has a name and some text.
     /// </summary>
-    private static bool IsUsable(PromptPreset preset) =>
-        !string.IsNullOrWhiteSpace(preset.Name) && !string.IsNullOrWhiteSpace(preset.Text);
+    private static bool IsUsable([NotNullWhen(true)] PromptPreset? preset) =>
+        preset is not null && !string.IsNullOrWhiteSpace(preset.Name) && !string.IsNullOrWhiteSpace(preset.Text);
 }
 
 /// <summary>
@@ -201,6 +228,6 @@ public static class PromptPresetStore
 [JsonSourceGenerationOptions(WriteIndented = true, PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
     DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull, PropertyNameCaseInsensitive = true)]
 [JsonSerializable(typeof(PromptPresetFile))]
-[JsonSerializable(typeof(List<PromptPreset>))]
+[JsonSerializable(typeof(List<PromptPreset?>))]
 [JsonSerializable(typeof(PromptPreset))]
 internal sealed partial class PromptPresetJsonContext : JsonSerializerContext;

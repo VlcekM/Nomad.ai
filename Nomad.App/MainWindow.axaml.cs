@@ -1776,6 +1776,22 @@ public partial class MainWindow : Window
     }
 
     /// <summary>
+    /// <c>--dev-save-prompt</c> and <c>--dev-delete-prompt</c>: saves the composer's text, or deletes a saved prompt, as the menu does.
+    /// </summary>
+    private void ChangeSavedPrompts(DevOptions dev)
+    {
+        var presets = _vm.PromptPresets;
+        if (dev.SavePrompt is { } name)
+        {
+            presets.NewName = name;
+            presets.IncludeAgent = true;
+            presets.SaveFrom(_vm.Current);
+        }
+
+        if (dev.DeletePrompt is { } doomed && presets.Rows.FirstOrDefault(r => r.Name == doomed) is { } row) presets.Delete(row);
+    }
+
+    /// <summary>
     /// <c>--dev-settings-search</c>: filters the open settings.
     /// </summary>
     private void SearchSettings(string query)
@@ -1944,6 +1960,12 @@ public partial class MainWindow : Window
         else if (dev.Menu is { } menu)
         {
             this.GetVisualDescendants().OfType<SessionView>().FirstOrDefault()?.OpenMenu(menu);
+        }
+
+        if (dev.SavePrompt is not null || dev.DeletePrompt is not null)
+        {
+            // While the menu is open, so a row is caught folding in or away.
+            DispatcherTimer.RunOnce(() => ChangeSavedPrompts(dev), TimeSpan.FromMilliseconds(450));
         }
 
         await Task.Delay(600);
