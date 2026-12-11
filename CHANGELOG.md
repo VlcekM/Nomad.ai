@@ -3,6 +3,12 @@
 Released with tags `v<version>` by `.github/workflows/release.yml`, which needs a non-empty `## v<version>` section here.
 Newest first: the newest heading is also the version of local builds (`Directory.Build.props`).
 
+## v4.2.0
+
+- Desktop: Settings has a search field (Ctrl+F there) that shows the matching settings of every page, under their page and section.
+- Desktop: saved prompts in the composer's + menu: save the composer's text under a name (optionally with the chat's agent and model, which loading it switches a new chat to), load, replace, delete, and share them by copy and paste or as a file.
+- Desktop / Hub: a chat that changed on two PCs is no longer copied again and again while the other PC keeps working in it (completes the v4.1.4 fix).
+
 ## v4.1.4
 
 - Desktop / Hub: a chat that changed on two PCs is kept as one "(from <PC>)" copy, no longer a new copy every sync round while the other PC's version can't take its place.
