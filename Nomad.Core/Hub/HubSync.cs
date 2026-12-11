@@ -766,7 +766,7 @@ public sealed partial class HubSync : IAsyncDisposable
 
             if (backend is ClaudeCodeFiles)
             {
-                await ForkAndReplaceAsync(backend, local, current, payload[0].FullPath, usageSent, ct).ConfigureAwait(false);
+                await ForkAndReplaceAsync(backend, local, current, payload[0].FullPath, mine.Hash, usageSent, ct).ConfigureAwait(false);
             }
             else
             {
@@ -869,11 +869,12 @@ public sealed partial class HubSync : IAsyncDisposable
 
     /// <summary>
     /// A Claude Code copy that went its own way: kept as a new session, and the hub's version takes its place. Not while this PC
-    /// is writing it or holds it, since nothing could replace it then; and forked once per state of this copy (the fork keeps it,
-    /// whichever version the hub has moved on to since), so a replace that fails is only tried again, not forked again each round.
+    /// is writing it or holds it, since nothing could replace it then; and forked once per content of this copy's transcript
+    /// (<paramref name="transcriptHash"/>; the fork keeps just that, whichever version the hub has moved on to since, and whatever
+    /// else of the copy a replace that stopped half way changed), so a failing replace is only tried again, not forked each round.
     /// </summary>
-    private async Task ForkAndReplaceAsync(ISessionFiles backend, LocalSession local, SessionDto current, string transcript, int usageSent,
-        CancellationToken ct)
+    private async Task ForkAndReplaceAsync(ISessionFiles backend, LocalSession local, SessionDto current, string transcript,
+        string transcriptHash, int usageSent, CancellationToken ct)
     {
         if (_isBusy(backend.Backend, local.SessionId) || Holds(backend.Backend, local.SessionId) || backend.InUse(local.SessionId))
         {
@@ -881,13 +882,13 @@ public sealed partial class HubSync : IAsyncDisposable
         }
 
         var key = Key(backend.Backend, local.SessionId);
-        if (_forked.GetValueOrDefault(key) != local.Stamp)
+        if (_forked.GetValueOrDefault(key) != transcriptHash)
         {
             var fork = await ForkAsync(transcript, local, ct).ConfigureAwait(false);
 
             // Its first records are the original's, already counted.
             Remember(backend.Backend, fork, new SyncedSession(0, "", [], usageSent));
-            _forked[key] = local.Stamp;
+            _forked[key] = transcriptHash;
             _pushWanted = true;
         }
 
@@ -896,7 +897,7 @@ public sealed partial class HubSync : IAsyncDisposable
 
     /// <summary>
     /// The copies <see cref="ForkAndReplaceAsync"/> kept as a new session whose place the hub's version hasn't taken yet, by session:
-    /// this PC's copy as it was forked (its stamp). Forked again only once that copy has changed.
+    /// the hash of this PC's transcript as it was forked. Forked again only once that transcript has changed.
     /// </summary>
     private readonly Dictionary<string, string> _forked = new(StringComparer.Ordinal);
 
