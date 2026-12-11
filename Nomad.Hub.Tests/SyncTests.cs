@@ -141,6 +141,10 @@ public sealed class SyncTests : IDisposable
         for (var round = 0; round < 3; round++)
         {
             await a.Sync.SyncNowAsync();
+
+            // B goes on meanwhile, so the hub's version moves between A's rounds.
+            Append(b.Transcript()!, Line(b.Folder, "user", $"B's turn {round}", 10 + round));
+            await b.Sync.SyncNowAsync();
         }
 
         Assert.Single(Directory.GetFiles(dirA, "*.jsonl"), f => !f.EndsWith(Id + ".jsonl"));

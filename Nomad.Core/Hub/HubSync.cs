@@ -869,8 +869,8 @@ public sealed partial class HubSync : IAsyncDisposable
 
     /// <summary>
     /// A Claude Code copy that went its own way: kept as a new session, and the hub's version takes its place. Not while this PC
-    /// is writing it or holds it, since nothing could replace it then; and forked once per state of the two copies, so a replace
-    /// that fails (and leaves this copy as it was) is only tried again, not forked again on every round.
+    /// is writing it or holds it, since nothing could replace it then; and forked once per state of this copy (the fork keeps it,
+    /// whichever version the hub has moved on to since), so a replace that fails is only tried again, not forked again each round.
     /// </summary>
     private async Task ForkAndReplaceAsync(ISessionFiles backend, LocalSession local, SessionDto current, string transcript, int usageSent,
         CancellationToken ct)
@@ -881,14 +881,13 @@ public sealed partial class HubSync : IAsyncDisposable
         }
 
         var key = Key(backend.Backend, local.SessionId);
-        var alreadyForked = _forked.TryGetValue(key, out var earlier) && earlier.Version == current.Version && earlier.Stamp == local.Stamp;
-        if (!alreadyForked)
+        if (_forked.GetValueOrDefault(key) != local.Stamp)
         {
             var fork = await ForkAsync(transcript, local, ct).ConfigureAwait(false);
 
             // Its first records are the original's, already counted.
             Remember(backend.Backend, fork, new SyncedSession(0, "", [], usageSent));
-            _forked[key] = (current.Version, local.Stamp);
+            _forked[key] = local.Stamp;
             _pushWanted = true;
         }
 
@@ -897,9 +896,9 @@ public sealed partial class HubSync : IAsyncDisposable
 
     /// <summary>
     /// The copies <see cref="ForkAndReplaceAsync"/> kept as a new session whose place the hub's version hasn't taken yet, by session:
-    /// for which version of the hub's, and this PC's copy as it was (its stamp). Forked again only when either has changed.
+    /// this PC's copy as it was forked (its stamp). Forked again only once that copy has changed.
     /// </summary>
-    private readonly Dictionary<string, (int Version, string Stamp)> _forked = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, string> _forked = new(StringComparer.Ordinal);
 
     /// <summary>A copy of a transcript under a new session id, titled "… (from &lt;this PC&gt;)".</summary>
     private static async Task<string> ForkAsync(string transcript, LocalSession local, CancellationToken ct)
