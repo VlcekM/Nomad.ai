@@ -41,7 +41,7 @@ public sealed class SessionStore
     public const long DefaultHistoryBytes = 4 * 1024 * 1024;
 
     // Bump when ReadSummary learns something new: summaries saved by an older version are then read again.
-    private const int CacheVersion = 4;
+    private const int CacheVersion = 5;
 
     private readonly ConcurrentDictionary<string, (long Size, DateTime Mtime, SessionSummary? Summary)> _cache = new(StringComparer.OrdinalIgnoreCase);
     private readonly Lock _saveLock = new();
@@ -262,7 +262,9 @@ public sealed class SessionStore
             return null;
         }
 
-        var folder = HomeFolder(file, builder.Cwd) ?? builder.Cwd;
+        // A first prompt bigger than the head (a pasted screenshot, say) hides the start's folder: the newest one leads to it.
+        var cwd = builder.Cwd ?? builder.CurrentCwd;
+        var folder = HomeFolder(file, cwd) ?? cwd;
         return new SessionSummary(sessionId, file, folder, title, mtimeUtc, size, builder.GitBranch, builder.PullRequestUrl, builder.IssueUrl,
             CurrentDirectory: builder.CurrentCwd, CustomTitle: builder.CustomTitle);
     }
@@ -518,7 +520,7 @@ public sealed class SessionStore
             try
             {
                 using var value = JsonDocument.Parse(line.AsMemory(start, end - start + 1));
-                CurrentCwd = value.RootElement.GetString() is { Length: > 0 } cwd ? cwd : CurrentCwd;
+                CurrentCwd = value.RootElement.GetString() is { Length: > 0 } cwd ? ShellPath.Native(cwd) : CurrentCwd;
             }
             catch (JsonException)
             {

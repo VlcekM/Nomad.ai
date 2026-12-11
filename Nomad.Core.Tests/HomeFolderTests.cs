@@ -55,4 +55,43 @@ public sealed class HomeFolderTests
             Directory.Delete(Path.GetDirectoryName(project)!, recursive: true);
         }
     }
+
+    [Fact]
+    public void ASummaryFindsTheFolderWhenTheFirstPromptIsBiggerThanTheHead()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+
+        var project = Path.Combine(AppContext.BaseDirectory, $"home-{Guid.NewGuid():N}", "Q--Proj");
+        Directory.CreateDirectory(project);
+        var file = Path.Combine(project, "11111111-2222-3333-4444-555555555555.jsonl");
+        var image = new string('A', SessionStore.HeadBytes + 1000);
+        var first = """{"type":"user","message":{"role":"user","content":[{"type":"image","source":{"type":"base64","media_type":"image/png","data":"IMAGE"}}]},"cwd":"Q:\\Proj","sessionId":"11111111-2222-3333-4444-555555555555","uuid":"u1"}"""
+            .Replace("IMAGE", image);
+        var later = """{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"ok"}]},"cwd":"/q/Proj/sub","uuid":"u2"}""";
+        var title = """{"type":"ai-title","aiTitle":"A screenshot"}""";
+        File.WriteAllText(file, string.Join("\n", first, later, title) + "\n");
+        try
+        {
+            var info = new FileInfo(file);
+
+            var summary = SessionStore.ReadSummary(file, info.Length, info.LastWriteTimeUtc);
+
+            Assert.Equal(@"Q:\Proj", summary?.WorkingDirectory);
+            Assert.Equal(@"Q:\Proj\sub", summary?.CurrentDirectory);
+        }
+        finally
+        {
+            Directory.Delete(Path.GetDirectoryName(project)!, recursive: true);
+        }
+    }
+
+    [Theory]
+    [InlineData("/r/Mato/Nomad.ai", @"R:\Mato\Nomad.ai")]
+    [InlineData("/c", @"C:\")]
+    [InlineData("/c/", @"C:\")]
+    [InlineData(@"R:\Mato", @"R:\Mato")]
+    [InlineData("/usr/bin", "/usr/bin")]
+    [InlineData("/", "/")]
+    public void GitBashDrivePathsReadAsWindowsOnes(string path, string expected) =>
+        Assert.Equal(expected, ShellPath.FromGitBash(path));
 }

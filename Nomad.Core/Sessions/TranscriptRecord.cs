@@ -17,7 +17,21 @@ public sealed class TranscriptRecord
     [JsonPropertyName("parentUuid")] public string? ParentUuid { get; set; }
     [JsonPropertyName("logicalParentUuid")] public string? LogicalParentUuid { get; set; }
     [JsonPropertyName("sessionId")] public string? SessionId { get; set; }
-    [JsonPropertyName("cwd")] public string? Cwd { get; set; }
+    /// <summary>
+    /// The folder the record was made in, as Windows spells it (the CLI may record Git Bash's <c>/r/…</c>).
+    /// </summary>
+    [JsonPropertyName("cwd")]
+    public string? Cwd
+    {
+        get => _cwd;
+        set => _cwd = ShellPath.Native(value);
+    }
+
+    /// <summary>
+    /// The backing field of <see cref="Cwd"/>.
+    /// </summary>
+    private string? _cwd;
+
     [JsonPropertyName("timestamp")] public string? Timestamp { get; set; }
     [JsonPropertyName("isSidechain")] public bool? IsSidechain { get; set; }
     [JsonPropertyName("isMeta")] public bool? IsMeta { get; set; }
