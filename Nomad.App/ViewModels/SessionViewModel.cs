@@ -5346,10 +5346,10 @@ public sealed partial class SessionViewModel : ObservableObject
         (call.Added, call.Removed) = isError ? (0, 0) : ToolText.DiffStat(call.Name, structured);
         if (!_deferGroupRefresh) _groupOfCall[toolUseId].Refresh();
 
-        if (images is { Count: > 0 })
+        if (images is { Count: > 0 } && NotShownThisTurn(images) is { Count: > 0 } fresh)
         {
             CloseGroup();
-            Items.Add(new AssistantImagesItem(images));
+            Items.Add(new AssistantImagesItem(fresh));
         }
 
         // Files sent to the user show in the transcript itself, after the activity line (which the next tool reopens).
@@ -5393,6 +5393,21 @@ public sealed partial class SessionViewModel : ObservableObject
         {
             _ = FollowMoveAsync();
         }
+    }
+
+    /// <summary>
+    /// A tool result's images less those already shown since the last prompt: a connector that puts its logo in every
+    /// result (Zooza's MCP tools do) shows it once a turn, not once a call.
+    /// </summary>
+    private List<string> NotShownThisTurn(IReadOnlyList<string> images)
+    {
+        var fresh = images.Distinct().ToList();
+        for (var i = Items.Count - 1; i >= 0 && fresh.Count > 0 && Items[i] is not UserMessageItem; i--)
+        {
+            if (Items[i] is AssistantImagesItem shown) fresh.RemoveAll(shown.Sources.Contains);
+        }
+
+        return fresh;
     }
 
     #region Suggested chats
