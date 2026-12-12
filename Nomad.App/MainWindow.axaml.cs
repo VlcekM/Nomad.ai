@@ -1630,6 +1630,13 @@ public partial class MainWindow : Window
             }, TimeSpan.FromSeconds(2));
         }
 
+        foreach (var (pixels, seconds) in dev.Scrolls)
+        {
+            DispatcherTimer.RunOnce(
+                () => this.GetVisualDescendants().OfType<SessionView>().FirstOrDefault()?.ScrollTranscriptBy(pixels),
+                TimeSpan.FromSeconds(seconds));
+        }
+
         if (dev.Files)
         {
             DispatcherTimer.RunOnce(() =>

@@ -407,6 +407,11 @@ public partial class SessionView : UserControl
     }
 
     /// <summary>
+    /// <c>--dev-scroll</c>: moves the transcript by this many pixels, negative ones up.
+    /// </summary>
+    public void ScrollTranscriptBy(double pixels) => Scroller.Offset += new Vector(0, pixels);
+
+    /// <summary>
     /// Opens the find bar (or, open, selects its text again), with the text selected in the transcript if there is a
     /// short one. False when there is no conversation to search.
     /// </summary>

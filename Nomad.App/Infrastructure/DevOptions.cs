@@ -41,6 +41,7 @@ namespace Nomad.App.Infrastructure;
 /// --dev-sandbox composer        only the composer, in a window of its own (Enter renders what was typed)
 /// --dev-search "&lt;query&gt;"     open the session search (Ctrl+T) with this query after start
 /// --dev-find "&lt;text&gt;"        open the find bar (Ctrl+F) with this text after start
+/// --dev-scroll &lt;px&gt; &lt;seconds&gt;  scroll the transcript by this many pixels (negative: up) this long after start; repeatable
 /// --dev-files [&lt;path&gt;|…]      show the session's Files view after start, with these files (relative to its folder) open
 /// --dev-files-split             … and the last of them opened to the side as well
 /// --dev-log &lt;file&gt;           append the lines to and from the CLI to this file
@@ -163,6 +164,9 @@ public sealed class DevOptions
 
     /// <summary><c>--dev-find "text"</c>: the find bar (Ctrl+F) is open with this text.</summary>
     public string? Find { get; private set; }
+
+    /// <summary><c>--dev-scroll px seconds</c> (repeatable): the transcript is scrolled by this much at each time.</summary>
+    public List<(double Pixels, double Seconds)> Scrolls { get; } = [];
     public string? UpdateSource { get; private set; }
     public double? UpdateCheckAfterSeconds { get; private set; }
     public string? ReleasesRepository { get; private set; }
@@ -314,6 +318,13 @@ public sealed class DevOptions
                 case "--dev-sandbox": o.Sandbox = Next(); break;
                 case "--dev-search": o.Search = Next(); break;
                 case "--dev-find": o.Find = Next(); break;
+                case "--dev-scroll":
+                    if (double.TryParse(Next(), NumberStyles.Float, CultureInfo.InvariantCulture, out var pixels)
+                        && double.TryParse(Next(), NumberStyles.Float, CultureInfo.InvariantCulture, out var scrollAt))
+                    {
+                        o.Scrolls.Add((pixels, scrollAt));
+                    }
+                    break;
                 case "--dev-paste-image": o.PasteImages.Add(Path.GetFullPath(Next())); break;
                 case "--dev-stop-after":
                     if (double.TryParse(Next(), NumberStyles.Float, CultureInfo.InvariantCulture, out var stop))

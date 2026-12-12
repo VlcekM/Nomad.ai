@@ -1,5 +1,7 @@
 using System.Net.Http;
 using Avalonia;
+using Avalonia.Animation;
+using Avalonia.Animation.Easings;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
@@ -29,8 +31,49 @@ public sealed class ChatImage : Border
 
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(30) };
     private const int MaxBytes = 32 * 1024 * 1024;
-    private readonly Image _image = new() { Stretch = Stretch.Uniform, MaxHeight = 400, IsVisible = false };
-    private readonly TextBlock _status = new() { Text = "Loading image…", TextWrapping = TextWrapping.Wrap, Margin = new Thickness(12) };
+    /// <summary>
+    /// The tallest an image is shown in the transcript; a click opens it whole.
+    /// </summary>
+    private const double MaxImageHeight = 400;
+
+    /// <summary>
+    /// Web image sizes kept before the list starts over.
+    /// </summary>
+    private const int MaxRememberedSizes = 256;
+
+    /// <summary>
+    /// Web images' sizes once loaded, so a row built again for one keeps its height from the start.
+    /// </summary>
+    private static readonly Dictionary<string, PixelSize> WebSizes = [];
+
+    private readonly Image _image = new()
+    {
+        Stretch = Stretch.Uniform,
+        MaxHeight = MaxImageHeight,
+        IsVisible = false,
+        VerticalAlignment = VerticalAlignment.Top,
+    };
+
+    /// <summary>
+    /// Under the image, blank and sized as the image will be (when its size can be read before it loads), so the row
+    /// doesn't grow when it arrives: rows of a long transcript are measured before they scroll in, and a row that grows
+    /// afterwards moves the view.
+    /// </summary>
+    private readonly Image _room = new()
+    {
+        Stretch = Stretch.Uniform,
+        MaxHeight = MaxImageHeight,
+        IsHitTestVisible = false,
+        VerticalAlignment = VerticalAlignment.Top,
+    };
+
+    private readonly TextBlock _status = new()
+    {
+        Text = "Loading image…",
+        TextWrapping = TextWrapping.Wrap,
+        Margin = new Thickness(12),
+        VerticalAlignment = VerticalAlignment.Top,
+    };
     private CancellationTokenSource? _loading;
     private bool _attached;
 
@@ -44,7 +87,8 @@ public sealed class ChatImage : Border
         BorderThickness = new Thickness(1);
         this.Bind(BorderBrushProperty, this.GetResourceObservable("BorderCardBrush"));
         _status.Classes.Add("muted");
-        var panel = new StackPanel();
+        var panel = new Panel();
+        panel.Children.Add(_room);
         panel.Children.Add(_status);
         panel.Children.Add(_image);
         Child = panel;
@@ -113,10 +157,10 @@ public sealed class ChatImage : Border
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
     {
         base.OnPropertyChanged(change);
-        if ((change.Property == SourceProperty || change.Property == BaseDirectoryProperty) && _attached)
-        {
-            _ = LoadAsync();
-        }
+        if (change.Property != SourceProperty && change.Property != BaseDirectoryProperty) return;
+
+        ShowLoading();
+        if (_attached) _ = LoadAsync();
     }
 
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
@@ -129,9 +173,7 @@ public sealed class ChatImage : Border
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
         _attached = false;
-        _loading?.Cancel();
-        _loading?.Dispose();
-        _loading = null;
+        CancelLoading();
         // Keep the decoded image while the transcript container is measured or temporarily detached.
         base.OnDetachedFromVisualTree(e);
     }
@@ -139,22 +181,69 @@ public sealed class ChatImage : Border
     private string? _loadedSource;
     private string? _loadedDirectory;
 
+    /// <summary>
+    /// Whether the shown image is the one the source and folder name.
+    /// </summary>
+    private bool IsLoaded(string? source, string? directory) =>
+        Bitmap is not null && _loadedSource == source && _loadedDirectory == directory;
+
+    /// <summary>
+    /// Drops the image of an earlier source and shows the loading line, in the room the new image will take.
+    /// </summary>
+    private void ShowLoading()
+    {
+        var source = Source;
+        var directory = GetBaseDirectory(this);
+        if (IsLoaded(source, directory)) return;
+
+        CancelLoading();
+        var previous = Bitmap;
+        _image.IsVisible = false;
+        Fold.SetIsOpen(_image, false); // hidden first, so a fold still running stops at once
+        _image.Transitions = null;
+        _image.Height = double.NaN;
+        _image.Opacity = 1;
+        _image.Source = null;
+        previous?.Dispose();
+        (_bytes, _extension, _loadedSource, _loadedDirectory) = (null, null, null, null);
+
+        var size = SizeBeforeLoading(source, directory);
+        _room.Source = size is { } known ? new Blank(new Size(known.Width, known.Height)) : null;
+        _status.Text = "Loading image…";
+        Fold.SetIsOpen(_status, true);
+        Cursor = null;
+        ToolTip.SetTip(this, null);
+    }
+
+    /// <summary>
+    /// The image's size, if it can be known before loading it: from its header, or a web image's earlier load.
+    /// </summary>
+    private static PixelSize? SizeBeforeLoading(string? source, string? directory)
+    {
+        if (source is not null && WebSizes.TryGetValue(source, out var size)) return size;
+
+        return Infrastructure.ImageHeader.TryReadSize(source, directory);
+    }
+
+    /// <summary>
+    /// Stops a load still running; its image is never shown.
+    /// </summary>
+    private void CancelLoading()
+    {
+        _loading?.Cancel();
+        _loading?.Dispose();
+        _loading = null;
+    }
+
     private async Task LoadAsync()
     {
         var source = Source;
         var directory = GetBaseDirectory(this);
-        if (string.IsNullOrWhiteSpace(source) || (Bitmap is not null && _loadedSource == source && _loadedDirectory == directory))
-        {
-            return;
-        }
+        if (string.IsNullOrWhiteSpace(source) || IsLoaded(source, directory)) return;
 
-        _loading?.Cancel();
-        _loading?.Dispose();
+        CancelLoading();
         var loading = _loading = new CancellationTokenSource();
         var token = loading.Token;
-        _status.Text = "Loading image…";
-        Fold.SetIsOpen(_status, true);
-        Fold.SetIsOpen(_image, false);
         try
         {
             var (bitmap, bytes, extension) = await Task.Run(() => ReadAsync(source, directory, token), token);
@@ -164,18 +253,7 @@ public sealed class ChatImage : Border
                 return;
             }
 
-            _bytes = bytes;
-            _extension = extension;
-
-            var previous = Bitmap;
-            _image.Source = bitmap;
-            previous?.Dispose();
-            _loadedSource = source;
-            _loadedDirectory = directory;
-            Fold.SetIsOpen(_status, false);
-            Fold.SetIsOpen(_image, true);
-            Cursor = new Cursor(StandardCursorType.Hand);
-            ToolTip.SetTip(this, string.IsNullOrWhiteSpace(Caption) ? "Open image" : Caption);
+            ShowLoaded(bitmap, bytes, extension, source, directory);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
         {
@@ -184,9 +262,74 @@ public sealed class ChatImage : Border
         {
             if (!token.IsCancellationRequested)
             {
+                _room.Source = null; // no image is coming: the row is just the line saying so
                 _status.Text = string.IsNullOrWhiteSpace(Caption) ? "Image unavailable" : $"Image unavailable: {Caption}";
                 ToolTip.SetTip(this, ex.Message);
             }
+        }
+    }
+
+    /// <summary>
+    /// Shows the loaded image, folding the loading line away: faded in over its room when that already held its height,
+    /// unfolded when it didn't.
+    /// </summary>
+    private void ShowLoaded(Bitmap bitmap, byte[] bytes, string? extension, string source, string? directory)
+    {
+        (_bytes, _extension, _loadedSource, _loadedDirectory) = (bytes, extension, source, directory);
+        var roomKnown = _room.Source is not null;
+        _image.Source = bitmap;
+        _room.Source = new Blank(bitmap.Size); // the size as decoded, should the header have told it otherwise
+        RememberWebSize(source, bitmap.PixelSize);
+
+        Fold.SetIsOpen(_status, false);
+        if (roomKnown)
+        {
+            FadeIn();
+        }
+        else
+        {
+            Fold.SetIsOpen(_image, true);
+        }
+
+        Cursor = new Cursor(StandardCursorType.Hand);
+        ToolTip.SetTip(this, string.IsNullOrWhiteSpace(Caption) ? "Open image" : Caption);
+    }
+
+    /// <summary>
+    /// Fades the image in where it stands (its room already holds its height, so nothing moves).
+    /// </summary>
+    private void FadeIn()
+    {
+        _image.Opacity = 0;
+        _image.IsVisible = true;
+        _image.Transitions =
+        [
+            new DoubleTransition { Property = OpacityProperty, Duration = TimeSpan.FromMilliseconds(200), Easing = new CubicEaseOut() },
+        ];
+        _image.Opacity = 1;
+    }
+
+    /// <summary>
+    /// Keeps a web image's size for a row built for it again (a local or inline image's header gives it anyway).
+    /// </summary>
+    private static void RememberWebSize(string source, PixelSize size)
+    {
+        if (!source.StartsWith("http", StringComparison.OrdinalIgnoreCase)) return;
+
+        if (WebSizes.Count >= MaxRememberedSizes) WebSizes.Clear();
+        WebSizes[source] = size;
+    }
+
+    /// <summary>
+    /// Stands in for the image in its room: draws nothing, but an <see cref="Image"/> showing it measures as it will with
+    /// the image.
+    /// </summary>
+    private sealed class Blank(Size size) : IImage
+    {
+        public Size Size { get; } = size;
+
+        public void Draw(DrawingContext context, Rect sourceRect, Rect destRect)
+        {
         }
     }
 
@@ -221,13 +364,7 @@ public sealed class ChatImage : Border
         }
         else
         {
-            var path = Uri.TryCreate(source, UriKind.Absolute, out var file) && file.IsFile
-                ? file.LocalPath : Uri.UnescapeDataString(source);
-            if (!Path.IsPathRooted(path) && directory is not null)
-            {
-                path = Path.Combine(directory, path);
-            }
-
+            var path = Infrastructure.ImageHeader.LocalPath(source, directory);
             await using var stream = File.OpenRead(path);
             bytes = await ReadBytesAsync(stream, token);
             extension = Path.GetExtension(path);
