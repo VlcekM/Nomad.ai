@@ -1,0 +1,40 @@
+:root {
+    color-scheme: light dark;
+    --bg: #f7f6f2;
+    --fg: #222;
+}
+
+@media (prefers-color-scheme: dark) {
+    :root {
+        --bg: #18181b;
+        --fg: #e4e4e7;
+    }
+}
+
+html, body {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: var(--bg);
+    color: var(--fg);
+    font: 15px system-ui, -apple-system, sans-serif;
+}
+
+#out {
+    position: fixed;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+}
+
+.nomad-loading {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    height: 100%;
+    color: var(--fg);
+    opacity: 0.75;
+}

@@ -161,3 +161,13 @@ The phone view was a page Nomad would serve itself, proposed in a fork and never
 - The app ships as an APK on each GitHub release, not on Google Play.
 - The maintainer makes the signing key once the release workflow's pull request is up; the workflow reads it from repository secrets.
 - The minimum is Android 10 (API level 29).
+
+## 12. Browser build (WebAssembly)
+
+`Nomad.Mobile.Browser` compiles the same `Nomad.Mobile` views and view models to WebAssembly using `Avalonia.Browser`, so Nomad Mobile can run in a desktop or mobile web browser where the Android app is not available.
+
+- **Build**: requires the .NET 11 `wasm-tools` workload (`dotnet publish Nomad.Mobile.Browser -c Release -o <dir>`). The static output lives under `<dir>/wwwroot`.
+- **Platform services**: enrollment (hub address, device id, device name, and secret) is stored in the browser's `localStorage`; sent files download through the browser; attachments use the browser's file picker; clipboard copy uses the browser clipboard API; app self-updates (`Installer` and `ReleaseFeed`) are disabled because reloading the page loads the latest build.
+- **Same-origin hosting**: serve the static `wwwroot` files and proxy `/api/...` and `/hubs/...` (including WebSocket upgrades for SignalR) to Nomad Hub behind the same HTTPS origin, so no cross-origin configuration is needed. The Connect screen pre-fills the page's origin as the hub address.
+- **Security note**: on a shared or work computer, anyone with access to that browser profile has the saved login until signed out. Signing out in Settings › Sign out clears `localStorage` and revokes the device on the hub.
+

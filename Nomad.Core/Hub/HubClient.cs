@@ -30,13 +30,18 @@ public sealed class HubClient : IAsyncDisposable
     {
         BaseUrl = baseUrl;
         _secret = secret;
-        _http = new HttpClient(handler ?? new SocketsHttpHandler { AutomaticDecompression = DecompressionMethods.All, PooledConnectionLifetime = TimeSpan.FromMinutes(5), ConnectTimeout = TimeSpan.FromSeconds(10) })
-        {
-            BaseAddress = baseUrl,
-            Timeout = TimeSpan.FromMinutes(10),
-        };
+        _http = handler is not null
+            ? new HttpClient(handler)
+            : OperatingSystem.IsBrowser()
+                ? new HttpClient()
+                : new HttpClient(new SocketsHttpHandler { AutomaticDecompression = DecompressionMethods.All, PooledConnectionLifetime = TimeSpan.FromMinutes(5), ConnectTimeout = TimeSpan.FromSeconds(10) });
+        _http.BaseAddress = baseUrl;
+        _http.Timeout = TimeSpan.FromMinutes(10);
         _http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", secret);
-        _http.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("Nomad", typeof(HubClient).Assembly.GetName().Version?.ToString(3) ?? "1.0.0"));
+        if (!OperatingSystem.IsBrowser())
+        {
+            _http.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("Nomad", typeof(HubClient).Assembly.GetName().Version?.ToString(3) ?? "1.0.0"));
+        }
         ConnectionChanged += up => _noBulk &= !up;
     }
 
