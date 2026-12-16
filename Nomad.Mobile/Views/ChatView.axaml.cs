@@ -38,6 +38,10 @@ public partial class ChatView : UserControl
         {
             Composer.AddHandler(KeyDownEvent, OnBrowserComposerKeyDown, RoutingStrategies.Tunnel);
         }
+        else
+        {
+            Nomad.App.Controls.MarkdownEditing.SetContinueOnEnter(Composer, true);
+        }
     }
 
     /// <summary>In the browser app, Enter sends the message and Shift+Enter inserts a new line.</summary>

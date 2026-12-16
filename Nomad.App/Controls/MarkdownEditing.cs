@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
@@ -17,6 +18,17 @@ public static class MarkdownEditing
     public static readonly AttachedProperty<bool> IsEnabledProperty =
         AvaloniaProperty.RegisterAttached<TextBox, bool>("IsEnabled", typeof(MarkdownEditing));
 
+    /// <summary>When true (phone keyboards where Enter inserts a new line rather than sending), plain Enter continues lists too.</summary>
+    public static readonly AttachedProperty<bool> ContinueOnEnterProperty =
+        AvaloniaProperty.RegisterAttached<TextBox, bool>("ContinueOnEnter", typeof(MarkdownEditing));
+
+    private sealed class EnterState
+    {
+        public long LastHandledTicks;
+    }
+
+    private static readonly ConditionalWeakTable<TextBox, EnterState> EnterStates = new();
+
     static MarkdownEditing()
     {
         IsEnabledProperty.Changed.AddClassHandler<TextBox>((box, e) =>
@@ -35,6 +47,10 @@ public static class MarkdownEditing
 
     public static void SetIsEnabled(TextBox box, bool value) => box.SetValue(IsEnabledProperty, value);
 
+    public static bool GetContinueOnEnter(TextBox box) => box.GetValue(ContinueOnEnterProperty);
+
+    public static void SetContinueOnEnter(TextBox box, bool value) => box.SetValue(ContinueOnEnterProperty, value);
+
     private static void OnKeyDown(object? sender, KeyEventArgs e)
     {
         if (e.Handled || sender is not TextBox { IsReadOnly: false } box)
@@ -48,6 +64,7 @@ public static class MarkdownEditing
         var edit = (e.Key, e.KeyModifiers) switch
         {
             (Key.Enter, KeyModifiers.Shift) when start == end => MarkdownLists.NewLine(text, box.CaretIndex, box.NewLine),
+            (Key.Enter, KeyModifiers.None) when start == end && GetContinueOnEnter(box) => MarkdownLists.NewLine(text, box.CaretIndex, box.NewLine),
             (Key.Tab, KeyModifiers.None) => MarkdownLists.Indent(text, start, end, outdent: false),
             (Key.Tab, KeyModifiers.Shift) => MarkdownLists.Indent(text, start, end, outdent: true),
             (Key.Back, KeyModifiers.None) when start == end => MarkdownLists.Backspace(text, box.CaretIndex),
@@ -57,20 +74,43 @@ public static class MarkdownEditing
         if (edit is { } change)
         {
             Apply(box, change);
+            if (e.Key == Key.Enter)
+            {
+                EnterStates.GetOrCreateValue(box).LastHandledTicks = Environment.TickCount64;
+            }
+
             e.Handled = true;
         }
     }
 
     private static void OnTextInput(object? sender, TextInputEventArgs e)
     {
-        if (e.Handled || e.Text != "`" || sender is not TextBox { IsReadOnly: false } box || box.SelectionStart != box.SelectionEnd)
+        if (e.Handled || sender is not TextBox { IsReadOnly: false } box || box.SelectionStart != box.SelectionEnd)
         {
             return;
         }
 
-        if (MarkdownLists.Backtick(box.Text ?? "", box.CaretIndex, box.NewLine) is { } edit)
+        if (e.Text is "\n" or "\r\n" or "\r"
+            && EnterStates.TryGetValue(box, out var state)
+            && Environment.TickCount64 - state.LastHandledTicks < 50)
         {
-            Apply(box, edit);
+            e.Handled = true;
+            return;
+        }
+
+        TextEdit? edit = null;
+        if (e.Text == "`")
+        {
+            edit = MarkdownLists.Backtick(box.Text ?? "", box.CaretIndex, box.NewLine);
+        }
+        else if (e.Text is "\n" or "\r\n" or "\r" && GetContinueOnEnter(box))
+        {
+            edit = MarkdownLists.NewLine(box.Text ?? "", box.CaretIndex, box.NewLine);
+        }
+
+        if (edit is { } change)
+        {
+            Apply(box, change);
             e.Handled = true;
         }
     }

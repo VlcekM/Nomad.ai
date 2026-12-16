@@ -5,6 +5,7 @@ using Avalonia.Controls.Documents;
 using Avalonia.Media;
 using Avalonia.Media.TextFormatting;
 using Avalonia.Styling;
+using Avalonia.VisualTree;
 
 namespace Nomad.Mobile.Markdown;
 
@@ -52,7 +53,8 @@ public sealed class CodePillTextBlock : TextBlock
         {
             if (!_resourcesResolved)
             {
-                _background = Brush("BgRaisedBrush", "#1B1B1D");
+                var inBubble = this.GetVisualAncestors().OfType<Border>().Any(b => b.Classes.Contains("userbubble"));
+                _background = inBubble ? Brush("BgInputBrush", "#161617") : Brush("BgRaisedBrush", "#1B1B1D");
                 _border = new Pen(Brush("InlineCodeBorderBrush", "#2E2E30"), 1);
                 var codeSize = this.TryFindResource("CodeFontSize", out var size) && size is double d ? d : 13;
                 _pillHeight = Math.Round(codeSize + 6);

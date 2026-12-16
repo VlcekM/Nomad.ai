@@ -39,6 +39,7 @@ public sealed class MarkdownPresenter : TextPresenter
 
     private IReadOnlyList<MarkdownSpan> _spans = [];
     private readonly HashSet<int> _closingFences = [];
+    private string _displayText = "";
 
     public IBrush? MarkerBrush
     {
@@ -79,6 +80,9 @@ public sealed class MarkdownPresenter : TextPresenter
     /// <summary>The styled stretches of the text, as of the last layout.</summary>
     public IReadOnlyList<MarkdownSpan> Spans => _spans;
 
+    /// <summary>The text laid out in the last pass (including any active IME composing text).</summary>
+    public string DisplayText => _displayText;
+
     /// <summary>The room above a code block's opening fence and below its closing one, outside its panel (the fences' lines
     /// grow a little more, for room inside it).</summary>
     public double FenceGap => Math.Round(FontSize * 0.7);
@@ -105,8 +109,9 @@ public sealed class MarkdownPresenter : TextPresenter
         var plain = base.CreateTextLayout();
         _spans = [];
         var text = Text;
-        if (string.IsNullOrEmpty(text) || !string.IsNullOrEmpty(PreeditText) || PasswordChar != default)
+        if (string.IsNullOrEmpty(text) || PasswordChar != default)
         {
+            _displayText = text ?? "";
             return plain;
         }
 
@@ -114,19 +119,93 @@ public sealed class MarkdownPresenter : TextPresenter
         var maxHeight = plain.MaxHeight;
         plain.Dispose();
 
+        var preedit = PreeditText ?? "";
+        var preeditLen = preedit.Length;
+        var preeditAt = preeditLen > 0 ? Math.Clamp(CaretIndex, 0, text.Length) : -1;
+        var displayText = preeditLen > 0 ? text.Insert(preeditAt, preedit) : text;
+        _displayText = displayText;
+
         var typeface = new Typeface(FontFamily, FontStyle, FontWeight, FontStretch);
         var defaults = new GenericTextRunProperties(typeface, FontSize, null, Foreground, fontFeatures: FontFeatures);
         var paragraph = new GenericTextParagraphProperties(FlowDirection, TextAlignment, true, false, defaults, TextWrapping,
             LineHeight, 0, LetterSpacing);
 
-        var spans = MarkdownSpans.Highlight(text);
-        _spans = spans;
-        var styled = new List<(int Start, int End, TextRunProperties Properties)>(spans.Count);
+        var rawSpans = MarkdownSpans.Highlight(text);
+        var mappedSpans = preeditLen > 0 ? new List<MarkdownSpan>(rawSpans.Count + 2) : rawSpans;
+        var styled = new List<(int Start, int End, TextRunProperties Properties)>(rawSpans.Count + 2);
         var markers = new SortedList<int, DrawableTextRun>();
         var levels = new Stack<int>();
         var inBlock = false;
+        var preeditInCodeBlock = false;
+        var preeditInInlineCode = false;
         _closingFences.Clear();
-        foreach (var span in spans)
+
+        void AddShiftedSpan(int start, int length, SpanStyle style, bool addStyled)
+        {
+            if (length <= 0)
+            {
+                return;
+            }
+
+            if (preeditLen == 0)
+            {
+                if (addStyled)
+                {
+                    styled.Add((start, start + length, Properties(style)));
+                }
+
+                return;
+            }
+
+            var end = start + length;
+            if (end <= preeditAt)
+            {
+                mappedSpans.Add(new MarkdownSpan(start, length, style));
+                if (addStyled)
+                {
+                    styled.Add((start, end, Properties(style)));
+                }
+            }
+            else if (start >= preeditAt)
+            {
+                var shiftedStart = start + preeditLen;
+                mappedSpans.Add(new MarkdownSpan(shiftedStart, length, style));
+                if (addStyled)
+                {
+                    styled.Add((shiftedStart, shiftedStart + length, Properties(style)));
+                }
+            }
+            else
+            {
+                var leftLen = preeditAt - start;
+                var rightLen = end - preeditAt;
+                var props = addStyled ? Properties(style) : null;
+                if (style == SpanStyle.Code)
+                {
+                    preeditInInlineCode = true;
+                    mappedSpans.Add(new MarkdownSpan(start, length + preeditLen, style));
+                }
+                else
+                {
+                    mappedSpans.Add(new MarkdownSpan(start, leftLen, style));
+                    if (style.HasFlag(SpanStyle.CodeBlock))
+                    {
+                        preeditInCodeBlock = true;
+                        mappedSpans.Add(new MarkdownSpan(preeditAt, preeditLen, SpanStyle.CodeBlock));
+                    }
+
+                    mappedSpans.Add(new MarkdownSpan(preeditAt + preeditLen, rightLen, style));
+                }
+
+                if (props is not null)
+                {
+                    styled.Add((start, preeditAt, props));
+                    styled.Add((preeditAt + preeditLen, preeditAt + preeditLen + rightLen, props));
+                }
+            }
+        }
+
+        foreach (var span in rawSpans)
         {
             if ((span.Style & (SpanStyle.Bullet | SpanStyle.Number)) != 0)
             {
@@ -148,9 +227,19 @@ public sealed class MarkdownPresenter : TextPresenter
                     levels.Push(indent);
                 }
 
-                var number = span.Style.HasFlag(SpanStyle.Number) ? text.Substring(span.Start, span.Length) : null;
-                markers.Add(lineStart, new ListMarker(indent + span.Length, levels.Count - 1, number, defaults,
-                    ListBrush ?? Foreground ?? Brushes.Gray));
+                var markerEnd = span.Start + span.Length;
+                if (preeditLen > 0 && preeditAt > lineStart && preeditAt < markerEnd)
+                {
+                    AddShiftedSpan(span.Start, span.Length, span.Style, addStyled: true);
+                }
+                else
+                {
+                    var mappedLineStart = preeditLen > 0 && lineStart >= preeditAt ? lineStart + preeditLen : lineStart;
+                    var number = span.Style.HasFlag(SpanStyle.Number) ? text.Substring(span.Start, span.Length) : null;
+                    markers.Add(mappedLineStart, new ListMarker(indent + span.Length, levels.Count - 1, number, defaults,
+                        ListBrush ?? Foreground ?? Brushes.Gray));
+                    AddShiftedSpan(span.Start, span.Length, span.Style, addStyled: false);
+                }
             }
             else if (span.Style == (SpanStyle.Marker | SpanStyle.CodeBlock) && text[span.Start] is '`' or '~')
             {
@@ -159,21 +248,76 @@ public sealed class MarkdownPresenter : TextPresenter
                 var properties = Properties(span.Style);
                 var opening = !inBlock;
                 inBlock = opening;
-                markers.Add(span.Start, new FenceRun(text[span.Start], properties, FenceGap + Math.Round(FontSize * 0.3), opening));
+                var mappedFenceStart = preeditLen > 0 && span.Start >= preeditAt ? span.Start + preeditLen : span.Start;
+                markers.Add(mappedFenceStart, new FenceRun(text[span.Start], properties, FenceGap + Math.Round(FontSize * 0.3), opening));
                 if (!opening)
                 {
-                    _closingFences.Add(span.Start);
+                    _closingFences.Add(mappedFenceStart);
                 }
 
-                styled.Add((span.Start + 1, span.Start + span.Length, properties));
+                if (preeditLen > 0)
+                {
+                    mappedSpans.Add(new MarkdownSpan(mappedFenceStart, 1, span.Style));
+                }
+
+                AddShiftedSpan(span.Start + 1, span.Length - 1, span.Style, addStyled: true);
             }
             else
             {
-                styled.Add((span.Start, span.Start + span.Length, Properties(span.Style)));
+                AddShiftedSpan(span.Start, span.Length, span.Style, addStyled: true);
             }
         }
 
-        return new TextLayout(new Source(text, defaults, styled, markers), paragraph, null, maxWidth, maxHeight);
+        if (preeditLen > 0)
+        {
+            if (!preeditInCodeBlock)
+            {
+                var beforeBlock = false;
+                var afterBlock = false;
+                for (var i = 0; i < mappedSpans.Count; i++)
+                {
+                    var s = mappedSpans[i];
+                    if (!s.Style.HasFlag(SpanStyle.CodeBlock))
+                    {
+                        continue;
+                    }
+
+                    if (s.Start + s.Length == preeditAt)
+                    {
+                        beforeBlock = true;
+                    }
+                    else if (s.Start == preeditAt + preeditLen)
+                    {
+                        afterBlock = true;
+                    }
+                }
+
+                if (beforeBlock && (afterBlock || (inBlock && preeditAt == text.Length)))
+                {
+                    preeditInCodeBlock = true;
+                    mappedSpans.Add(new MarkdownSpan(preeditAt, preeditLen, SpanStyle.CodeBlock));
+                    mappedSpans.Sort(static (a, b) => a.Start.CompareTo(b.Start));
+                }
+            }
+
+            var preeditCode = preeditInCodeBlock || preeditInInlineCode;
+            var preeditTypeface = new Typeface(
+                preeditCode ? CodeFontFamily ?? FontFamily : FontFamily,
+                FontStyle,
+                FontWeight,
+                FontStretch);
+            var preeditProps = new GenericTextRunProperties(
+                preeditTypeface,
+                preeditCode ? Math.Round(FontSize * CodeScale) : FontSize,
+                TextDecorations.Underline,
+                preeditInInlineCode ? CodeBrush ?? Foreground : Foreground,
+                fontFeatures: FontFeatures);
+            styled.Add((preeditAt, preeditAt + preeditLen, preeditProps));
+            styled.Sort(static (a, b) => a.Start.CompareTo(b.Start));
+        }
+
+        _spans = mappedSpans;
+        return new TextLayout(new Source(displayText, defaults, styled, markers), paragraph, null, maxWidth, maxHeight);
     }
 
     // The layout itself is made lazily, often while rendering, when nothing may be invalidated: so the

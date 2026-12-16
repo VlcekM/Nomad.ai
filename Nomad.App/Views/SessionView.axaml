@@ -718,12 +718,8 @@
                 </DataTemplate>
               </ItemsControl.ItemTemplate>
             </ItemsControl>
-            <SelectableTextBlock md:LinkSupport.LinkedText="{Binding DisplayText}"
-                                 IsVisible="{Binding HasText}"
-                                 TextWrapping="Wrap"
-                                 FontSize="{DynamicResource BodyFontSize}"
-                                 LineHeight="{DynamicResource BodyLineHeight}"
-                                 Foreground="{DynamicResource TextPrimaryBrush}" />
+            <md:MarkdownView Markdown="{Binding DisplayText}"
+                             IsVisible="{Binding HasText}" />
             <!-- What the user's hooks added to this prompt (the "Show hook context" switch), folded until clicked. -->
             <Panel IsVisible="{Binding $parent[UserControl].((vm:SessionViewModel)DataContext).ShowHookContext}">
               <StackPanel IsVisible="{Binding HasHookContext}" Spacing="5" Margin="0,2,0,0">

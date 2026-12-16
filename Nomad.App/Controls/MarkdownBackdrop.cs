@@ -118,7 +118,7 @@ public sealed class MarkdownBackdrop : Control
                 }
 
                 // Not the break after the last line: hit-testing it would reach into the line below.
-                var text = presenter.Text ?? "";
+                var text = presenter.DisplayText;
                 var last = Math.Min(end, text.Length);
                 while (last > start && text[last - 1] is '\n' or '\r')
                 {

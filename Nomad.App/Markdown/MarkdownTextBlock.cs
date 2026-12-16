@@ -7,6 +7,7 @@ using Avalonia.Input;
 using Avalonia.Media;
 using Avalonia.Media.TextFormatting;
 using Avalonia.Styling;
+using Avalonia.VisualTree;
 
 namespace Nomad.App.Markdown;
 
@@ -113,7 +114,8 @@ public sealed class MarkdownTextBlock : SelectableTextBlock
             var codeSize = MarkdownStyle.Current.CodeSize;
             if (_background is null || _resolvedTheme != theme || _resolvedCodeSize != codeSize)
             {
-                _background = Brush("BgRaisedBrush", "#1F1F1F");
+                var inBubble = this.GetVisualAncestors().OfType<Border>().Any(b => b.Classes.Contains("bubble"));
+                _background = inBubble ? Brush("BgInputBrush", "#161617") : Brush("BgRaisedBrush", "#1F1F1F");
                 _border = new Pen(Brush("InlineCodeBorderBrush", "#393939"), 1);
                 _pillHeight = Math.Round(codeSize + 6);
                 _resolvedTheme = theme;

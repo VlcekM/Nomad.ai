@@ -9,6 +9,7 @@ using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Markdig;
 using Markdig.Extensions.Tables;
+using Markdig.Extensions.TaskLists;
 using Markdig.Syntax;
 using Markdig.Syntax.Inlines;
 using MdInline = Markdig.Syntax.Inlines.Inline;
@@ -278,7 +279,24 @@ public sealed class MarkdownBlock : ContentControl
         QuoteBlock quote => Quote(quote, depth),
         Table table => TableBlock(table),
         ThematicBreakBlock => new Border { Height = 1, Background = _borderBrush, Margin = new Thickness(0, 6) },
+        HtmlBlock html => new TextBlock
+        {
+            Text = html.Lines.ToString().TrimEnd(),
+            TextWrapping = TextWrapping.Wrap,
+            FontSize = _bodySize,
+            LineHeight = _lineHeight,
+            Foreground = _textSecondary,
+        },
+        LinkReferenceDefinitionGroup => null,
         ContainerBlock container => Stack(container, depth, quoted),
+        LeafBlock leaf => new TextBlock
+        {
+            Text = leaf.Lines.ToString(),
+            TextWrapping = TextWrapping.Wrap,
+            FontSize = _bodySize,
+            LineHeight = _lineHeight,
+            Foreground = quoted ? _textSecondary : _textPrimary,
+        },
         _ => null,
     };
 
@@ -509,8 +527,8 @@ public sealed class MarkdownBlock : ContentControl
                 case HtmlEntityInline entity:
                     part = entity.Transcoded.ToString();
                     break;
-                case LineBreakInline { IsHard: false }:
-                    part = " ";
+                case LineBreakInline:
+                    part = "\n";
                     break;
                 default:
                     text = "";
@@ -635,6 +653,10 @@ public sealed class MarkdownBlock : ContentControl
 
                 case HtmlEntityInline entity:
                     (plainBatch ??= new System.Text.StringBuilder()).Append(entity.Transcoded.AsSpan());
+                    break;
+
+                case TaskList task:
+                    (plainBatch ??= new System.Text.StringBuilder()).Append(task.Checked ? "☑ " : "☐ ");
                     break;
 
                 case ContainerInline nested:
