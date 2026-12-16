@@ -206,6 +206,48 @@ public sealed class SessionTranscriptTests
         }
     }
 
+    [Fact]
+    public void UserPromptImages_AreProjectedForLiveAndHistoryEntries()
+    {
+        var smallBytes = new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A };
+        var expectedBase64 = Convert.ToBase64String(smallBytes);
+
+        // Live image-only prompt projects base64 image and non-empty summary.
+        var live = new SessionTranscript();
+        live.RecordUserPrompt("", from: "Phone", images: [new PromptImage(smallBytes, "image/png")]);
+        var livePage = live.GetPage(null, 20, "idle", 0);
+        var liveEntry = Assert.Single(livePage.Entries);
+        Assert.Equal("user", liveEntry.Kind);
+        Assert.Equal("Phone", liveEntry.From);
+        Assert.NotNull(liveEntry.Images);
+        Assert.Equal([expectedBase64], liveEntry.Images);
+        Assert.Equal("You: Image", live.GetLastLine());
+
+        // Oversized image falls back to an attached file chip rather than leaving an empty bubble.
+        var hugeBytes = new byte[1_600_000];
+        hugeBytes[0] = 0xFF;
+        live.RecordUserPrompt("", from: "Phone", images: [new PromptImage(hugeBytes, "image/jpeg")]);
+        var hugePage = live.GetPage(null, 20, "idle", 0);
+        var hugeEntry = hugePage.Entries[^1];
+        Assert.Null(hugeEntry.Images);
+        Assert.Equal(["image.jpg"], hugeEntry.AttachedFiles);
+        Assert.Equal("You: image.jpg", live.GetLastLine());
+
+        // History user message projects its stored HistoryImage base64 entries.
+        var hist = new SessionTranscript();
+        hist.LoadHistory(new SessionHistory
+        {
+            SessionId = "s-img",
+            Items =
+            [
+                new HistoryUserMessage("") { Images = [new HistoryImage("image/png", expectedBase64)] },
+            ],
+        });
+        var histPage = hist.GetPage(null, 20, "idle", 0);
+        var histEntry = Assert.Single(histPage.Entries);
+        Assert.Equal([expectedBase64], histEntry.Images);
+    }
+
     /// <summary>
     /// A backend that reports each prompt it is sent to a callback and emits only the events a test hands it.
     /// </summary>

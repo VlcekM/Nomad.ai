@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using Nomad.Core.Agents;
+using Nomad.Core.Protocol;
 using Nomad.Core.Sessions;
 using Nomad.Hub.Contracts;
 
@@ -19,6 +20,13 @@ public sealed class SessionTranscript
     /// The longest entry text, in characters, that a page returns; longer text is clipped.
     /// </summary>
     private const int MaxText = 12_000;
+
+    /// <summary>
+    /// Limits on inline base64 user images projected onto history pages; larger images fall back to file chips.
+    /// </summary>
+    private const int MaxEntryImages = 4;
+    private const int MaxInlineImageBase64Chars = 1_500_000;
+    private const int MaxTotalInlineImageBase64Chars = 3_000_000;
 
     /// <summary>
     /// The answer shown on a permission card whose request is no longer pending.
@@ -226,7 +234,7 @@ public sealed class SessionTranscript
             {
                 case HistoryUserMessage u:
                     CloseActivityLocked();
-                    _entries.Add(new MutableEntry("user", u.Text, TimeUtc: u.TimestampUtc));
+                    _entries.Add(CreateUserEntry(u.Text, u.Images, from: null, u.TimestampUtc));
                     break;
 
                 case HistoryAssistantText t when !string.IsNullOrWhiteSpace(t.Text):
@@ -278,14 +286,90 @@ public sealed class SessionTranscript
     /// <summary>
     /// Adds a prompt typed on this PC or a connected client.
     /// </summary>
-    public void RecordUserPrompt(string text, string? from = null)
+    public void RecordUserPrompt(
+        string text,
+        string? from = null,
+        IReadOnlyList<PromptImage>? images = null,
+        IReadOnlyList<string>? attachedFiles = null)
     {
         lock (_lock)
         {
             CloseActivityLocked();
-            _entries.Add(new MutableEntry("user", text, From: from, TimeUtc: DateTime.UtcNow));
+            _entries.Add(CreateUserEntry(text, images, attachedFiles, from, DateTime.UtcNow));
         }
     }
+
+    private static MutableEntry CreateUserEntry(
+        string text,
+        IReadOnlyList<PromptImage>? images,
+        IReadOnlyList<string>? attachedFiles,
+        string? from,
+        DateTime? timeUtc)
+    {
+        List<string>? encodedImages = null;
+        List<string>? files = attachedFiles is { Count: > 0 } ? [.. attachedFiles] : null;
+        if (images is { Count: > 0 })
+        {
+            var totalChars = 0;
+            foreach (var image in images.Take(MaxEntryImages))
+            {
+                if (image.Data.Length == 0) continue;
+
+                var estimatedChars = ((image.Data.Length + 2) / 3) * 4;
+                if (estimatedChars <= MaxInlineImageBase64Chars && totalChars + estimatedChars <= MaxTotalInlineImageBase64Chars)
+                {
+                    var b64 = Convert.ToBase64String(image.Data);
+                    (encodedImages ??= []).Add(b64);
+                    totalChars += b64.Length;
+                }
+                else
+                {
+                    (files ??= []).Add(FallbackImageName(image.MediaType));
+                }
+            }
+        }
+
+        return new MutableEntry("user", text, From: from, Images: encodedImages, AttachedFiles: files, TimeUtc: timeUtc);
+    }
+
+    private static MutableEntry CreateUserEntry(
+        string text,
+        IReadOnlyList<HistoryImage>? images,
+        string? from,
+        DateTime? timeUtc)
+    {
+        List<string>? encodedImages = null;
+        List<string>? files = null;
+        if (images is { Count: > 0 })
+        {
+            var totalChars = 0;
+            foreach (var image in images.Take(MaxEntryImages))
+            {
+                if (string.IsNullOrEmpty(image.Base64)) continue;
+
+                if (image.Base64.Length <= MaxInlineImageBase64Chars && totalChars + image.Base64.Length <= MaxTotalInlineImageBase64Chars)
+                {
+                    (encodedImages ??= []).Add(image.Base64);
+                    totalChars += image.Base64.Length;
+                }
+                else
+                {
+                    (files ??= []).Add(FallbackImageName(image.MediaType));
+                }
+            }
+        }
+
+        return new MutableEntry("user", text, From: from, Images: encodedImages, AttachedFiles: files, TimeUtc: timeUtc);
+    }
+
+    private static string FallbackImageName(string? mediaType) => mediaType?.ToLowerInvariant() switch
+    {
+        "image/jpeg" or "image/jpg" => "image.jpg",
+        "image/gif" => "image.gif",
+        "image/webp" => "image.webp",
+        "image/bmp" => "image.bmp",
+        _ => "image.png",
+    };
 
     /// <summary>
     /// Adds a notice line.
@@ -633,7 +717,15 @@ public sealed class SessionTranscript
                 var text = e.Text;
                 if (e.Kind == "assistant" && text.Length > 0) return Clip(text, 200);
 
-                if (e.Kind == "user" && text.Length > 0) return Clip("You: " + text, 200);
+                if (e.Kind == "user")
+                {
+                    var summary = text.Length > 0 ? text
+                        : e.AttachedFiles is { Count: > 0 } ? string.Join(", ", e.AttachedFiles)
+                        : e.Images is { Count: 1 } ? "Image"
+                        : e.Images is { Count: > 1 } ? $"{e.Images.Count} images"
+                        : "";
+                    if (summary.Length > 0) return Clip("You: " + summary, 200);
+                }
             }
 
             return "";
@@ -697,6 +789,8 @@ public sealed class SessionTranscript
             Card: m.Card,
             Steps: steps,
             Files: m.Files,
+            Images: m.Images,
+            AttachedFiles: m.AttachedFiles,
             TimeUtc: m.TimeUtc);
     }
 
@@ -952,6 +1046,8 @@ public sealed class SessionTranscript
         List<MutableStep>? Steps = null,
         ChatSentFiles? Files = null,
         IReadOnlyList<string>? SentPaths = null,
+        IReadOnlyList<string>? Images = null,
+        IReadOnlyList<string>? AttachedFiles = null,
         DateTime? TimeUtc = null)
     {
         /// <summary>
@@ -993,6 +1089,16 @@ public sealed class SessionTranscript
         /// The local paths of the files a notice offers for download.
         /// </summary>
         public IReadOnlyList<string>? SentPaths { get; } = SentPaths;
+
+        /// <summary>
+        /// Inline base64-encoded user prompt images projected on history pages.
+        /// </summary>
+        public IReadOnlyList<string>? Images { get; } = Images;
+
+        /// <summary>
+        /// Names of attached files or oversized images shown as chips on user prompts.
+        /// </summary>
+        public IReadOnlyList<string>? AttachedFiles { get; } = AttachedFiles;
 
         /// <summary>
         /// When the entry was written, if known.

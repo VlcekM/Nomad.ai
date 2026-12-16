@@ -874,6 +874,17 @@ public sealed class SessionRuntime : ISessionRuntime
         string text,
         IReadOnlyList<PromptImage>? images,
         string uuid,
+        CancellationToken cancellationToken = default) =>
+        SteerAsync(text, images, uuid, from: null, cancellationToken);
+
+    /// <summary>
+    /// Sends a prompt into the running turn with an optional sender label when the backend supports steering; throws otherwise.
+    /// </summary>
+    public Task SteerAsync(
+        string text,
+        IReadOnlyList<PromptImage>? images,
+        string uuid,
+        string? from,
         CancellationToken cancellationToken = default)
     {
         if (GetInner() is not ISteerableBackend steerable)
@@ -881,7 +892,7 @@ public sealed class SessionRuntime : ISessionRuntime
             throw new InvalidOperationException($"{DisplayName} does not support steering a running turn.");
         }
 
-        Transcript.RecordUserPrompt(text);
+        Transcript.RecordUserPrompt(text, from, images);
         return steerable.SteerAsync(text, images, uuid, cancellationToken);
     }
 
@@ -900,7 +911,7 @@ public sealed class SessionRuntime : ISessionRuntime
     {
         var backend = RequireInner();
         var effectiveUuid = uuid ?? (broadcastPrompt ? Guid.NewGuid().ToString("D") : null);
-        Transcript.RecordUserPrompt(text, from);
+        Transcript.RecordUserPrompt(text, from, images);
         var setTurnRunning = false;
         if (broadcastPrompt) setTurnRunning = PublishExternalPrompt(text, effectiveUuid);
 

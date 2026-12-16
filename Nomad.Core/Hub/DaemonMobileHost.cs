@@ -802,7 +802,7 @@ public sealed class DaemonMobileHost : IAsyncDisposable
 
         if (runtime.IsTurnRunning && runtime.CanSteer)
         {
-            await runtime.SteerAsync(fullPrompt, images, Guid.NewGuid().ToString()).ConfigureAwait(false);
+            await runtime.SteerAsync(fullPrompt, images, Guid.NewGuid().ToString(), from).ConfigureAwait(false);
             return new ChatInputResult(true, "Sent into the running turn: it reads it at its next step.");
         }
 
