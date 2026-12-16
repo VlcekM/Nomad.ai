@@ -3268,6 +3268,12 @@ public sealed partial class MainViewModel : ObservableObject
             session.RenamedTitle = title;
             session.InitialTitle = null;
         }
+
+        // Notify the daemon so connected phones and browsers see renames made on Desktop immediately.
+        if (item.Backend != AgentBackends.Antigravity)
+        {
+            Hub.OnSettingsSaved();
+        }
     }
 
     /// <summary>
@@ -3295,16 +3301,33 @@ public sealed partial class MainViewModel : ObservableObject
         {
             _ = RenameCodexAsync(item.SessionId, title);
         }
-        else if (Settings.AntigravitySessions.TryGetValue(item.SessionId, out var antigravity))
+        else if (item.Backend == AgentBackends.Antigravity)
         {
             // Antigravity keeps its own name for the chat: it gets the new one too, and what it now holds is noted,
             // so the next scan does not take it for a rename made there.
             var named = AntigravityTitles.Write(item.SessionId, title);
-            Settings.AntigravitySessions[item.SessionId] = antigravity with
+            var shortTitle = SessionTitles.Shorten(title);
+            if (Settings.AntigravitySessions.TryGetValue(item.SessionId, out var antigravity))
             {
-                Title = SessionTitles.Shorten(title),
-                CustomTitle = named ? title : antigravity.CustomTitle,
-            };
+                Settings.AntigravitySessions[item.SessionId] = antigravity with
+                {
+                    Title = shortTitle,
+                    CustomTitle = named ? title : antigravity.CustomTitle,
+                };
+            }
+            else
+            {
+                Settings.AntigravitySessions[item.SessionId] = new SessionSummary(
+                    item.SessionId,
+                    "",
+                    item.WorkingDirectory ?? "",
+                    shortTitle,
+                    item.LastActivityUtc == default ? DateTime.UtcNow : item.LastActivityUtc,
+                    0,
+                    Backend: AgentBackends.Antigravity,
+                    CustomTitle: named ? title : null);
+            }
+
             SaveSettings();
         }
         else
@@ -3436,6 +3459,36 @@ public sealed partial class MainViewModel : ObservableObject
     /// <summary>F2: rename the current session's row.</summary>
     public SessionListItemViewModel? CurrentRow =>
         Current.SessionId is { } id ? _all.FirstOrDefault(s => s.SessionId == id) : null;
+
+    /// <summary>Updates sidebar rows and open sessions when the daemon merges phone-originated settings (such as Antigravity renames).</summary>
+    public void OnDaemonSettingsMerged(DaemonHubState state)
+    {
+        if (state.AntigravitySessions.Count == 0)
+        {
+            return;
+        }
+
+        foreach (var (id, summary) in state.AntigravitySessions)
+        {
+            if (string.IsNullOrWhiteSpace(summary.Title))
+            {
+                continue;
+            }
+
+            var shortTitle = SessionTitles.Shorten(summary.Title);
+            if (_all.FirstOrDefault(s => s.SessionId == id) is { } row && !row.IsRenaming && row.Title != shortTitle)
+            {
+                row.Title = shortTitle;
+            }
+
+            if (_open.Values.Append(Current).FirstOrDefault(s => s.SessionId == id) is { } open && open.Title != shortTitle)
+            {
+                open.Title = shortTitle;
+                open.RenamedTitle = summary.CustomTitle ?? summary.Title;
+                open.InitialTitle = null;
+            }
+        }
+    }
 
     public void OnSessionTitleChanged(SessionViewModel session)
     {

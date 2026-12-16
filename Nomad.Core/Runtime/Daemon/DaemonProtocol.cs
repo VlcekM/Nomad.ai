@@ -265,6 +265,11 @@ public sealed record DaemonHubState
     public List<string> ArchivedSessions { get; init; } = [];
 
     /// <summary>
+    /// Antigravity session summaries, including phone-originated renames.
+    /// </summary>
+    public Dictionary<string, Nomad.Core.Sessions.SessionSummary> AntigravitySessions { get; init; } = [];
+
+    /// <summary>
     /// Remote hosts by name.
     /// </summary>
     public Dictionary<string, string> RemoteHosts { get; init; } = [];

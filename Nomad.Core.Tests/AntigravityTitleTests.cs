@@ -5,6 +5,7 @@ namespace Nomad.Core.Tests;
 /// <summary>
 /// Reading and writing a Gemini chat's name in Antigravity's own annotation record.
 /// </summary>
+[Collection("AntigravityTitles")]
 public sealed class AntigravityTitleTests
 {
     private const string Record =

@@ -589,7 +589,17 @@ public sealed class DaemonPipeServer : IAsyncDisposable
                 case "background_task":
                     return BoolResponse(req, await RequireRuntime(req.Key).BackgroundTaskAsync(req.Value ?? "", ct).ConfigureAwait(false));
                 case "rename":
-                    return BoolResponse(req, await RequireRuntime(req.Key).RenameAsync(req.Value ?? "", ct).ConfigureAwait(false));
+                {
+                    var runtime = RequireRuntime(req.Key);
+                    var title = req.Value ?? "";
+                    var ok = await runtime.RenameAsync(title, ct).ConfigureAwait(false);
+                    if (ok && !string.IsNullOrWhiteSpace(title))
+                    {
+                        _server.Hub?.NotifySessionRenamed(runtime.SessionId, title);
+                    }
+
+                    return BoolResponse(req, ok);
+                }
                 case "generate_title":
                     return await HandleGenerateTitleAsync(req, ct).ConfigureAwait(false);
                 case "set_remote_control":

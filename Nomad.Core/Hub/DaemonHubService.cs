@@ -100,6 +100,12 @@ public sealed class DaemonHubService : IAsyncDisposable
     public void WakeSync() => _sync?.Wake();
 
     /// <summary>
+    /// Clears cached session titles and pins the new title until the backing store catches up.
+    /// </summary>
+    public void NotifySessionRenamed(string? sessionId, string title) =>
+        _mobile?.InvalidateTitles(sessionId, title);
+
+    /// <summary>
     /// Deletes a session on the hub, when connected.
     /// </summary>
     public Task DeleteSessionAsync(string backend, string sessionId) =>
@@ -154,7 +160,7 @@ public sealed class DaemonHubService : IAsyncDisposable
         if (_sync is { } existingSync && !credsChanged)
         {
             PushFlagDiffs(existingSync, loaded);
-            _mobile?.InvalidateBoard();
+            _mobile?.InvalidateTitles();
             RaiseStateChanged(null);
             return;
         }
@@ -409,6 +415,7 @@ public sealed class DaemonHubService : IAsyncDisposable
         bool showThinking;
         List<string> pinned;
         List<string> archived;
+        Dictionary<string, SessionSummary> antigravity;
         long settingsGen;
         lock (_settingsLock)
         {
@@ -417,6 +424,7 @@ public sealed class DaemonHubService : IAsyncDisposable
             showThinking = _settings.ShowThinking;
             pinned = [.. _settings.PinnedSessions];
             archived = [.. _settings.ArchivedSessions];
+            antigravity = new Dictionary<string, SessionSummary>(_settings.AntigravitySessions, StringComparer.Ordinal);
             settingsGen = _settingsGeneration;
         }
 
@@ -439,6 +447,7 @@ public sealed class DaemonHubService : IAsyncDisposable
                 SettingsGeneration = settingsGen,
                 PinnedSessions = pinned,
                 ArchivedSessions = archived,
+                AntigravitySessions = antigravity,
                 RemoteHosts = new Dictionary<string, string>(_remoteHosts, StringComparer.Ordinal),
                 RemoteChats = new Dictionary<string, RemoteChat>(_remoteChats, StringComparer.Ordinal),
             };
@@ -724,16 +733,34 @@ public sealed class DaemonHubService : IAsyncDisposable
     /// </summary>
     private bool SwapSettings(NomadSettings loaded)
     {
+        List<string> changedAgyTitles = [];
+        bool credsChanged;
         lock (_settingsLock)
         {
             var previous = _settings;
+            foreach (var (id, summary) in loaded.AntigravitySessions)
+            {
+                if (!previous.AntigravitySessions.TryGetValue(id, out var prev)
+                    || !string.Equals(prev.Title, summary.Title, StringComparison.Ordinal))
+                {
+                    changedAgyTitles.Add(id);
+                }
+            }
+
             _settings = loaded;
             _pcName = loaded.HubDeviceName ?? Environment.MachineName;
 
-            return !string.Equals(previous.HubUrl, loaded.HubUrl, StringComparison.Ordinal)
+            credsChanged = !string.Equals(previous.HubUrl, loaded.HubUrl, StringComparison.Ordinal)
                 || !string.Equals(previous.HubSecret, loaded.HubSecret, StringComparison.Ordinal)
                 || previous.HubDeviceId != loaded.HubDeviceId;
         }
+
+        foreach (var id in changedAgyTitles)
+        {
+            _mobile?.InvalidateTitles(id, null);
+        }
+
+        return credsChanged;
     }
 
     /// <summary>

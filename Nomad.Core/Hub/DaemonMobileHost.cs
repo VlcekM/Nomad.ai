@@ -3,6 +3,8 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using Nomad.Core.Agents;
 using Nomad.Core.Antigravity;
+using Nomad.Core.Codex;
+using Nomad.Core.OpenCode;
 using Nomad.Core.Protocol;
 using Nomad.Core.Runtime;
 using Nomad.Core.Sessions;
@@ -167,6 +169,55 @@ public sealed class DaemonMobileHost : IAsyncDisposable
     /// Makes the next board tick publish again, even when nothing changed.
     /// </summary>
     public void InvalidateBoard() => _lastBoard = null;
+
+    /// <summary>
+    /// Clears cached closed-session titles and forces an immediate board refresh. When a specific
+    /// <paramref name="sessionId"/> was renamed, keeps its new title in memory so board and settings
+    /// reads reflect it before the backing CLI flushes its transcript to disk.
+    /// </summary>
+    public void InvalidateTitles(string? sessionId = null, string? title = null, string? previousStoreTitle = null)
+    {
+        if (!string.IsNullOrWhiteSpace(sessionId))
+        {
+            var cleaned = title?.ReplaceLineEndings(" ").Trim();
+            if (!string.IsNullOrWhiteSpace(cleaned))
+            {
+                _renamedTitles[sessionId] = (Clip(cleaned, 80), previousStoreTitle);
+            }
+            else
+            {
+                _renamedTitles.TryRemove(sessionId, out _);
+            }
+        }
+
+        lock (_closedListLock)
+        {
+            _closedCache = [];
+            _closedScannedUtc = default;
+        }
+
+        _lastBoard = null;
+        if (!_disposed && _client.IsConnected)
+        {
+            _ = PublishOnceAsync();
+        }
+    }
+
+    private string? ResolveOrEvictRenamedTitle(string sessionId, string? currentStoreTitle)
+    {
+        if (_renamedTitles.TryGetValue(sessionId, out var entry))
+        {
+            if (currentStoreTitle is not null && !string.Equals(currentStoreTitle, entry.PreviousStoreTitle, StringComparison.Ordinal))
+            {
+                _renamedTitles.TryRemove(sessionId, out _);
+                return currentStoreTitle;
+            }
+
+            return entry.Title;
+        }
+
+        return currentStoreTitle;
+    }
 
     /// <summary>
     /// Republishes the board after the hub connection came up or went down.
@@ -340,17 +391,21 @@ public sealed class DaemonMobileHost : IAsyncDisposable
     /// <summary>
     /// A closed chat's board entry.
     /// </summary>
-    private static BoardChat ClosedBoardChat(SessionSummary closed) => new(
-        Backend: closed.Backend,
-        SessionId: closed.SessionId,
-        Title: ResolveSummaryTitle(closed),
-        Agent: AgentBackends.Name(closed.Backend),
-        Folder: closed.WorkingDirectory,
-        State: "closed",
-        Waiting: null,
-        LastLine: "",
-        LastActivityUtc: closed.LastActivityUtc,
-        Queued: 0);
+    private BoardChat ClosedBoardChat(SessionSummary closed)
+    {
+        var closedStoreTitle = ResolveSummaryTitle(closed);
+        return new(
+            Backend: closed.Backend,
+            SessionId: closed.SessionId,
+            Title: ResolveOrEvictRenamedTitle(closed.SessionId, closedStoreTitle) ?? closedStoreTitle,
+            Agent: AgentBackends.Name(closed.Backend),
+            Folder: closed.WorkingDirectory,
+            State: "closed",
+            Waiting: null,
+            LastLine: "",
+            LastActivityUtc: closed.LastActivityUtc,
+            Queued: 0);
+    }
 
     #endregion
 
@@ -375,6 +430,11 @@ public sealed class DaemonMobileHost : IAsyncDisposable
     /// Whether the session store's cache has been loaded from disk yet.
     /// </summary>
     private bool _storeCacheWarmed;
+
+    /// <summary>
+    /// Recently renamed session titles held in memory until the backing store catches up.
+    /// </summary>
+    private readonly ConcurrentDictionary<string, (string Title, string? PreviousStoreTitle)> _renamedTitles = new(StringComparer.Ordinal);
 
     /// <summary>
     /// The closed sessions, newest first; rescanned at most every 15 seconds.
@@ -435,11 +495,11 @@ public sealed class DaemonMobileHost : IAsyncDisposable
         if (settings.AntigravitySessions.TryGetValue(sessionId, out var agy) && !string.IsNullOrWhiteSpace(agy.Title))
             return ResolveSummaryTitle(agy);
 
-        lock (_closedListLock)
-        {
-            var match = _closedCache.FirstOrDefault(s => string.Equals(s.SessionId, sessionId, StringComparison.Ordinal));
-            if (match is not null) return ResolveSummaryTitle(match);
-        }
+        var closedSessions = GetRecentClosedSessions(settings);
+        var match = closedSessions.FirstOrDefault(s => string.Equals(s.SessionId, sessionId, StringComparison.Ordinal));
+        var storeTitle = match is not null ? ResolveSummaryTitle(match) : null;
+        if (ResolveOrEvictRenamedTitle(sessionId, storeTitle) is { Length: > 0 } resolved)
+            return resolved;
 
         if (!string.IsNullOrWhiteSpace(folder))
         {
@@ -1099,7 +1159,7 @@ public sealed class DaemonMobileHost : IAsyncDisposable
     private const string SettingsNotSavedMessage = "Couldn't save settings on the PC right now. Try again.";
 
     /// <summary>
-    /// Renames the chat: in its live session, else in the Antigravity settings, else in its saved file.
+    /// Renames the chat across all agent backends, updating live sessions, settings, or backing files.
     /// </summary>
     private async Task<ChatInputResult> RenameChatAsync(SessionRuntime? runtime, string backend, string id, ChatInput input)
     {
@@ -1107,34 +1167,94 @@ public sealed class DaemonMobileHost : IAsyncDisposable
         if (string.IsNullOrEmpty(title)) return new ChatInputResult(false, "A chat needs a name.");
 
         var renamed = false;
-        if (runtime is not null) renamed = await runtime.RenameAsync(title).ConfigureAwait(false);
-
-        if (!renamed && backend == AgentBackends.Antigravity)
+        var previousStoreTitle = GetRecentClosedSessions(_getSettings())
+            .FirstOrDefault(s => string.Equals(s.SessionId, id, StringComparison.Ordinal)) is { } beforeMatch
+                ? ResolveSummaryTitle(beforeMatch)
+                : null;
+        if (backend == AgentBackends.Antigravity)
         {
-            renamed = _mutateSettings(s => RenameAntigravitySession(s, id, title));
+            var named = AntigravityTitles.Write(id, title);
+            var shortTitle = SessionTitles.Shorten(title);
+            var fallbackFolder = runtime?.WorkingDirectory ?? _getSettings().LastFolder ?? "";
+            var saved = _mutateSettings(s =>
+            {
+                if (s.AntigravitySessions.TryGetValue(id, out var existing))
+                {
+                    s.AntigravitySessions[id] = existing with
+                    {
+                        Title = shortTitle,
+                        CustomTitle = named ? title : existing.CustomTitle,
+                    };
+                }
+                else
+                {
+                    s.AntigravitySessions[id] = new SessionSummary(
+                        id,
+                        "",
+                        fallbackFolder,
+                        shortTitle,
+                        DateTime.UtcNow,
+                        0,
+                        Backend: AgentBackends.Antigravity,
+                        CustomTitle: named ? title : null);
+                }
+            });
+            renamed = saved || named;
+        }
+        else if (backend == AgentBackends.Codex)
+        {
+            try
+            {
+                await CodexClient.SetNameAsync(await CodexServer.GetAsync().ConfigureAwait(false), id, title).ConfigureAwait(false);
+                renamed = true;
+            }
+            catch (Exception ex) when (ex is CodexException or InvalidOperationException or IOException or TimeoutException)
+            {
+                renamed = false;
+            }
+        }
+        else if (backend == AgentBackends.OpenCode)
+        {
+            try
+            {
+                var folder = runtime?.WorkingDirectory ?? _getSettings().LastFolder ?? "";
+                await OpenCodeClient.UpdateSessionAsync(await OpenCodeServer.GetAsync().ConfigureAwait(false), folder, id, title, null).ConfigureAwait(false);
+                renamed = true;
+            }
+            catch (Exception ex) when (ex is HttpRequestException or InvalidOperationException or IOException)
+            {
+                renamed = false;
+            }
+        }
+        else
+        {
+            if (runtime is { IsProcessRunning: true })
+            {
+                renamed = await runtime.RenameAsync(title).ConfigureAwait(false);
+            }
+
+            if (!renamed && _store.FindTranscript(id) is { } file && File.Exists(file))
+            {
+                SessionStore.AppendCustomTitle(file, id, title);
+                renamed = true;
+            }
         }
 
-        if (!renamed && _store.FindTranscript(id) is { } file && File.Exists(file))
+        if (renamed)
         {
-            SessionStore.AppendCustomTitle(file, id, title);
-            renamed = true;
+            if (backend == AgentBackends.Antigravity)
+            {
+                InvalidateTitles(id, null);
+            }
+            else
+            {
+                InvalidateTitles(id, title, previousStoreTitle);
+            }
+
+            return new ChatInputResult(true, "Renamed.");
         }
 
-        InvalidateBoard();
-        return renamed
-            ? new ChatInputResult(true, "Renamed.")
-            : new ChatInputResult(false, "It couldn't be renamed.");
-    }
-
-    /// <summary>
-    /// Gives an Antigravity session in the settings a new title.
-    /// </summary>
-    private static void RenameAntigravitySession(NomadSettings settings, string id, string title)
-    {
-        if (settings.AntigravitySessions.TryGetValue(id, out var existing))
-        {
-            settings.AntigravitySessions[id] = existing with { Title = title };
-        }
+        return new ChatInputResult(false, "It couldn't be renamed.");
     }
 
     /// <summary>
@@ -1169,6 +1289,7 @@ public sealed class DaemonMobileHost : IAsyncDisposable
 
         if (!_mutateSettings(s => AddArchived(s, id))) return new ChatInputResult(false, SettingsNotSavedMessage);
 
+        _renamedTitles.TryRemove(id, out _);
         InvalidateBoard();
         return new ChatInputResult(true, "Archived.");
     }
@@ -1234,6 +1355,7 @@ public sealed class DaemonMobileHost : IAsyncDisposable
             await _host.RemoveAsync(runtime.Key).ConfigureAwait(false);
         }
 
+        _renamedTitles.TryRemove(id, out _);
         if (backend == AgentBackends.Antigravity)
         {
             _mutateSettings(s => ForgetAntigravitySession(s, id));
@@ -1416,6 +1538,26 @@ public sealed class DaemonMobileHost : IAsyncDisposable
         }
 
         await WaitForSessionIdAsync(runtime).ConfigureAwait(false);
+
+        if (backend == AgentBackends.Antigravity && !string.IsNullOrWhiteSpace(runtime.SessionId))
+        {
+            var agyId = runtime.SessionId;
+            var initialTitle = SessionTitles.Shorten(prompt.ReplaceLineEndings(" ").Trim());
+            _mutateSettings(s =>
+            {
+                if (!s.AntigravitySessions.ContainsKey(agyId))
+                {
+                    s.AntigravitySessions[agyId] = new SessionSummary(
+                        agyId,
+                        "",
+                        folder,
+                        initialTitle,
+                        DateTime.UtcNow,
+                        0,
+                        Backend: AgentBackends.Antigravity);
+                }
+            });
+        }
 
         InvalidateBoard();
         return new NewChatResult(true, "Started.", runtime.SessionId);

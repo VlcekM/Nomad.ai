@@ -485,6 +485,15 @@ public sealed partial class HubViewModel : ObservableObject
         _main.Settings.ShowThinking = state.ShowThinking;
         _main.Settings.PinnedSessions = [.. state.PinnedSessions];
         _main.Settings.ArchivedSessions = [.. state.ArchivedSessions];
+        if (state.AntigravitySessions.Count > 0)
+        {
+            foreach (var (id, summary) in state.AntigravitySessions)
+            {
+                _main.Settings.AntigravitySessions[id] = summary;
+            }
+        }
+
+        _main.OnDaemonSettingsMerged(state);
         OnPropertyChanged(nameof(StreamLive));
     }
 
