@@ -212,6 +212,15 @@
       <Setter Property="Background" Value="{DynamicResource AccentSubtleBrush}" />
       <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
     </Style>
+    <Style Selector="StackPanel.usermsgmeta">
+      <Setter Property="Grid.Column" Value="1" />
+      <Setter Property="HorizontalAlignment" Value="Right" />
+    </Style>
+    <Style Selector="StackPanel.usermsgmeta.fromchat">
+      <Setter Property="Grid.Column" Value="0" />
+      <Setter Property="Grid.ColumnSpan" Value="2" />
+      <Setter Property="HorizontalAlignment" Value="Left" />
+    </Style>
     <Style Selector="Grid.usermsg StackPanel.msgactions, Grid.response StackPanel.msgactions">
       <Setter Property="Opacity" Value="0" />
       <Setter Property="Transitions">
@@ -660,18 +669,26 @@
                 CornerRadius="14"
                 Padding="14,9,14,10">
           <StackPanel Spacing="6">
-            <!-- From another chat: who sent it, above the message. -->
-            <StackPanel Orientation="Horizontal" Spacing="5" IsVisible="{Binding IsFromChat}" Margin="0,1,0,-1">
-              <c:Icon Size="12" Data="{StaticResource IconChat}" Stroke="{DynamicResource AccentBrush}" VerticalAlignment="Center" />
-              <TextBlock Text="From" Classes="muted" FontSize="{DynamicResource UiFontSizeSmall}" VerticalAlignment="Center" />
-              <TextBlock Text="{Binding FromChatName}" FontWeight="SemiBold" FontSize="{DynamicResource UiFontSizeSmall}"
-                         Foreground="{DynamicResource TextPrimaryBrush}" VerticalAlignment="Center" />
-              <TextBlock Text="{Binding FromChatDetail}" Classes="muted" FontSize="{DynamicResource UiFontSizeSmall}" VerticalAlignment="Center" />
-            </StackPanel>
+            <!-- From another chat: collapsed accordion header ("Message from {session name}"), click to expand or collapse. -->
+            <Button Theme="{StaticResource FlatButton}" Padding="0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Background="Transparent"
+                    IsVisible="{Binding IsFromChat}" Command="{Binding ToggleFromChatOpenCommand}"
+                    ToolTip.Tip="Click to expand or collapse this message">
+              <Grid ColumnDefinitions="Auto,*,Auto">
+                <c:Icon Grid.Column="0" Size="12" Data="{StaticResource IconChat}" Stroke="{DynamicResource AccentBrush}" VerticalAlignment="Center" Margin="0,0,6,0" />
+                <TextBlock Grid.Column="1" FontSize="{DynamicResource UiFontSizeSmall}" TextWrapping="Wrap" VerticalAlignment="Center">
+                  <Run Text="{Binding FromChatHeading}" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimaryBrush}" /><Run Text=" " /><Run Text="{Binding FromChatDetail}" Foreground="{DynamicResource TextMutedBrush}" />
+                </TextBlock>
+                <Panel Grid.Column="2" VerticalAlignment="Center" Margin="6,0,0,0">
+                  <c:Icon Size="10" Data="{StaticResource IconChevronRight}" Stroke="{DynamicResource TextMutedBrush}" IsVisible="{Binding !IsFromChatOpen}" />
+                  <c:Icon Size="10" Data="{StaticResource IconChevronDown}" Stroke="{DynamicResource TextMutedBrush}" IsVisible="{Binding IsFromChatOpen}" />
+                </Panel>
+              </Grid>
+            </Button>
             <StackPanel Orientation="Horizontal" Spacing="5" IsVisible="{Binding IsFromDevice}" Margin="0,2,0,-2" ToolTip.Tip="{Binding FromDeviceToolTip}">
               <c:Icon Size="12" Data="{StaticResource IconLaptop}" Classes="tick" VerticalAlignment="Center" />
               <TextBlock Text="{Binding FromDevice}" Classes="muted" FontSize="{DynamicResource UiFontSizeSmall}" VerticalAlignment="Center" />
             </StackPanel>
+            <StackPanel Spacing="6" IsVisible="{Binding ShowsBody}">
             <ItemsControl ItemsSource="{Binding Images}" IsVisible="{Binding HasImages}" Margin="0,4,0,0">
               <ItemsControl.ItemsPanel>
                 <ItemsPanelTemplate>
@@ -747,12 +764,14 @@
                 </Border>
               </StackPanel>
             </Panel>
+            </StackPanel>
           </StackPanel>
         </Border>
         <!-- Under the bubble: the buttons, fading in on hover, then where it came from, its seen mark and its time, always shown. -->
-        <StackPanel Grid.Row="1" Grid.Column="1"
+        <StackPanel Grid.Row="1"
+                    Classes="usermsgmeta"
+                    Classes.fromchat="{Binding IsFromChat}"
                     Orientation="Horizontal"
-                    HorizontalAlignment="Right"
                     Spacing="2"
                     Margin="0,4,0,0">
           <StackPanel Classes="msgactions" Orientation="Horizontal" Spacing="2" Margin="0,0,4,0">

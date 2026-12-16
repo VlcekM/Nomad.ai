@@ -246,7 +246,7 @@ internal sealed class MobileHost : IDisposable
         UserMessageItem u => new ChatEntry(
             index,
             "user",
-            Clip(u.DisplayText),
+            Clip(u.IsFromChat ? u.Text : u.DisplayText),
             u.IsFromChat ? u.FromChatName : u.FromDevice,
             Images: ThumbnailsOf(u.Images),
             AttachedFiles: u.Files.Count > 0 ? [.. u.Files.Select(f => f.Name)] : null,

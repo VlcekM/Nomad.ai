@@ -23,8 +23,11 @@ public static partial class ChatOrigins
 
         if (CrossSession().Match(text) is { Success: true } cross)
         {
-            var attributes = Attribute().Matches(cross.Groups["attrs"].Value)
-                .ToDictionary(a => a.Groups[1].Value, a => a.Groups[2].Value, StringComparer.OrdinalIgnoreCase);
+            var attributes = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (Match a in Attribute().Matches(cross.Groups["attrs"].Value))
+            {
+                attributes.TryAdd(a.Groups[1].Value, a.Groups[2].Value);
+            }
             var name = attributes.GetValueOrDefault("from-name") is { Length: > 0 } n ? Unescape(n) : "Another Claude Code session";
             return new ChatOrigin(name, "Claude Code", cross.Groups["body"].Value);
         }
@@ -52,9 +55,9 @@ public static partial class ChatOrigins
     private static partial Regex Attribute();
 
     // Nomad's send_to_chat envelope: Message from chat "X" (Agent, id …), sent with Nomad's send_to_chat. …\n\nbody
-    [GeneratedRegex(@"\AMessage from chat ""(?<name>[^\r\n]*?)"" \((?<agent>[^,()\r\n]+), id [^)\r\n]*\), sent with Nomad's send_to_chat\.[^\r\n]*\r?\n\r?\n(?<body>.*)\z", RegexOptions.Singleline)]
+    [GeneratedRegex(@"\A\s*Message from chat ""(?<name>[^\r\n]*?)"" \((?<agent>[^,()\r\n]+), id [^)\r\n]*\), sent with Nomad's send_to_chat\.[^\r\n]*\r?\n\r?\n(?<body>.*)\z", RegexOptions.Singleline)]
     private static partial Regex NomadNamed();
 
-    [GeneratedRegex(@"\AMessage from another chat, sent with Nomad's send_to_chat[^\r\n]*\r?\n\r?\n(?<body>.*)\z", RegexOptions.Singleline)]
+    [GeneratedRegex(@"\A\s*Message from another chat, sent with Nomad's send_to_chat[^\r\n]*\r?\n\r?\n(?<body>.*)\z", RegexOptions.Singleline)]
     private static partial Regex NomadAnonymous();
 }

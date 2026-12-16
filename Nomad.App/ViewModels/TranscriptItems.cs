@@ -30,7 +30,22 @@ public sealed partial class UserMessageItem(string text, string? uuid, DateTime 
 
     public string FromChatName => _origin?.Name ?? "";
 
-    public string FromChatDetail => _origin?.Detail is { } detail ? "· " + detail : "";
+    public string FromChatHeading => _origin is null ? "" : "Message from " + _origin.Name;
+
+    public string FromChatDetail => _origin?.Detail is { Length: > 0 } detail ? "·\u00A0" + detail : "";
+
+    public bool HasFromChatDetail => _origin?.Detail is { Length: > 0 };
+
+    /// <summary>A message from another chat starts collapsed as its header until expanded.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowsBody))]
+    public partial bool IsFromChatOpen { get; set; }
+
+    /// <summary>Whether the prompt body and attachments are shown (always for user prompts, and when expanded for cross-chat messages).</summary>
+    public bool ShowsBody => !IsFromChat || IsFromChatOpen;
+
+    [RelayCommand]
+    private void ToggleFromChatOpen() => IsFromChatOpen = !IsFromChatOpen;
 
     /// <summary>What the bubble shows: the message itself, without another chat's wrapper.</summary>
     public string DisplayText => _origin?.Body ?? Text;
@@ -89,7 +104,7 @@ public sealed partial class UserMessageItem(string text, string? uuid, DateTime 
 
     public bool HasFiles => Files.Count > 0;
 
-    public bool HasText => Text.Length > 0;
+    public bool HasText => DisplayText.Length > 0;
 
     public void Tick() => TimeText = Format.Clock(SentUtc);
 
