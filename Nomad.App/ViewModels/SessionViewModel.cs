@@ -4406,6 +4406,9 @@ public sealed partial class SessionViewModel : ObservableObject
         }
 
         ChatKey = runtime.Key;
+
+        // A running chat, even one with no id yet: never the new-session page.
+        IsNew = false;
         ApplySnapshotSettings(snapshot);
 
         AttachRuntime(runtime);

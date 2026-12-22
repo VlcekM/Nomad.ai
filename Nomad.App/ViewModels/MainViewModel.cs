@@ -3884,11 +3884,13 @@ public sealed partial class MainViewModel : ObservableObject
     }
 
     /// <summary>
-    /// Whether any tracked or open view model is already attached to daemon runtime <paramref name="key"/>.
+    /// Whether any tracked or open view model is already attached to daemon runtime <paramref name="key"/>, counting chats
+    /// started in the background that have no id yet.
     /// </summary>
     private bool IsAttachedToDaemonRuntime(string key) =>
         (_daemonSessionsByKey.TryGetValue(key, out var byKey) && byKey.IsAttachedToRuntime(key))
         || _open.Values.Any(s => s.IsAttachedToRuntime(key))
+        || _starting.Any(s => s.IsAttachedToRuntime(key))
         || Current.IsAttachedToRuntime(key);
 
     /// <summary>
@@ -4024,6 +4026,11 @@ public sealed partial class MainViewModel : ObservableObject
 
                 return;
             }
+
+            // A chat started here in the background (a suggested side task, a phone's chat) owns this runtime already and
+            // lists itself once it has its id. A second view model on it would take the chat's events and its row, and
+            // show the new-session page over the reply.
+            if (_starting.Any(s => s.IsAttachedToRuntime(key))) return;
 
             var session = await ResolveOrCreateDaemonSessionAsync(key, backend, sessionId, workingDirectory);
             if (session is null) return;
