@@ -9,8 +9,8 @@ public sealed record EffortOption(string Id, string DisplayName);
 /// <summary>The fixed menus of v1: models, permission modes and effort levels.</summary>
 public static class Catalog
 {
-    /// <summary>The latest model of each family, most capable first (the status-row chips and Ctrl+Shift+1…4).</summary>
-    public static readonly IReadOnlyList<ModelOption> Models =
+    /// <summary>The latest model of each family Nomad knows of, most capable first: the chips until the CLI lists newer ones.</summary>
+    public static readonly IReadOnlyList<ModelOption> BuiltInModels =
     [
         new("claude-fable-5-2", "Fable 5.2", 1),
         new("claude-opus-5-5", "Opus 5.5", 2),
@@ -19,7 +19,53 @@ public static class Catalog
     ];
 
     /// <summary>
-    /// The CLI's models besides <see cref="Models"/>, by family as the four are ordered, the newest of each first. Its
+    /// The latest model of each family, most capable first (the status-row chips and Ctrl+Shift+1…4): <see cref="BuiltInModels"/>,
+    /// each moved on to a newer model of its family once the CLI lists one (<see cref="Follow"/>), so a new model needs no Nomad release.
+    /// </summary>
+    public static IReadOnlyList<ModelOption> Models { get; private set; } = BuiltInModels;
+
+    /// <summary>
+    /// Moves each family's chip to the newest plain model of that family among <paramref name="models"/> (the CLI's list, or the one
+    /// remembered from it), when that is newer than the built-in one; "claude-opus-5-6" yes, "claude-opus-5-6[1m]" or a dated id no.
+    /// True when a chip changed.
+    /// </summary>
+    public static bool Follow(IEnumerable<Nomad.Core.Settings.KnownModel> models)
+    {
+        var list = models.ToList();
+        var next = BuiltInModels
+            .Select(builtIn =>
+            {
+                var newest = list
+                    .Select(m => (Model: m, Version: PlainVersion(m.Id, builtIn.Id)))
+                    .Where(c => c.Version is not null && c.Version > PlainVersion(builtIn.Id, builtIn.Id))
+                    .OrderByDescending(c => c.Version)
+                    .FirstOrDefault();
+                return newest.Model is { } m ? builtIn with { Id = m.Id, DisplayName = ModelName(m.Id) } : builtIn;
+            })
+            .ToList();
+        if (next.SequenceEqual(Models)) return false;
+
+        Models = next;
+        return true;
+    }
+
+    /// <summary>
+    /// The version of <paramref name="id"/> when it is a plain model of <paramref name="familyOf"/>'s family ("5.6" of "claude-opus-5-6"
+    /// for "claude-opus-5-5"); null for another family, a "[1m]" variant or a dated id.
+    /// </summary>
+    private static Version? PlainVersion(string id, string familyOf)
+    {
+        var family = System.Text.RegularExpressions.Regex.Match(familyOf, @"^claude-([a-z]+)-", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        if (!family.Success) return null;
+
+        var match = System.Text.RegularExpressions.Regex.Match(id, $@"^claude-{family.Groups[1].Value}-(\d+)(?:-(\d{{1,2}}))?$", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        if (!match.Success) return null;
+
+        return new Version(int.Parse(match.Groups[1].Value), match.Groups[2].Success ? int.Parse(match.Groups[2].Value) : 0);
+    }
+
+    /// <summary>
+    /// The CLI's models besides <see cref="BuiltInModels"/> (so the ones <see cref="Follow"/> moves the chips to are kept too), by family as the four are ordered, the newest of each first. Its
     /// aliases ("opus", "fable"…) by the full id of the model they name, since some name one it lists no other way.
     /// </summary>
     public static List<Nomad.Core.Settings.KnownModel> OtherModels(IEnumerable<Nomad.Core.Protocol.ModelInfo> models) =>
@@ -27,7 +73,7 @@ public static class Catalog
         .. models
             .Select(Known)
             .OfType<Nomad.Core.Settings.KnownModel>()
-            .Where(m => !Models.Any(c => string.Equals(c.Id, m.Id, StringComparison.OrdinalIgnoreCase)))
+            .Where(m => !BuiltInModels.Any(c => string.Equals(c.Id, m.Id, StringComparison.OrdinalIgnoreCase)))
             .DistinctBy(m => m.Id, StringComparer.OrdinalIgnoreCase)
             .OrderBy(FamilyRank)
             .ThenByDescending(m => Version.TryParse(VersionPart(m.Name), out var v) ? v : new Version()),

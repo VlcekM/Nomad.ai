@@ -78,6 +78,8 @@ public sealed partial class MainViewModel : ObservableObject
     public MainViewModel(NomadSettings settings, string settingsPath, DevOptions dev)
     {
         Settings = settings;
+        // The chips follow the newest models the CLI listed last time, until it lists them again.
+        Catalog.Follow(settings.ClaudeModels);
         _settingsPath = settingsPath;
         Dev = dev;
         var settingsDirectory = Path.GetDirectoryName(Path.GetFullPath(settingsPath)) ?? AppContext.BaseDirectory;
@@ -3633,8 +3635,8 @@ public sealed partial class MainViewModel : ObservableObject
     }
 
     /// <summary>
-    /// The CLI listed its models: the ones besides the four are kept for the next start, and every open session's model
-    /// menu follows when they changed.
+    /// The CLI listed its models: the ones besides the four are kept for the next start, the chips move to the newest of each
+    /// family (<see cref="Catalog.Follow"/>), and every open session's model menu follows when they changed.
     /// </summary>
     private void RememberClaudeModels(List<KnownModel> models)
     {
@@ -3645,6 +3647,7 @@ public sealed partial class MainViewModel : ObservableObject
         if (same) return;
 
         Settings.ClaudeModels = models;
+        Catalog.Follow(models);
         SaveSettings();
         foreach (var session in _open.Values.Append(Current).Append(_draft).OfType<SessionViewModel>().Distinct())
         {

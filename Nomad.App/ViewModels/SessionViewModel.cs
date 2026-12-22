@@ -191,8 +191,11 @@ public sealed partial class SessionViewModel : ObservableObject
             return Catalog.AvailableAntigravityModels(_main.Settings.AntigravityModels)
                 .Select(m => new MenuOption(m.Id, m.DisplayName));
 
+        // The chips, then the built-in models a newer one replaced and the CLI's others, each once.
         return Catalog.Models.Select(m => new MenuOption(m.Id, m.DisplayName))
-            .Concat(_main.Settings.ClaudeModels.Select(m => new MenuOption(m.Id, m.Name)));
+            .Concat(Catalog.BuiltInModels.Select(m => new MenuOption(m.Id, m.DisplayName)))
+            .Concat(_main.Settings.ClaudeModels.Select(m => new MenuOption(m.Id, m.Name)))
+            .DistinctBy(o => o.Id, StringComparer.OrdinalIgnoreCase);
     }
 
     /// <summary>
@@ -3440,9 +3443,13 @@ public sealed partial class SessionViewModel : ObservableObject
             || string.Equals(m.DisplayName, arg, StringComparison.OrdinalIgnoreCase)
             || string.Equals(m.DisplayName.Split(' ')[0], arg, StringComparison.OrdinalIgnoreCase))?.Id;
 
-        return model ?? _main.Settings.ClaudeModels.FirstOrDefault(m =>
-            string.Equals(m.Id, arg, StringComparison.OrdinalIgnoreCase)
-            || string.Equals(m.Name, arg, StringComparison.OrdinalIgnoreCase))?.Id;
+        // A built-in model a newer chip replaced ("Opus 5.5") is still named by its id or name.
+        return model ?? Catalog.BuiltInModels.FirstOrDefault(m =>
+                string.Equals(m.Id, arg, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(m.DisplayName, arg, StringComparison.OrdinalIgnoreCase))?.Id
+            ?? _main.Settings.ClaudeModels.FirstOrDefault(m =>
+                string.Equals(m.Id, arg, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(m.Name, arg, StringComparison.OrdinalIgnoreCase))?.Id;
     }
 
     private async Task SwitchModelAsync(string id)
