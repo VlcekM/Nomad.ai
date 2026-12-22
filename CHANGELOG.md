@@ -3,6 +3,11 @@
 Released with tags `v<version>` by `.github/workflows/release.yml`, which needs a non-empty `## v<version>` section here.
 Newest first: the newest heading is also the version of local builds (`Directory.Build.props`).
 
+## v5.1.1
+
+- Desktop: Antigravity model menus, chips, and effort levels now follow all models advertised by the CLI (including Gemini Helium, Orchestrator, and Claude models) instead of filtering a fixed list, and Nomad probes `agy models` in the background at startup.
+- Desktop: Codex models are now probed at startup even when another agent is selected, and both Antigravity and Codex catalogs are remembered across restarts for desktop and mobile.
+
 ## v5.1.0
 
 - Desktop: play animated GIFs and WebPs in chat messages, Markdown replies, and the image viewer.
