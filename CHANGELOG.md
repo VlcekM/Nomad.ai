@@ -3,6 +3,12 @@
 Released with tags `v<version>` by `.github/workflows/release.yml`, which needs a non-empty `## v<version>` section here.
 Newest first: the newest heading is also the version of local builds (`Directory.Build.props`).
 
+## v5.1.0
+
+- Desktop: play animated GIFs and WebPs in chat messages, Markdown replies, and the image viewer.
+- Desktop: status-row Claude model chips automatically follow the newest plain model of each family reported by the CLI, and Nomad probes Claude Code for available models in the background at startup.
+- Desktop: fixed background-started chats (suggested side tasks and phone chats) occasionally showing the new-session page over their transcript before reloading.
+
 ## v5.0.2
 
 - Desktop: removed the built-in file editor and Files view to simplify the app and keep builds lean (built-in Markdown and plain-text previews for chat attachments remain, with their toggle now under Settings › General).
