@@ -125,6 +125,8 @@ public sealed partial class MainViewModel : ObservableObject
             _ = LoadCodexCatalogAsync();
         }
 
+        _ = ProbeClaudeModelsAsync();
+
         _idleTimer = new DispatcherTimer { Interval = TimeSpan.FromMinutes(1) };
         _idleTimer.Tick += (_, _) =>
         {
@@ -1793,6 +1795,19 @@ public sealed partial class MainViewModel : ObservableObject
     /// <summary>Why Codex lists no models (not installed, signed out, failed to start), shown in the model menu; null when fine.</summary>
     [ObservableProperty]
     public partial string? CodexError { get; set; }
+
+    /// <summary>
+    /// Asks Claude Code for its models once at startup (a short-lived CLI, no chat), so the chips show a new model before the first
+    /// message; a chat's own answer later updates them as before.
+    /// </summary>
+    private async Task ProbeClaudeModelsAsync()
+    {
+        var models = await Task.Run(() => Nomad.Core.Agents.ClaudeModelProbe.ListModelsAsync(Settings.CliPath, TimeSpan.FromSeconds(30)));
+        if (models is { Count: > 0 })
+        {
+            Dispatcher.UIThread.Post(() => RememberClaudeModels(Catalog.OtherModels(models)));
+        }
+    }
 
     private Task? _codexCatalog;
 
