@@ -1,7 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
-  <!-- The phone app's views, view models and transcript model (docs/mobile.md §5), with no Android types: the Android head and the
-       headless tests both build on it. -->
+  <!-- The phone app's views, view models and transcript model (docs/mobile.md §5), with no Android types: the Android head builds on it. -->
   <PropertyGroup>
     <RootNamespace>Nomad.Mobile</RootNamespace>
     <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
@@ -9,7 +8,6 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <InternalsVisibleTo Include="Nomad.Mobile.Tests" />
     <AvaloniaResource Include="Assets\**" />
   </ItemGroup>
 

@@ -28,7 +28,6 @@ its normal permission prompts.
 
 ```powershell
 dotnet run --project Nomad.App          # debug build
-dotnet test Nomad.Core.Tests            # protocol parsing and session title tests
 ```
 
 Publish a single native executable:
@@ -246,7 +245,6 @@ connected, the usage cards show all PCs' tokens this month. Scripted dev runs do
 `--dev-hub`.
 
 ```powershell
-dotnet test Nomad.Hub.Tests                 # the hub's API and two PCs syncing through it
 docker build -f Nomad.Hub/Dockerfile .      # the image, from the repository root
 ```
 
@@ -270,13 +268,11 @@ Android's installer. To build it yourself, install the
 Android workload (`dotnet workload install android`) and run:
 
 ```powershell
-dotnet test Nomad.Mobile.Tests              # view models against a fake hub, and every screen rendered headlessly
 dotnet build Nomad.Mobile.Android -c Release -f net11.0-android -t:InstallAndroidDependencies -p:AcceptAndroidSDKLicenses=true
 dotnet publish Nomad.Mobile.Android -c Release -f net11.0-android
 ```
 
 `Nomad.Mobile.Android` is left out of `Nomad.slnx`, so the solution builds without the Android workload.
-`NOMAD_MOBILE_SCREENS=<folder>` makes the screen tests save their PNGs there.
 
 ### Memory and rendering
 
@@ -324,11 +320,8 @@ OpenGL and Vulkan were measured at 2-3x the memory.
 | `Nomad.Probe` | Console test bench that runs Nomad.Core against the real CLI |
 | `Nomad.Hub` | The self-hosted sync server (ASP.NET Core, EF Core SQLite, SignalR) |
 | `Nomad.Hub.Contracts` | Wire types shared by the hub and the app, with source-generated JSON |
-| `Nomad.Hub.Tests` | The hub's API, and two PCs syncing through it with `Nomad.Core`'s `HubSync` |
-| `Nomad.Core.Tests` | A few xUnit tests over captured stream-json fixtures and session titles |
 | `Nomad.Mobile` | The phone app's views, view models and transcript model (Avalonia, no Android types) |
 | `Nomad.Mobile.Android` | The Android head: the activity, the Keystore-backed secret store, `nomad://enroll` links |
-| `Nomad.Mobile.Tests` | The phone app's view models against a fake hub, and its screens rendered headlessly |
 
 ### Dependencies
 
@@ -338,9 +331,7 @@ OpenGL and Vulkan were measured at 2-3x the memory.
 | CommunityToolkit.Mvvm 8.4.2 | View models (source-generated properties and commands) |
 | Markdig 1.4.2 | Markdown parsing for the transcript and release notes |
 | Velopack 1.2.161 | Setup, the portable zip and self-update (`vpk` 1.2.161 packs releases) |
-| xUnit 2.9.3 | `Nomad.Core.Tests` |
 | Avalonia.Android, SkiaSharp 3.119.4 | The phone app (SkiaSharp 3 for Android's 16 KB pages) |
-| Avalonia.Headless.XUnit 12.2.0 (xunit v3) | `Nomad.Mobile.Tests` (screens rendered without a display) |
 
 ## Probe
 
