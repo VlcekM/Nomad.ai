@@ -203,6 +203,11 @@ public sealed partial class NomadSettings
     /// <summary>The Codex model last picked; null: Codex's own default.</summary>
     public string? CodexModel { get; set; }
 
+    /// <summary>
+    /// The Codex models last listed by its app-server, so Codex menus and chips are ready at startup before the server starts.
+    /// </summary>
+    public List<KnownModel> CodexModels { get; set; } = [];
+
     // Antigravity
     /// <summary>The Antigravity executable (or command name); "agy" finds it on PATH or where its installer put it.</summary>
     public string AntigravityPath { get; set; } = "agy";
@@ -219,6 +224,12 @@ public sealed partial class NomadSettings
     /// Model IDs last advertised by the signed-in Antigravity CLI, so subscription-gated models stay hidden when unavailable.
     /// </summary>
     public List<string> AntigravityModels { get; set; } = [];
+
+    /// <summary>
+    /// The Antigravity models last reported by the CLI (id, display name and thinking levels), so names and effort stops are
+    /// ready at startup before the CLI answers.
+    /// </summary>
+    public List<KnownModel> AntigravityCatalog { get; set; } = [];
 
     // Remote Control
     /// <summary>Sessions start with Remote Control on, so they can be continued from claude.ai or the phone.</summary>
@@ -731,6 +742,30 @@ public sealed class KnownModel
     /// The name the CLI gives it.
     /// </summary>
     public string Name { get; set; } = "";
+
+    /// <summary>
+    /// Optional description (Codex models).
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? Description { get; set; }
+
+    /// <summary>
+    /// Supported reasoning efforts or thinking levels, when the CLI advertised them per model.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<string>? Efforts { get; set; }
+
+    /// <summary>
+    /// Default reasoning effort for this model, when the CLI advertises one.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? DefaultEffort { get; set; }
+
+    /// <summary>
+    /// Whether the CLI marks this model as its default.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool IsDefault { get; set; }
 }
 
 [JsonSourceGenerationOptions(WriteIndented = true, PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase)]

@@ -477,7 +477,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         }
     }
 
-    private void RefreshDefaultModels()
+    internal void RefreshDefaultModels()
     {
         _refreshingModels = true;
         try

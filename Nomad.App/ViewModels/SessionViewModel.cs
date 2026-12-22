@@ -86,7 +86,7 @@ public sealed partial class SessionViewModel : ObservableObject
         Backend = backend ?? AgentBackends.Normalize(main.Settings.DefaultBackend);
         Model = DefaultModelFor(Backend);
         PermissionMode = DefaultMode();
-        Effort = main.EffortFor(Model);
+        Effort = main.EffortFor(Model, Backend);
         IsRemoteControl = main.Settings.RemoteControlByDefault;
         SyncDefaultBackendOptions();
         RebuildOptions();
@@ -891,7 +891,7 @@ public sealed partial class SessionViewModel : ObservableObject
 
         ModelFilter = "";
         Model = DefaultModelFor(newValue);
-        Effort = _main.EffortFor(Model);
+        Effort = _main.EffortFor(Model, newValue);
         // Unpicked, the page follows the default (bypass when the user set it, also back from an agent without it).
         if (!_modePicked)
         {
@@ -991,6 +991,15 @@ public sealed partial class SessionViewModel : ObservableObject
         }
     }
 
+    /// <summary>Antigravity's models arrived: as <see cref="OnOpenCodeCatalogChanged"/>.</summary>
+    public void OnAntigravityCatalogChanged()
+    {
+        if (IsAntigravity)
+        {
+            OnCatalogChanged();
+        }
+    }
+
     private void OnCatalogChanged()
     {
         // A new chat without a model takes the default, as does one on a model the list turns out not to have (a saved prompt's
@@ -1008,7 +1017,7 @@ public sealed partial class SessionViewModel : ObservableObject
         // model doesn't have.
         if (IsNew || (Effort.Length > 0 && !EffortStops.Any(s => s.Id == Effort)))
         {
-            _ = ApplyEffortAsync(_main.EffortFor(Model));
+            _ = ApplyEffortAsync(_main.EffortFor(Model, Backend));
         }
     }
 
@@ -1078,7 +1087,9 @@ public sealed partial class SessionViewModel : ObservableObject
                 ? "Turns on when the session starts."
                 : "Turns on while Claude Code runs for this session.";
 
-    public string ModelName => Catalog.ModelName(Model);
+    public string ModelName => IsAntigravity && AntigravityCatalog.Find(Model) is { } agy
+        ? agy.Name
+        : Catalog.ModelName(Model);
 
     public string ModeName => Catalog.ModeName(PermissionMode);
 
@@ -1103,7 +1114,8 @@ public sealed partial class SessionViewModel : ObservableObject
     {
         AgentBackends.OpenCode => OpenCodeCatalog.Models.Count == 0 || OpenCodeCatalog.Models.Any(m => m.Id == id),
         AgentBackends.Codex => CodexCatalog.Models.Count == 0 || CodexCatalog.Models.Any(m => m.Id == id),
-        AgentBackends.Antigravity => ModelOptions.Count == 0 || ModelOptions.Any(o => o.Id == id),
+        AgentBackends.Antigravity => (_main.Settings.AntigravityModels.Count == 0 && AntigravityCatalog.Models.Count == 0)
+            || AvailableModels().Any(o => string.Equals(o.Id, id, StringComparison.OrdinalIgnoreCase)),
         _ => true,
     };
 
@@ -3436,8 +3448,15 @@ public sealed partial class SessionViewModel : ObservableObject
             return null;
         }
 
-        // The four first, so a family name ("fable") is the menu's own model of it; then the CLI's others by id or name.
         var arg = text[7..].Trim();
+        if (!IsClaudeCode)
+        {
+            return AvailableModels().FirstOrDefault(m =>
+                string.Equals(m.Id, arg, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(m.Label, arg, StringComparison.OrdinalIgnoreCase))?.Id;
+        }
+
+        // The four first, so a family name ("fable") is the menu's own model of it; then the CLI's others by id or name.
         var model = Catalog.Models.FirstOrDefault(m =>
             string.Equals(m.Id, arg, StringComparison.OrdinalIgnoreCase)
             || string.Equals(m.DisplayName, arg, StringComparison.OrdinalIgnoreCase)
@@ -3460,7 +3479,7 @@ public sealed partial class SessionViewModel : ObservableObject
             {
                 _restartRequired |= !await antigravity.SetModelAsync(id);
                 Model = id;
-                var effort = _main.EffortFor(id);
+                var effort = _main.EffortFor(id, Backend);
 
                 // The CLI has no reset option for a previously selected thinking level.
                 if (effort.Length == 0 && Effort.Length > 0) _restartRequired = true;
@@ -3502,7 +3521,7 @@ public sealed partial class SessionViewModel : ObservableObject
         }
 
         // Each model comes back at the effort last chosen with it.
-        await ApplyEffortAsync(_main.EffortFor(id));
+        await ApplyEffortAsync(_main.EffortFor(id, Backend));
     }
 
     /// <summary>

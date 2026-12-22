@@ -1636,7 +1636,7 @@ public sealed class DaemonMobileHost : IAsyncDisposable
             Model: model ?? DefaultModelFor(backend, settings),
             Models: ModelChoices(backend, model, settings),
             Effort: effort ?? settings.DefaultEffort,
-            Efforts: EffortChoices(backend, model),
+            Efforts: EffortChoices(backend, model, settings),
             Mode: mode ?? settings.DefaultPermissionMode,
             Modes: ModeChoices(),
             Title: title,
@@ -1657,13 +1657,50 @@ public sealed class DaemonMobileHost : IAsyncDisposable
     /// <summary>
     /// The efforts the agent's model can be set to; none for an agent without efforts.
     /// </summary>
-    private static List<ChatChoice> EffortChoices(string backend, string? model) => backend switch
+    private static List<ChatChoice> EffortChoices(string backend, string? model, NomadSettings settings) => backend switch
     {
         AgentBackends.ClaudeCode => LowToMaxEfforts(),
-        AgentBackends.Codex => [.. LowToHighEfforts(), new("xhigh", "Extra high")],
-        AgentBackends.Antigravity => model is "gemini-4-neon" or "gemini-4-hydrogen" ? LowToMaxEfforts() : LowToHighEfforts(),
+        AgentBackends.Codex => CodexEffortChoices(model, settings),
+        AgentBackends.Antigravity => AntigravityEffortChoices(model, settings),
         _ => [],
     };
+
+    private static List<ChatChoice> CodexEffortChoices(string? model, NomadSettings settings)
+    {
+        var remembered = settings.CodexModels.FirstOrDefault(m => string.Equals(m.Id, model, StringComparison.OrdinalIgnoreCase))?.Efforts;
+        return remembered is { Count: > 0 }
+            ? ToEffortChoices(remembered)
+            : [.. LowToHighEfforts(), new("xhigh", "Extra high")];
+    }
+
+    private static List<ChatChoice> AntigravityEffortChoices(string? model, NomadSettings settings)
+    {
+        var remembered = settings.AntigravityCatalog.FirstOrDefault(m => string.Equals(m.Id, model, StringComparison.OrdinalIgnoreCase))?.Efforts;
+        if (remembered is not null) return ToEffortChoices(remembered);
+
+        if (model is not null && model.Contains("orchestrator", StringComparison.OrdinalIgnoreCase)) return [];
+
+        if (model is not null && (model.Contains("carbon", StringComparison.OrdinalIgnoreCase)
+            || model.StartsWith("claude-", StringComparison.OrdinalIgnoreCase)))
+        {
+            return LowToHighEfforts();
+        }
+
+        return [.. LowToHighEfforts(), new("xhigh", "Extra high")];
+    }
+
+    private static List<ChatChoice> ToEffortChoices(IEnumerable<string> efforts) =>
+    [
+        .. efforts.Select(id => new ChatChoice(id, id switch
+        {
+            "low" => "Low",
+            "medium" => "Medium",
+            "high" => "High",
+            "xhigh" => "Extra high",
+            "max" => "Max",
+            _ => Capitalize(id),
+        })),
+    ];
 
     /// <summary>
     /// The efforts low, medium and high.
@@ -1713,10 +1750,27 @@ public sealed class DaemonMobileHost : IAsyncDisposable
                 }
 
                 break;
-            case AgentBackends.Antigravity:
-                foreach (var m in settings.AntigravityModels)
+            case AgentBackends.Codex:
+                foreach (var m in settings.CodexModels)
                 {
-                    AddModel(m);
+                    AddModel(m.Id, m.Name);
+                }
+
+                break;
+            case AgentBackends.Antigravity:
+                if (settings.AntigravityCatalog.Count > 0)
+                {
+                    foreach (var m in settings.AntigravityCatalog)
+                    {
+                        AddModel(m.Id, m.Name);
+                    }
+                }
+                else
+                {
+                    foreach (var m in settings.AntigravityModels)
+                    {
+                        AddModel(m);
+                    }
                 }
 
                 break;

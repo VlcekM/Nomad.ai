@@ -153,34 +153,64 @@ public static class Catalog
     ];
 
     /// <summary>
-    /// The Gemini models shown for Antigravity. The CLI checks the signed-in account's access.
+    /// The Gemini models shown for Antigravity before the CLI reports its list.
     /// </summary>
     public static readonly IReadOnlyList<ModelOption> AntigravityModels =
     [
         new(Nomad.Core.Antigravity.AntigravityBackend.DefaultModel, "Gemini 4 Neon", 1),
         new("gemini-4-carbon", "Gemini 4 Carbon", 2),
-        new("gemini-4-hydrogen", "Gemini 4 Hydrogen", 3),
+        new("gemini-helium", "Gemini Helium", 3),
+        new("gemini-4-hydrogen", "Gemini 4 Hydrogen", 4),
     ];
 
     /// <summary>
-    /// The Antigravity models offered in menus and chips: filtered to what the signed-in account advertised,
-    /// hiding subscription-gated models like Carbon until the CLI confirms access.
+    /// The Antigravity models offered in menus and chips: the CLI's advertised list (in its order, with its names) when
+    /// available, else the built-in list with subscription-gated Carbon hidden until confirmed.
     /// </summary>
     public static IReadOnlyList<ModelOption> AvailableAntigravityModels(IReadOnlyCollection<string>? advertised)
     {
-        var hasList = advertised is { Count: > 0 };
-        var filtered = AntigravityModels
-            .Where(model => hasList ? advertised!.Contains(model.Id) : model.Id != "gemini-4-carbon")
-            .ToList();
-        if (filtered.Count == 0) filtered = [AntigravityModels[0]];
-        return [.. filtered.Select((model, index) => model with { Shortcut = index + 1 })];
+        List<ModelOption> list;
+        if (advertised is { Count: > 0 })
+        {
+            list = advertised
+                .Where(id => !string.IsNullOrWhiteSpace(id))
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .Select(id => new ModelOption(id, AntigravityCatalog.Find(id)?.Name ?? ModelName(id), 0))
+                .ToList();
+        }
+        else
+        {
+            list = AntigravityModels.Where(model => model.Id != "gemini-4-carbon").ToList();
+        }
+
+        if (list.Count == 0) list = [AntigravityModels[0]];
+        return [.. list.Select((model, index) => model with { Shortcut = index + 1 })];
     }
 
     /// <summary>
-    /// The thinking levels for the Gemini models shown in Nomad.
+    /// The thinking levels for an Antigravity model: from the CLI's probe when known, else inferred from the model id.
     /// </summary>
-    public static IReadOnlyList<EffortOption> AntigravityEfforts(string model) =>
-        [.. Efforts.Take(model is "gemini-4-neon" or "gemini-4-hydrogen" ? 5 : 4)];
+    public static IReadOnlyList<EffortOption> AntigravityEfforts(string model)
+    {
+        var efforts = AntigravityCatalog.Find(model)?.Efforts ?? InferAntigravityEfforts(model);
+        return [Efforts[0], .. efforts.Select(e => new EffortOption(e, EffortName(e)))];
+    }
+
+    /// <summary>
+    /// Fallback Antigravity thinking levels before the CLI probe has reported per-model efforts.
+    /// </summary>
+    public static IReadOnlyList<string> InferAntigravityEfforts(string model)
+    {
+        if (model.Contains("orchestrator", StringComparison.OrdinalIgnoreCase)) return [];
+
+        if (model.Contains("carbon", StringComparison.OrdinalIgnoreCase)
+            || model.StartsWith("claude-", StringComparison.OrdinalIgnoreCase))
+        {
+            return ["low", "medium", "high"];
+        }
+
+        return ["low", "medium", "high", "xhigh"];
+    }
 
     public static string ModelName(string? id)
     {
@@ -189,7 +219,15 @@ public static class Catalog
             return "Default model";
         }
 
-        if (AntigravityModels.FirstOrDefault(model => model.Id == id) is { } antigravity) return antigravity.DisplayName;
+        if (!id.StartsWith("claude-", StringComparison.OrdinalIgnoreCase) && AntigravityCatalog.Find(id) is { } probed)
+        {
+            return probed.Name;
+        }
+
+        if (AntigravityModels.FirstOrDefault(model => string.Equals(model.Id, id, StringComparison.OrdinalIgnoreCase)) is { } antigravity)
+        {
+            return antigravity.DisplayName;
+        }
 
         // OpenCode's "provider/model": its name in OpenCode's catalogue, else the model part.
         if (Nomad.Core.OpenCode.OpenCodeClient.SplitModel(id) is var (_, model))
@@ -220,6 +258,11 @@ public static class Catalog
             {
                 return m.DisplayName;
             }
+        }
+
+        if (id.StartsWith("gemini-", StringComparison.OrdinalIgnoreCase))
+        {
+            return string.Join(" ", id.Split('-', StringSplitOptions.RemoveEmptyEntries).Select(Format.Capitalize));
         }
 
         // Other ids ("claude-haiku-4-5-20251001", "claude-fable-5") and the aliases an Agent call names ("sonnet"):

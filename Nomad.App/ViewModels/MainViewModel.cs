@@ -78,8 +78,10 @@ public sealed partial class MainViewModel : ObservableObject
     public MainViewModel(NomadSettings settings, string settingsPath, DevOptions dev)
     {
         Settings = settings;
-        // The chips follow the newest models the CLI listed last time, until it lists them again.
+        // The chips and catalogs follow the newest models each CLI listed last time, until it lists them again.
         Catalog.Follow(settings.ClaudeModels);
+        RestoreAntigravityCatalog(settings);
+        RestoreCodexCatalog(settings);
         _settingsPath = settingsPath;
         Dev = dev;
         var settingsDirectory = Path.GetDirectoryName(Path.GetFullPath(settingsPath)) ?? AppContext.BaseDirectory;
@@ -117,15 +119,15 @@ public sealed partial class MainViewModel : ObservableObject
         if (dev.Model is not null)
         {
             Current.Model = dev.Model;
-            Current.Effort = EffortFor(dev.Model);
-        }
-
-        if (Current.IsCodex)
-        {
-            _ = LoadCodexCatalogAsync();
+            Current.Effort = EffortFor(dev.Model, Current.Backend);
         }
 
         _ = ProbeClaudeModelsAsync();
+        _ = ProbeAntigravityModelsAsync();
+        if (Current.IsCodex || Nomad.Core.Codex.CodexServer.IsInstalled)
+        {
+            _ = LoadCodexCatalogAsync();
+        }
 
         _idleTimer = new DispatcherTimer { Interval = TimeSpan.FromMinutes(1) };
         _idleTimer.Tick += (_, _) =>
@@ -837,6 +839,7 @@ public sealed partial class MainViewModel : ObservableObject
         switch (backend)
         {
             case AgentBackends.ClaudeCode:
+                _ = ProbeClaudeModelsAsync();
                 _ = Usage.RefreshAsync(force: true);
                 break;
             case AgentBackends.Codex:
@@ -845,6 +848,7 @@ public sealed partial class MainViewModel : ObservableObject
                 _ = CodexUsage.RefreshAsync(force: true);
                 break;
             case AgentBackends.Antigravity:
+                _ = ProbeAntigravityModelsAsync();
                 _ = AntigravityUsage.RefreshAsync(force: true);
                 break;
             case AgentBackends.OpenCode:
@@ -860,7 +864,7 @@ public sealed partial class MainViewModel : ObservableObject
     /// The effort a session starts with on a model: the one last chosen with it, else the Default effort setting when
     /// that model supports it (or the agent's own default).
     /// </summary>
-    public string EffortFor(string model)
+    public string EffortFor(string model, string? backend = null)
     {
         var fallback = Settings.DefaultEffort ?? "";
         var saved = Settings.EffortByModel.GetValueOrDefault(model.ToLowerInvariant());
@@ -872,11 +876,18 @@ public sealed partial class MainViewModel : ObservableObject
         if (CodexCatalog.IsCodexModel(model))
             return SupportedEffort(CodexCatalog.Find(model)?.Efforts, saved, fallback);
 
-        if (Catalog.AntigravityModels.Any(option => option.Id == model))
+        if (IsAntigravityModel(model, backend))
             return SupportedEffort(Catalog.AntigravityEfforts(model).Select(option => option.Id), saved, fallback);
 
         return saved ?? fallback;
     }
+
+    private static bool IsAntigravityModel(string model, string? backend) =>
+        backend == AgentBackends.Antigravity
+        || (!model.StartsWith("claude-", StringComparison.OrdinalIgnoreCase)
+            && (AntigravityCatalog.Find(model) is not null
+                || Catalog.AntigravityModels.Any(option => string.Equals(option.Id, model, StringComparison.OrdinalIgnoreCase))
+                || model.StartsWith("gemini-", StringComparison.OrdinalIgnoreCase)));
 
     /// <summary>
     /// Trust a saved level while the catalogue loads. Only apply a global level the model advertises.
@@ -901,7 +912,7 @@ public sealed partial class MainViewModel : ObservableObject
             foreach (var key in keys) Settings.EffortByModel.Remove(key);
         }
 
-        if (DraftSession is { IsNew: true } draft) draft.Effort = EffortFor(draft.Model);
+        if (DraftSession is { IsNew: true } draft) draft.Effort = EffortFor(draft.Model, draft.Backend);
 
         SaveSettings();
     }
@@ -1809,6 +1820,19 @@ public sealed partial class MainViewModel : ObservableObject
         }
     }
 
+    /// <summary>
+    /// Asks Antigravity for its models once at startup (<c>agy models</c>, no chat), so new models like Gemini Helium appear in
+    /// menus and chips before the first message.
+    /// </summary>
+    private async Task ProbeAntigravityModelsAsync()
+    {
+        var models = await Task.Run(() => Nomad.Core.Antigravity.AntigravityModelProbe.ListModelsAsync(Settings.AntigravityPath, TimeSpan.FromSeconds(30)));
+        if (models is { Count: > 0 })
+        {
+            Dispatcher.UIThread.Post(() => RememberAntigravityModels(models));
+        }
+    }
+
     private Task? _codexCatalog;
 
     /// <summary>Loads Codex's models (starting its server); once per run unless it failed.</summary>
@@ -1827,12 +1851,23 @@ public sealed partial class MainViewModel : ObservableObject
             {
                 var server = await Nomad.Core.Codex.CodexServer.GetAsync();
                 var models = await Nomad.Core.Codex.CodexClient.ListModelsAsync(server);
-                CodexCatalog.Set(models);
-                CodexError = models.Count == 0 ? "Codex lists no models. Sign in with “codex login” in a terminal." : null;
+                if (models.Count > 0)
+                {
+                    CodexCatalog.Set(models);
+                    RememberCodexModels(models);
+                    CodexError = null;
+                }
+                else if (CodexCatalog.Models.Count == 0)
+                {
+                    CodexError = "Codex lists no models. Sign in with “codex login” in a terminal.";
+                }
             }
             catch (Exception ex) when (ex is Nomad.Core.Codex.CodexException or InvalidOperationException or IOException or FileNotFoundException or TimeoutException or System.Text.Json.JsonException)
             {
-                CodexError = ex.Message;
+                if (CodexCatalog.Models.Count == 0)
+                {
+                    CodexError = ex.Message;
+                }
             }
 
             foreach (var session in _open.Values.Append(Current).Append(_draft).OfType<SessionViewModel>().Distinct())
@@ -1840,6 +1875,7 @@ public sealed partial class MainViewModel : ObservableObject
                 session.OnCodexCatalogChanged();
             }
 
+            RefreshCatalogDependents();
             _ = RefreshCodexSessionsAsync();
         }
     }
@@ -3609,7 +3645,19 @@ public sealed partial class MainViewModel : ObservableObject
     {
         if (backend == AgentBackends.Antigravity)
         {
-            RememberAntigravityModels(info.Models);
+            var models = info.Models
+                .Where(m => !string.IsNullOrEmpty(m.Value))
+                .Select(m =>
+                {
+                    var id = m.Value!;
+                    var name = !string.IsNullOrWhiteSpace(m.DisplayName)
+                        ? m.DisplayName!
+                        : AntigravityCatalog.Find(id)?.Name ?? Catalog.ModelName(id);
+                    var efforts = AntigravityCatalog.Find(id)?.Efforts ?? Catalog.InferAntigravityEfforts(id);
+                    return new Nomad.Core.Antigravity.AntigravityModel(id, name, efforts);
+                })
+                .ToList();
+            if (models.Count > 0) RememberAntigravityModels(models);
             return;
         }
 
@@ -3633,20 +3681,91 @@ public sealed partial class MainViewModel : ObservableObject
         RememberClaudeModels(Catalog.OtherModels(info.Models));
     }
 
-    /// <summary>
-    /// Keeps the model IDs the signed-in Antigravity CLI advertised and refreshes model menus when they change.
-    /// </summary>
-    private void RememberAntigravityModels(IReadOnlyList<Nomad.Core.Protocol.ModelInfo> models)
+    private static void RestoreAntigravityCatalog(NomadSettings settings)
     {
-        var ids = models.Select(m => m.Value).Where(id => !string.IsNullOrEmpty(id)).Cast<string>().Distinct(StringComparer.Ordinal).ToList();
-        if (ids.Count == 0 || ids.SequenceEqual(Settings.AntigravityModels, StringComparer.Ordinal)) return;
+        if (settings.AntigravityCatalog.Count > 0)
+        {
+            AntigravityCatalog.Set([.. settings.AntigravityCatalog.Select(m =>
+                new Nomad.Core.Antigravity.AntigravityModel(m.Id, m.Name, m.Efforts is not null ? m.Efforts : Catalog.InferAntigravityEfforts(m.Id)))]);
+        }
+        else if (settings.AntigravityModels.Count > 0)
+        {
+            AntigravityCatalog.Set([.. settings.AntigravityModels.Select(id =>
+                new Nomad.Core.Antigravity.AntigravityModel(id, Catalog.ModelName(id), Catalog.InferAntigravityEfforts(id)))]);
+        }
+    }
+
+    private static void RestoreCodexCatalog(NomadSettings settings)
+    {
+        if (settings.CodexModels.Count > 0)
+        {
+            CodexCatalog.Set([.. settings.CodexModels.Select(m =>
+                new Nomad.Core.Codex.CodexModel(m.Id, m.Name, m.Description ?? "", m.Efforts ?? [], m.DefaultEffort, m.IsDefault))]);
+        }
+    }
+
+    /// <summary>
+    /// Keeps the models the signed-in Antigravity CLI advertised and refreshes model menus and effort stops when they change.
+    /// </summary>
+    private void RememberAntigravityModels(IReadOnlyList<Nomad.Core.Antigravity.AntigravityModel> models)
+    {
+        if (models.Count == 0) return;
+
+        AntigravityCatalog.Set(models);
+        var ids = models.Select(m => m.Id).Distinct(StringComparer.Ordinal).ToList();
+        var saved = models.Select(m => new KnownModel
+        {
+            Id = m.Id,
+            Name = m.Name,
+            Efforts = [.. m.Efforts],
+        }).ToList();
+
+        var sameIds = ids.SequenceEqual(Settings.AntigravityModels, StringComparer.Ordinal);
+        var sameCatalog = saved.Count == Settings.AntigravityCatalog.Count
+            && saved.Zip(Settings.AntigravityCatalog).All(pair =>
+                string.Equals(pair.First.Id, pair.Second.Id, StringComparison.Ordinal)
+                && string.Equals(pair.First.Name, pair.Second.Name, StringComparison.Ordinal)
+                && (pair.First.Efforts ?? []).SequenceEqual(pair.Second.Efforts ?? [], StringComparer.Ordinal));
+        if (sameIds && sameCatalog) return;
 
         Settings.AntigravityModels = ids;
+        Settings.AntigravityCatalog = saved;
         SaveSettings();
         foreach (var session in _open.Values.Append(Current).Append(_draft).OfType<SessionViewModel>().Distinct())
         {
-            session.RebuildOptions();
+            session.OnAntigravityCatalogChanged();
         }
+
+        RefreshCatalogDependents();
+    }
+
+    /// <summary>
+    /// Keeps the models Codex listed for the next startup before its app-server starts.
+    /// </summary>
+    private void RememberCodexModels(IReadOnlyList<Nomad.Core.Codex.CodexModel> models)
+    {
+        var saved = models.Select(m => new KnownModel
+        {
+            Id = m.Id,
+            Name = m.Name,
+            Description = string.IsNullOrEmpty(m.Description) ? null : m.Description,
+            Efforts = [.. m.Efforts],
+            DefaultEffort = m.DefaultEffort,
+            IsDefault = m.IsDefault,
+        }).ToList();
+
+        var same = saved.Count == Settings.CodexModels.Count
+            && saved.Zip(Settings.CodexModels).All(pair =>
+                string.Equals(pair.First.Id, pair.Second.Id, StringComparison.Ordinal)
+                && string.Equals(pair.First.Name, pair.Second.Name, StringComparison.Ordinal)
+                && string.Equals(pair.First.Description, pair.Second.Description, StringComparison.Ordinal)
+                && string.Equals(pair.First.DefaultEffort, pair.Second.DefaultEffort, StringComparison.Ordinal)
+                && pair.First.IsDefault == pair.Second.IsDefault
+                && (pair.First.Efforts ?? []).SequenceEqual(pair.Second.Efforts ?? [], StringComparer.Ordinal));
+        if (same) return;
+
+        Settings.CodexModels = saved;
+        SaveSettings();
     }
 
     /// <summary>
@@ -3668,6 +3787,14 @@ public sealed partial class MainViewModel : ObservableObject
         {
             session.RebuildOptions();
         }
+
+        RefreshCatalogDependents();
+    }
+
+    private void RefreshCatalogDependents()
+    {
+        SettingsPage?.RefreshDefaultModels();
+        if (IsWorkPageOpen) WorkPage.Agents.Refresh();
     }
 
     /// <summary>Raised when any session finished a turn (dev screenshot hook).</summary>

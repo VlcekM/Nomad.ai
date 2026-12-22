@@ -90,7 +90,7 @@ public sealed partial class MainViewModel
         if (!string.IsNullOrEmpty(model))
         {
             session.Model = model;
-            session.Effort = EffortFor(model);
+            session.Effort = EffortFor(model, backend);
         }
 
         _starting.Add(session);
