@@ -3,6 +3,10 @@
 Released with tags `v<version>` by `.github/workflows/release.yml`, which needs a non-empty `## v<version>` section here.
 Newest first: the newest heading is also the version of local builds (`Directory.Build.props`).
 
+## v5.1.2
+
+- Desktop: fixed idling a chat freezing the app when Hub sync is enabled. Lease release, sync operations, and chat sync status lookups now run off the UI thread, and single-session pushes look up only that chat instead of scanning every local session on disk.
+
 ## v5.1.1
 
 - Desktop: Antigravity model menus, chips, and effort levels now follow all models advertised by the CLI (including Gemini Helium, Orchestrator, and Claude models) instead of filtering a fixed list, and Nomad probes `agy models` in the background at startup.
