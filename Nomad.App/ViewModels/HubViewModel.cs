@@ -545,6 +545,20 @@ public sealed partial class HubViewModel : ObservableObject
     }
 
     /// <summary>
+    /// Computes a chat's sync status off the UI thread so stamping large session folders never stalls the window.
+    /// </summary>
+    public Task<(SessionSyncStatus Status, string Detail)> GetSessionSyncStatusAsync(string backend, string? sessionId)
+    {
+        if (!IsEnrolled || string.IsNullOrEmpty(sessionId)) return Task.FromResult((SessionSyncStatus.None, ""));
+
+        if (_daemonHost is { } daemon) return Task.FromResult(GetDaemonSessionSyncStatus(daemon, backend, sessionId));
+
+        if (_sync is not { } sync) return Task.FromResult((SessionSyncStatus.None, ""));
+
+        return Task.Run(() => sync.GetSessionSyncStatus(backend, sessionId));
+    }
+
+    /// <summary>
     /// The cached sync status of a chat in daemon mode; a miss answers "none" now and asks the daemon, which refreshes the icon when it replies.
     /// </summary>
     private (SessionSyncStatus Status, string Detail) GetDaemonSessionSyncStatus(DaemonSessionHost daemon, string backend, string sessionId)

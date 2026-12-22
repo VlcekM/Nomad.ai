@@ -252,16 +252,25 @@ public sealed partial class HubSync : IAsyncDisposable
         }
     }
 
-    public async Task ReleaseLeaseAsync(string backend, string sessionId)
+    /// <summary>
+    /// Hands back a session's lease after uploading its latest local files, always off the caller's thread.
+    /// </summary>
+    public Task ReleaseLeaseAsync(string backend, string sessionId)
     {
         lock (_leaseLock)
         {
-            if (!_leases.Remove(new LeaseKey(backend, sessionId)))
-            {
-                return;
-            }
+            if (!_leases.Remove(new LeaseKey(backend, sessionId))) return Task.CompletedTask;
         }
 
+        // Offload onto the thread pool: _work.WaitAsync completes synchronously when uncontended and would otherwise run disk I/O on the UI thread.
+        return Task.Run(() => ReleaseLeaseCoreAsync(backend, sessionId));
+    }
+
+    /// <summary>
+    /// Uploads the session's final local state under the work gate, then releases its lease on the hub.
+    /// </summary>
+    private async Task ReleaseLeaseCoreAsync(string backend, string sessionId)
+    {
         try
         {
             await _work.WaitAsync(_stop.Token).ConfigureAwait(false);
@@ -276,7 +285,7 @@ public sealed partial class HubSync : IAsyncDisposable
 
             await _client.ReleaseLeaseAsync(backend, sessionId).ConfigureAwait(false);
         }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or IOException or CommitRefusedException)
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or IOException or CommitRefusedException)
         {
             // The lease lapses by itself in two minutes.
         }
@@ -366,8 +375,16 @@ public sealed partial class HubSync : IAsyncDisposable
         }
     }
 
-    /// <summary>Deletes a session on the hub, so every PC deletes it.</summary>
-    public async Task DeleteAsync(string backend, string sessionId)
+    /// <summary>
+    /// Deletes a session on the hub off the caller's thread, so every PC deletes it.
+    /// </summary>
+    public Task DeleteAsync(string backend, string sessionId) =>
+        Task.Run(() => DeleteCoreAsync(backend, sessionId));
+
+    /// <summary>
+    /// Sends the deletion to the hub and checkpoints local sync state.
+    /// </summary>
+    private async Task DeleteCoreAsync(string backend, string sessionId)
     {
         try
         {
@@ -448,7 +465,13 @@ public sealed partial class HubSync : IAsyncDisposable
     /// this PC's, so nobody else writes it meanwhile), or before it watches another PC run it. Returns the hub's version
     /// (null when the hub doesn't have the session).
     /// </summary>
-    public async Task<SessionDto?> PullOneAsync(string backend, string sessionId, CancellationToken ct = default, bool held = true)
+    public Task<SessionDto?> PullOneAsync(string backend, string sessionId, CancellationToken ct = default, bool held = true) =>
+        Task.Run(() => PullOneCoreAsync(backend, sessionId, ct, held));
+
+    /// <summary>
+    /// Downloads and applies one session under the work gate on a background thread.
+    /// </summary>
+    private async Task<SessionDto?> PullOneCoreAsync(string backend, string sessionId, CancellationToken ct, bool held)
     {
         if (await _client.SessionAsync(backend, sessionId, ct).ConfigureAwait(false) is not { } remote)
         {
@@ -485,8 +508,16 @@ public sealed partial class HubSync : IAsyncDisposable
         return remote;
     }
 
-    /// <summary>Fetches and uploads now (and once more if that turned up more to do), without waiting for the loop.</summary>
-    public async Task SyncNowAsync(CancellationToken ct = default)
+    /// <summary>
+    /// Fetches and uploads now (and once more if that turned up more to do), off the caller's thread.
+    /// </summary>
+    public Task SyncNowAsync(CancellationToken ct = default) =>
+        Task.Run(() => SyncNowCoreAsync(ct));
+
+    /// <summary>
+    /// Runs an immediate pull/push cycle and updates progress reporting.
+    /// </summary>
+    private async Task SyncNowCoreAsync(CancellationToken ct)
     {
         try
         {
@@ -595,10 +626,7 @@ public sealed partial class HubSync : IAsyncDisposable
 
     private async Task PushOneAsync(string backend, string sessionId, CancellationToken ct)
     {
-        if (!_backends.TryGetValue(backend, out var files) || files.List(ct).FirstOrDefault(s => s.SessionId == sessionId) is not { } local)
-        {
-            return;
-        }
+        if (!_backends.TryGetValue(backend, out var files) || files.Find(sessionId, ct) is not { } local) return;
 
         await PushAsync(files, local, Known(backend, sessionId), ct).ConfigureAwait(false);
         Save();
@@ -1121,13 +1149,18 @@ public sealed partial class HubSync : IAsyncDisposable
     /// list (Nomad closed before it could note one, say), so the app lists them. Only for backends listed from Nomad's own
     /// settings (Antigravity).
     /// </summary>
-    public async Task AnnounceUnlistedAsync(string backend, IReadOnlyCollection<string> listed, CancellationToken ct = default)
+    public Task AnnounceUnlistedAsync(string backend, IReadOnlyCollection<string> listed, CancellationToken ct = default)
     {
-        if (!_backends.TryGetValue(backend, out var files))
-        {
-            return;
-        }
+        if (!_backends.TryGetValue(backend, out var files)) return Task.CompletedTask;
 
+        return Task.Run(() => AnnounceUnlistedUnderGateAsync(backend, files, listed, ct));
+    }
+
+    /// <summary>
+    /// Acquires the sync work gate off the caller's thread before announcing unlisted sessions.
+    /// </summary>
+    private async Task AnnounceUnlistedUnderGateAsync(string backend, ISessionFiles files, IReadOnlyCollection<string> listed, CancellationToken ct)
+    {
         await _work.WaitAsync(ct).ConfigureAwait(false);
         try
         {

@@ -33,6 +33,12 @@ public interface ISessionFiles
 
     IReadOnlyList<LocalSession> List(CancellationToken ct);
 
+    /// <summary>
+    /// Looks up a single session on this PC without scanning every session; null when it is not here.
+    /// </summary>
+    LocalSession? Find(string sessionId, CancellationToken ct) =>
+        List(ct).FirstOrDefault(s => s.SessionId == sessionId);
+
     /// <summary>The session's files as they are now; temporary ones (an export) are deleted by <see cref="Release"/>.</summary>
     Task<IReadOnlyList<PayloadFile>> CollectAsync(LocalSession session, CancellationToken ct);
 
@@ -120,6 +126,17 @@ public sealed class ClaudeCodeFiles(SessionStore store) : ISessionFiles
     public IReadOnlyList<LocalSession> List(CancellationToken ct) =>
         store.Scan(ct).Select(s => new LocalSession(Backend, s.SessionId, s.Title, s.WorkingDirectory, s.GitBranch, s.LastActivityUtc,
             Stamps.Of(Extras(s.FilePath).Prepend(s.FilePath)))).ToList();
+
+    /// <summary>
+    /// Looks up a single Claude Code session without rescanning every transcript on disk.
+    /// </summary>
+    public LocalSession? Find(string sessionId, CancellationToken ct)
+    {
+        if (store.FindTranscript(sessionId) is not { } file || store.GetSummary(file) is not { } s) return null;
+
+        return new LocalSession(Backend, s.SessionId, s.Title, s.WorkingDirectory, s.GitBranch, s.LastActivityUtc,
+            Stamps.Of(Extras(file).Prepend(file)));
+    }
 
     public string? StampOf(string sessionId) =>
         store.FindTranscript(sessionId) is { } file ? Stamps.Of(Extras(file).Prepend(file)) : null;
@@ -291,6 +308,18 @@ public sealed class CodexFiles(string codexHome) : ISessionFiles
         }
 
         return result;
+    }
+
+    /// <summary>
+    /// Looks up a single Codex session without scanning every rollout file on disk.
+    /// </summary>
+    public LocalSession? Find(string sessionId, CancellationToken ct)
+    {
+        if (MainFile(sessionId) is not { } rollout) return null;
+
+        var name = Names().GetValueOrDefault(sessionId);
+        return new LocalSession(Backend, sessionId, string.IsNullOrWhiteSpace(name) ? "Codex session" : name, CwdOf(rollout), null,
+            File.GetLastWriteTimeUtc(rollout), Stamps.Of([rollout]) + (name ?? ""));
     }
 
     public string? StampOf(string sessionId)
@@ -469,24 +498,34 @@ public sealed class AntigravityFiles(string home, Func<IReadOnlyCollection<Sessi
         foreach (var s in sessions())
         {
             ct.ThrowIfCancellationRequested();
-            if (!IsId(s.SessionId) || !File.Exists(DatabaseOf(s.SessionId)))
-            {
-                continue;
-            }
-
-            var db = DatabaseOf(s.SessionId);
-            var written = File.GetLastWriteTimeUtc(db);
-            if (WalOf(db) is { } wal && File.GetLastWriteTimeUtc(wal) > written)
-            {
-                written = File.GetLastWriteTimeUtc(wal);
-            }
-
-            // No placeholder for a missing title: it would travel as a real one.
-            var title = TitleOf(s.SessionId, s.Title) ?? "";
-            result.Add(new LocalSession(Backend, s.SessionId, title, s.WorkingDirectory, null, written, StampFor(s.SessionId, title)));
+            if (BuildLocalSession(s) is { } local) result.Add(local);
         }
 
         return result;
+    }
+
+    /// <summary>
+    /// Looks up a single Antigravity chat without scanning the brain folders of every other chat.
+    /// </summary>
+    public LocalSession? Find(string sessionId, CancellationToken ct) =>
+        Summary(sessionId) is { } s ? BuildLocalSession(s) : null;
+
+    /// <summary>
+    /// Builds the hub metadata and file stamp for one Antigravity chat, or null when its id is invalid or its database is absent.
+    /// </summary>
+    private LocalSession? BuildLocalSession(SessionSummary s)
+    {
+        if (!IsId(s.SessionId)) return null;
+
+        var db = DatabaseOf(s.SessionId);
+        if (!File.Exists(db)) return null;
+
+        var written = File.GetLastWriteTimeUtc(db);
+        if (WalOf(db) is { } wal && File.GetLastWriteTimeUtc(wal) > written) written = File.GetLastWriteTimeUtc(wal);
+
+        // No placeholder for a missing title: it would travel as a real one.
+        var title = TitleOf(s.SessionId, s.Title) ?? "";
+        return new LocalSession(Backend, s.SessionId, title, s.WorkingDirectory, null, written, StampFor(s.SessionId, title));
     }
 
     /// <summary>

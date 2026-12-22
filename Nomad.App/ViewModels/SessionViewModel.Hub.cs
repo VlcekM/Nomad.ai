@@ -429,6 +429,11 @@ public sealed partial class SessionViewModel
     private SessionSyncStatus _hubSyncStatus = SessionSyncStatus.None;
     private string _hubSyncToolTip = "";
 
+    /// <summary>
+    /// Monotonic counter so stale background sync-status lookups cannot overwrite a newer refresh.
+    /// </summary>
+    private int _hubSyncRefreshVersion;
+
     public bool ShowHubSyncStatus => _hubSyncStatus != SessionSyncStatus.None;
 
     public bool IsHubSynced => _hubSyncStatus == SessionSyncStatus.Synced;
@@ -439,16 +444,38 @@ public sealed partial class SessionViewModel
 
     public string HubSyncToolTip => _hubSyncToolTip;
 
-    /// <summary>Updates the chat window's tiny hub sync icon and tooltip from <see cref="HubSync"/>.</summary>
+    /// <summary>
+    /// Updates the chat window's tiny hub sync icon and tooltip from <see cref="HubSync"/> without blocking the UI thread.
+    /// </summary>
     public void RefreshHubSyncStatus()
     {
-        var (status, detail) = IsNew
-            ? (SessionSyncStatus.None, "")
-            : _main.Hub.GetSessionSyncStatus(Backend, SessionId);
-        if (status == _hubSyncStatus && detail == _hubSyncToolTip)
+        var version = ++_hubSyncRefreshVersion;
+        if (IsNew || string.IsNullOrEmpty(SessionId))
         {
+            ApplyHubSyncStatus(SessionSyncStatus.None, "");
             return;
         }
+
+        _ = RefreshHubSyncStatusAsync(version, Backend, SessionId);
+    }
+
+    /// <summary>
+    /// Fetches the chat's sync status asynchronously and applies it if no newer refresh or session id change superseded it.
+    /// </summary>
+    private async Task RefreshHubSyncStatusAsync(int version, string backend, string sessionId)
+    {
+        var (status, detail) = await _main.Hub.GetSessionSyncStatusAsync(backend, sessionId);
+        if (version != _hubSyncRefreshVersion || !string.Equals(SessionId, sessionId, StringComparison.Ordinal)) return;
+
+        ApplyHubSyncStatus(status, detail);
+    }
+
+    /// <summary>
+    /// Publishes a changed hub sync status and tooltip to the title bar bindings.
+    /// </summary>
+    private void ApplyHubSyncStatus(SessionSyncStatus status, string detail)
+    {
+        if (status == _hubSyncStatus && detail == _hubSyncToolTip) return;
 
         _hubSyncStatus = status;
         _hubSyncToolTip = detail;
