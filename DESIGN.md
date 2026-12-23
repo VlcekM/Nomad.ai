@@ -181,7 +181,7 @@ left, control on the right, 1 px `Border.Subtle` between rows):
 - General › Appearance: Interface font (combo of installed families, default Inter), Code font
   (default Cascadia Mono), Transcript text size (segmented Small / Medium / Large, selected
   segment `Bg.Raised`), Transcript width (Narrow / Medium / Wide).
-- Claude Code: CLI path (default `claude` on PATH), default model, default permission mode,
+- Claude Code: CLI path (default `claude` on PATH), default permission mode,
   default effort.
 
 Persisted as JSON in `%APPDATA%\Nomad\settings.json`.

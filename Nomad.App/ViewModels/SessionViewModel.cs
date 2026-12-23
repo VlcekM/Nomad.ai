@@ -84,7 +84,7 @@ public sealed partial class SessionViewModel : ObservableObject
         _main = main;
         Folder = string.IsNullOrWhiteSpace(folder) ? null : folder;
         Backend = backend ?? AgentBackends.Normalize(main.Settings.DefaultBackend);
-        Model = DefaultModelFor(Backend);
+        Model = _main.DefaultModelFor(Backend);
         PermissionMode = DefaultMode();
         Effort = main.EffortFor(Model, Backend);
         IsRemoteControl = main.Settings.RemoteControlByDefault;
@@ -93,15 +93,6 @@ public sealed partial class SessionViewModel : ObservableObject
         RefreshFolders();
         if (!IsOpenCode || OpenCodeServer.Current is not null) LoadCatalog();
     }
-
-    /// <summary>The model a new session on <paramref name="backend"/> starts with.</summary>
-    private string DefaultModelFor(string backend) => backend switch
-    {
-        AgentBackends.OpenCode => _main.Settings.OpenCodeModel ?? OpenCodeCatalog.DefaultModel ?? "",
-        AgentBackends.Codex => _main.Settings.CodexModel ?? CodexCatalog.DefaultModel ?? "",
-        AgentBackends.Antigravity => _main.Settings.AntigravityModel ?? Nomad.Core.Antigravity.AntigravityBackend.DefaultModel,
-        _ => _main.DefaultModel,
-    };
 
     /// <summary>OpenCode's and Codex's models come from their servers: loaded once one is in use.</summary>
     internal void LoadCatalog()
@@ -891,7 +882,7 @@ public sealed partial class SessionViewModel : ObservableObject
         }
 
         ModelFilter = "";
-        Model = DefaultModelFor(newValue);
+        Model = _main.DefaultModelFor(newValue);
         Effort = _main.EffortFor(Model, newValue);
         // Unpicked, the page follows the default (bypass when the user set it, also back from an agent without it).
         if (!_modePicked)
@@ -964,19 +955,19 @@ public sealed partial class SessionViewModel : ObservableObject
     /// <summary>
     /// Display name of the model new sessions of this agent start with.
     /// </summary>
-    public string DefaultModelName => DefaultModelFor(Backend) is { Length: > 0 } id ? Catalog.ModelName(id) : "";
+    public string DefaultModelName => _main.DefaultModelFor(Backend) is { Length: > 0 } id ? Catalog.ModelName(id) : "";
 
     /// <summary>
     /// A session without a prompt yet, still on the default model.
     /// </summary>
-    internal bool IsOnDefaultModel => IsNew && Model == DefaultModelFor(Backend);
+    internal bool IsOnDefaultModel => IsNew && Model == _main.DefaultModelFor(Backend);
 
     /// <summary>
     /// Takes the changed default model, with the effort last chosen for it.
     /// </summary>
     internal void FollowDefaultModel()
     {
-        Model = DefaultModelFor(Backend);
+        Model = _main.DefaultModelFor(Backend);
         Effort = _main.EffortFor(Model, Backend);
         RebuildOptions();
     }
@@ -986,7 +977,7 @@ public sealed partial class SessionViewModel : ObservableObject
     /// </summary>
     public void RebuildDefaultModelOptions()
     {
-        var current = DefaultModelFor(Backend);
+        var current = _main.DefaultModelFor(Backend);
         DefaultModelOptions.Clear();
         foreach (var option in ModelOptions.Concat(OtherModelOptions))
             DefaultModelOptions.Add(new MenuOption(option.Id, option.Label) { IsSelected = option.Id == current });
@@ -1054,7 +1045,7 @@ public sealed partial class SessionViewModel : ObservableObject
         // from another PC, loaded before the list came).
         if (IsNew && (string.IsNullOrEmpty(Model) || !KnowsModel(Model)))
         {
-            Model = DefaultModelFor(Backend);
+            Model = _main.DefaultModelFor(Backend);
         }
 
         ChipModelOptions.Clear(); // Their names are known now.

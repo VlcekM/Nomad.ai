@@ -1241,21 +1241,6 @@
 
               <Grid Classes="row" ColumnDefinitions="*,Auto">
                 <StackPanel VerticalAlignment="Center" Margin="0,12">
-                  <TextBlock Text="Default model" Classes="rowlabel" />
-                  <TextBlock Text="{Binding DefaultModelHint}" Classes="rowhint" />
-                </StackPanel>
-                <ComboBox Grid.Column="1" ItemsSource="{Binding DefaultModelChoices}" SelectedItem="{Binding DefaultModel}">
-                  <ComboBox.ItemTemplate>
-                    <DataTemplate x:DataType="inf:ModelOption">
-                      <TextBlock Text="{Binding DisplayName}" />
-                    </DataTemplate>
-                  </ComboBox.ItemTemplate>
-                </ComboBox>
-              </Grid>
-              <Border Classes="rowline" />
-
-              <Grid Classes="row" ColumnDefinitions="*,Auto">
-                <StackPanel VerticalAlignment="Center" Margin="0,12">
                   <TextBlock Text="Default permission mode" Classes="rowlabel" />
                   <TextBlock Text="How new sessions ask before an agent makes changes." Classes="rowhint" />
                 </StackPanel>

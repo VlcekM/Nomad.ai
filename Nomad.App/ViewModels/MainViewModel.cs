@@ -861,6 +861,17 @@ public sealed partial class MainViewModel : ObservableObject
     public string DefaultModel => Dev.Model ?? Settings.DefaultModel;
 
     /// <summary>
+    /// The model a new session on <paramref name="backend"/> starts with; empty while the agent's list has not said.
+    /// </summary>
+    public string DefaultModelFor(string backend) => backend switch
+    {
+        AgentBackends.OpenCode => Settings.OpenCodeModel ?? OpenCodeCatalog.DefaultModel ?? "",
+        AgentBackends.Codex => Settings.CodexModel ?? CodexCatalog.DefaultModel ?? "",
+        AgentBackends.Antigravity => Settings.AntigravityModel ?? Nomad.Core.Antigravity.AntigravityBackend.DefaultModel,
+        _ => DefaultModel,
+    };
+
+    /// <summary>
     /// The effort a session starts with on a model: the one last chosen with it, else the Default effort setting when
     /// that model supports it (or the agent's own default).
     /// </summary>
@@ -1239,9 +1250,9 @@ public sealed partial class MainViewModel : ObservableObject
     }
 
     /// <summary>
-    /// Sets the model new sessions of <paramref name="backend"/> start with (null: the agent's own); new sessions still on the old default follow.
+    /// Sets the model new sessions of <paramref name="backend"/> start with ; new sessions still on the old default follow.
     /// </summary>
-    public void SetDefaultModel(string backend, string? model)
+    public void SetDefaultModel(string backend, string model)
     {
         var following = LiveSessions.Append(_draft).Append(Current).OfType<SessionViewModel>().Distinct()
             .Where(s => s.Backend == backend && s.IsOnDefaultModel)
@@ -1259,7 +1270,7 @@ public sealed partial class MainViewModel : ObservableObject
                 Settings.AntigravityModel = model;
                 break;
             default:
-                Settings.DefaultModel = model ?? Settings.DefaultModel;
+                Settings.DefaultModel = model;
                 break;
         }
 
@@ -3822,7 +3833,6 @@ public sealed partial class MainViewModel : ObservableObject
 
     private void RefreshCatalogDependents()
     {
-        SettingsPage?.RefreshDefaultModels();
         if (IsWorkPageOpen) WorkPage.Agents.Refresh();
     }
 

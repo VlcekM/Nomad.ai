@@ -124,7 +124,7 @@ public sealed partial class WorkAgentsViewModel : ObservableObject
     private void FillModels(string backend)
     {
         var ids = ModelIds(backend);
-        var fallback = DefaultModel(backend);
+        var fallback = _main.DefaultModelFor(backend);
         if (!string.IsNullOrEmpty(fallback) && !ids.Any(id => Same(id, fallback))) ids.Add(fallback);
 
         _filling = true;
@@ -154,17 +154,6 @@ public sealed partial class WorkAgentsViewModel : ObservableObject
         AgentBackends.Codex => [.. CodexCatalog.Models.Select(m => m.Id)],
         AgentBackends.Antigravity => [.. Catalog.AvailableAntigravityModels(_main.Settings.AntigravityModels).Select(m => m.Id)],
         _ => [.. Catalog.Models.Select(m => m.Id)],
-    };
-
-    /// <summary>
-    /// The model a new session on this harness starts with.
-    /// </summary>
-    private string? DefaultModel(string backend) => backend switch
-    {
-        AgentBackends.OpenCode => _main.Settings.OpenCodeModel ?? OpenCodeCatalog.DefaultModel,
-        AgentBackends.Codex => _main.Settings.CodexModel ?? CodexCatalog.DefaultModel,
-        AgentBackends.Antigravity => _main.Settings.AntigravityModel ?? Nomad.Core.Antigravity.AntigravityBackend.DefaultModel,
-        _ => _main.DefaultModel,
     };
 
     /// <summary>

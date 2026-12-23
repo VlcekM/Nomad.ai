@@ -138,8 +138,6 @@ public sealed partial class SettingsViewModel : ObservableObject
         CompactModelPicker = s.CompactModelPicker;
         AutoArchiveHoursText = Math.Max(1, s.AutoArchiveHours).ToString(System.Globalization.CultureInfo.InvariantCulture);
         IncludePrereleases = s.IncludePrereleases;
-        RefreshDefaultModels();
-        _ = LoadDefaultBackendCatalogIfNeededAsync(DefaultBackend.Id);
         DefaultMode = Catalog.Modes.FirstOrDefault(m => m.Id == s.DefaultPermissionMode) ?? Catalog.Modes[1];
         DefaultEffort = Catalog.Efforts.FirstOrDefault(e => e.Id == s.DefaultEffort) ?? Catalog.Efforts[0];
         RemoteControlByDefault = s.RemoteControlByDefault;
@@ -162,8 +160,6 @@ public sealed partial class SettingsViewModel : ObservableObject
     public IReadOnlyList<string> UiFonts { get; }
 
     public IReadOnlyList<string> CodeFonts { get; }
-
-    public ObservableCollection<ModelOption> DefaultModelChoices { get; } = [];
 
     public IReadOnlyList<ModeOption> Modes => Catalog.Modes;
 
@@ -441,108 +437,11 @@ public sealed partial class SettingsViewModel : ObservableObject
     /// <summary>All four coding agents with their CLI path, sign-in status, and browser subscription login.</summary>
     public IReadOnlyList<AgentAccountViewModel> AgentAccounts { get; }
 
-    /// <summary>
-    /// Current default agent for new sessions, configured from the model picker below the prompt bar.
-    /// </summary>
-    private Nomad.Core.Agents.AgentBackendInfo DefaultBackend =>
-        Nomad.Core.Agents.AgentBackends.All.FirstOrDefault(
-            b => b.Id == Nomad.Core.Agents.AgentBackends.Normalize(_main.Settings.DefaultBackend))
-        ?? Nomad.Core.Agents.AgentBackends.All[0];
-
-    [ObservableProperty]
-    public partial ModelOption? DefaultModel { get; set; }
-
-    public string DefaultModelHint =>
-        $"Starting model for new {DefaultBackend.Name} sessions; each session can switch from the status row.";
-
     [ObservableProperty]
     public partial ModeOption DefaultMode { get; set; }
 
     [ObservableProperty]
     public partial EffortOption DefaultEffort { get; set; }
-
-    private bool _refreshingModels;
-
-    private async Task LoadDefaultBackendCatalogIfNeededAsync(string backendId)
-    {
-        if (backendId == Nomad.Core.Agents.AgentBackends.Codex && CodexCatalog.Models.Count == 0)
-        {
-            await _main.LoadCodexCatalogAsync();
-            if (DefaultBackend.Id == backendId) RefreshDefaultModels();
-        }
-        else if (backendId == Nomad.Core.Agents.AgentBackends.OpenCode && OpenCodeCatalog.Models.Count == 0)
-        {
-            await _main.LoadOpenCodeCatalogAsync();
-            if (DefaultBackend.Id == backendId) RefreshDefaultModels();
-        }
-    }
-
-    internal void RefreshDefaultModels()
-    {
-        _refreshingModels = true;
-        try
-        {
-            DefaultModelChoices.Clear();
-            var backend = DefaultBackend?.Id ?? Nomad.Core.Agents.AgentBackends.ClaudeCode;
-            var s = _main.Settings;
-
-            if (backend == Nomad.Core.Agents.AgentBackends.Antigravity)
-            {
-                var models = Catalog.AvailableAntigravityModels(s.AntigravityModels);
-                foreach (var m in models) DefaultModelChoices.Add(m);
-                var current = s.AntigravityModel ?? Nomad.Core.Antigravity.AntigravityBackend.DefaultModel;
-                DefaultModel = DefaultModelChoices.FirstOrDefault(m => m.Id == current) ?? DefaultModelChoices.FirstOrDefault();
-            }
-            else if (backend == Nomad.Core.Agents.AgentBackends.Codex)
-            {
-                DefaultModelChoices.Add(new("", "Codex default", 0));
-                foreach (var m in CodexCatalog.Models)
-                {
-                    DefaultModelChoices.Add(new(m.Id, m.Name, 0));
-                }
-
-                var current = s.CodexModel ?? "";
-                if (current.Length > 0 && DefaultModelChoices.All(m => m.Id != current))
-                {
-                    DefaultModelChoices.Add(new(current, Catalog.ModelName(current), 0));
-                }
-
-                DefaultModel = DefaultModelChoices.FirstOrDefault(m => m.Id == current) ?? DefaultModelChoices[0];
-            }
-            else if (backend == Nomad.Core.Agents.AgentBackends.OpenCode)
-            {
-                DefaultModelChoices.Add(new("", "OpenCode default", 0));
-                foreach (var m in OpenCodeCatalog.Models)
-                {
-                    DefaultModelChoices.Add(new(m.Id, $"{m.Name} ({m.ProviderName})", 0));
-                }
-
-                var current = s.OpenCodeModel ?? "";
-                if (current.Length > 0 && DefaultModelChoices.All(m => m.Id != current))
-                {
-                    DefaultModelChoices.Add(new(current, Catalog.ModelName(current), 0));
-                }
-
-                DefaultModel = DefaultModelChoices.FirstOrDefault(m => m.Id == current) ?? DefaultModelChoices[0];
-            }
-            else
-            {
-                foreach (var m in Catalog.Models) DefaultModelChoices.Add(m);
-
-                // The model menu can make any version the default, also one the list leaves out.
-                if (DefaultModelChoices.All(m => m.Id != s.DefaultModel))
-                {
-                    DefaultModelChoices.Add(new(s.DefaultModel, Catalog.ModelName(s.DefaultModel), 0));
-                }
-
-                DefaultModel = DefaultModelChoices.FirstOrDefault(m => m.Id == s.DefaultModel) ?? DefaultModelChoices.FirstOrDefault();
-            }
-        }
-        finally
-        {
-            _refreshingModels = false;
-        }
-    }
 
     /// <summary>"None" (every row shows its agent's logo), then each agent.</summary>
     public IReadOnlyList<Nomad.Core.Agents.AgentBackendInfo> MainBackends { get; } =
@@ -558,19 +457,6 @@ public sealed partial class SettingsViewModel : ObservableObject
         _main.ApplyMainBackend();
     }
 
-    partial void OnDefaultModelChanged(ModelOption? value)
-    {
-        if (_refreshingModels || value is null)
-        {
-            return;
-        }
-
-        if (!_loaded) return;
-
-        var backend = DefaultBackend?.Id ?? Nomad.Core.Agents.AgentBackends.ClaudeCode;
-        _main.SetDefaultModel(backend, string.IsNullOrEmpty(value.Id) ? null : value.Id);
-    }
-
     partial void OnDefaultModeChanged(ModeOption value)
     {
         Apply(s => s.DefaultPermissionMode = value.Id, appearance: false);
@@ -581,28 +467,14 @@ public sealed partial class SettingsViewModel : ObservableObject
     }
 
     /// <summary>
-    /// Apply a new default to the draft and clear the override for the selected starting model.
+    /// Apply a new default to the draft and clear the override for the default agent's starting model.
     /// </summary>
     partial void OnDefaultEffortChanged(EffortOption value)
     {
         if (!_loaded) return;
 
-        _main.SetDefaultEffort(value.Id, StartingModelId());
-    }
-
-    /// <summary>
-    /// Resolve the agent's default model when the picker delegates the choice to the agent.
-    /// </summary>
-    private string? StartingModelId()
-    {
-        if (DefaultModel is { Id.Length: > 0 } model) return model.Id;
-
-        return DefaultBackend.Id switch
-        {
-            Nomad.Core.Agents.AgentBackends.Codex => CodexCatalog.DefaultModel,
-            Nomad.Core.Agents.AgentBackends.OpenCode => OpenCodeCatalog.DefaultModel,
-            _ => null,
-        };
+        var backend = Nomad.Core.Agents.AgentBackends.Normalize(_main.Settings.DefaultBackend);
+        _main.SetDefaultEffort(value.Id, _main.DefaultModelFor(backend));
     }
 
     // ------------------------------------------------------------------ Claude Code › Remote Control

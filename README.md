@@ -218,7 +218,7 @@ Then delete `nomad-release.keystore.txt`.
   (absolute, or relative to the session's folder, `:line` suffixes ignored) with Ctrl+click shows it
   selected in Explorer. Right-click either for Show in Explorer, Open and Copy.
 - **Settings** (gear in the sidebar, or Ctrl+,): interface and code fonts, interface and transcript
-  text size, transcript width, display name; CLI path and the default model, mode and effort for
+  text size, transcript width, display name; CLI path and the default mode and effort for
   new sessions. Changes are saved at once. With the Claude desktop app installed, Anthropic Sans and
   Anthropic Mono are offered too: they are unpacked from the app's WOFF2 files into
   `%LOCALAPPDATA%\Nomad\fonts` and never shipped with Nomad.ai. The Updates page is described under
