@@ -211,7 +211,7 @@
     </Setter>
   </Style>
   <Style Selector="Border.switch.on">
-    <Setter Property="Background" Value="{DynamicResource RingBrush}" />
+    <Setter Property="Background" Value="{DynamicResource SwitchOnBrush}" />
   </Style>
   <Style Selector="Border.switch > Ellipse">
     <Setter Property="Width" Value="10" />
@@ -221,12 +221,13 @@
     <Setter Property="RenderTransform" Value="translateX(0px)" />
     <Setter Property="Transitions">
       <Transitions>
+        <BrushTransition Property="Fill" Duration="0:0:0.18" Easing="CubicEaseOut" />
         <TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.18" Easing="CubicEaseOut" />
       </Transitions>
     </Setter>
   </Style>
   <Style Selector="Border.switch.on > Ellipse">
-    <Setter Property="Fill" Value="{DynamicResource AccentKnobBrush}" />
+    <Setter Property="Fill" Value="{DynamicResource SwitchOnKnobBrush}" />
     <Setter Property="RenderTransform" Value="translateX(10px)" />
   </Style>
   <!-- The settings' switches: a size up. -->
