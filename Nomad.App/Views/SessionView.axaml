@@ -1106,7 +1106,7 @@
     <DataTemplate DataType="{x:Type vm:AssistantTextItem}" x:DataType="vm:AssistantTextItem">
       <!-- The turn's last text gets its time below it, and Copy and Fork buttons fading in on hover. -->
       <Grid Classes="response" RowDefinitions="Auto,Auto" Background="Transparent">
-        <md:MarkdownView Markdown="{Binding Text}" IsStreaming="{Binding IsStreaming}" />
+        <md:MarkdownView AllowVisuals="True" Markdown="{Binding Text}" IsStreaming="{Binding IsStreaming}" />
         <!-- The reply's time, always shown, then its buttons. -->
         <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,2,0,0" IsVisible="{Binding EndsResponse}">
           <TextBlock Text="{Binding TimeText}" IsVisible="{Binding HasTime}" Classes="muted" FontSize="{DynamicResource UiFontSizeSmall}"
@@ -1126,7 +1126,7 @@
     <DataTemplate DataType="{x:Type vm:ThinkingItem}" x:DataType="vm:ThinkingItem">
       <Panel>
         <!-- OpenCode's and Codex's reasoning: written out like a reply as it streams. -->
-        <md:MarkdownView Markdown="{Binding Text}" IsStreaming="{Binding IsStreaming}" IsVisible="{Binding ShowNarration}" />
+        <md:MarkdownView AllowVisuals="True" Markdown="{Binding Text}" IsStreaming="{Binding IsStreaming}" IsVisible="{Binding ShowNarration}" />
         <!-- While it streams, the working row below the transcript says "Thinking"; this line appears once it is done. -->
         <StackPanel Spacing="6" IsVisible="{Binding ShowLine}">
           <Button Theme="{StaticResource LineButton}" Command="{Binding ToggleCommand}">

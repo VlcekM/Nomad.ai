@@ -187,8 +187,8 @@ public sealed class AntigravityBackend : IAgentBackend, ISteerableBackend
 
         var capabilities = CodexJson.Obj(hello, "agentCapabilities");
         var antigravityMeta = CodexJson.Obj(CodexJson.Obj(capabilities, "_meta"), "antigravity");
-        _promptSuggestions = options.PromptSuggestions
-            && CodexJson.Bool(CodexJson.Obj(antigravityMeta, "systemPrompt"), "append") == true;
+        var canAppend = CodexJson.Bool(CodexJson.Obj(antigravityMeta, "systemPrompt"), "append") == true;
+        _promptSuggestions = options.PromptSuggestions && canAppend;
 
         // The chat tools, through a bridge process: Antigravity takes only command-line MCP servers.
         var servers = new JsonArray();
@@ -198,7 +198,7 @@ public sealed class AntigravityBackend : IAgentBackend, ISteerableBackend
         }
 
         var args = new JsonObject { ["cwd"] = options.WorkingDirectory, ["mcpServers"] = servers };
-        if (_promptSuggestions)
+        if (canAppend && (_promptSuggestions || options.RichResponses))
         {
             args["_meta"] = new JsonObject
             {
@@ -206,7 +206,7 @@ public sealed class AntigravityBackend : IAgentBackend, ISteerableBackend
                 {
                     ["systemPrompt"] = new JsonObject
                     {
-                        ["append"] = PromptSuggestionInstruction,
+                        ["append"] = RichReplies.Append(_promptSuggestions ? PromptSuggestionInstruction : "", options.RichResponses),
                     },
                 },
             };

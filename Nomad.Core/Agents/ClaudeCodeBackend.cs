@@ -101,7 +101,7 @@ public sealed class ClaudeCodeBackend : IAgentBackend, ISteerableBackend
             NewSessionId = string.IsNullOrWhiteSpace(options.ResumeSessionId) || options.ForkSession ? Guid.NewGuid().ToString() : null,
             AllowBypassPermissions = options.PermissionMode == "bypassPermissions",
             ExtraArguments = [.. string.IsNullOrWhiteSpace(options.SystemPromptFile) ? [] : new[] { "--system-prompt-file", options.SystemPromptFile },
-                "--append-system-prompt", NomadSessionServer.InstructionsFor(options.SuggestNewChats),
+                "--append-system-prompt", AppendedSystemPrompt(options),
                 .. options.AdditionalDirectories.SelectMany(path => new[] { "--add-dir", path }), .. options.ExtraArguments],
         };
 
@@ -134,7 +134,8 @@ public sealed class ClaudeCodeBackend : IAgentBackend, ISteerableBackend
     /// What Nomad appends to Claude Code's system prompt (when to use its tools), with or without the new-chat tool: a resumed
     /// session keeps the copy it saved, which <see cref="Sessions.PromptSnapshots"/> compares with this.
     /// </summary>
-    public static string AppendedSystemPrompt(bool suggestNewChats) => NomadSessionServer.InstructionsFor(suggestNewChats);
+    public static string AppendedSystemPrompt(AgentStartOptions options) =>
+        RichReplies.Append(NomadSessionServer.InstructionsFor(options.SuggestNewChats), options.RichResponses);
 
     /// <summary>Whether this session offers suggest_new_chat, and so sends its reminder with prompts after the first.</summary>
     private bool _suggestNewChats = true;

@@ -704,7 +704,7 @@ public sealed class SessionRuntime : ISessionRuntime
             PromptSnapshots.DropIfStale(
                 transcript,
                 promptFile is null ? null : File.ReadAllText(promptFile),
-                ClaudeCodeBackend.AppendedSystemPrompt(options.SuggestNewChats));
+                ClaudeCodeBackend.AppendedSystemPrompt(options));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {

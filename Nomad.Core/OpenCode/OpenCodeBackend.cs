@@ -18,6 +18,10 @@ public sealed class OpenCodeBackend : IAgentBackend
     private Task? _events;
     private string _directory = "";
     private IReadOnlyList<string> _additionalDirectories = [];
+    /// <summary>
+    /// Whether to include the desktop visual format in each prompt.
+    /// </summary>
+    private bool _richResponses;
     private string? _model;
     private volatile string? _variant;
     private string _mode = "default";
@@ -50,6 +54,7 @@ public sealed class OpenCodeBackend : IAgentBackend
             throw new InvalidOperationException("The backend was already started.");
         }
 
+        _richResponses = options.RichResponses;
         _directory = options.WorkingDirectory;
         _additionalDirectories = options.AdditionalDirectories;
         _model = IsOpenCodeModel(options.Model) ? options.Model : null;
@@ -105,7 +110,10 @@ public sealed class OpenCodeBackend : IAgentBackend
         {
             var context = _additionalDirectories.Count == 0 ? null
                 : "Additional workspace folders selected by the user:\n" + string.Join("\n", _additionalDirectories);
-            await OpenCodeClient.PromptAsync(server, _directory, id, text, images, _model, AgentFor(_mode), null, _variant, cancellationToken, context).ConfigureAwait(false);
+            if (_richResponses) context = RichReplies.Append(context ?? "", true);
+
+            await OpenCodeClient.PromptAsync(server, _directory, id, text, images, _model, AgentFor(_mode), null, _variant, cancellationToken, context)
+                .ConfigureAwait(false);
         }
         catch
         {

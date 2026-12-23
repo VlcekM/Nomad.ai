@@ -25,6 +25,11 @@ public sealed partial class NomadSettings
     public bool ChatStyle { get; set; }
 
     /// <summary>
+    /// Ask desktop agents to include native visuals in explanations where helpful.
+    /// </summary>
+    public bool RichResponses { get; set; } = true;
+
+    /// <summary>
     /// Use the Classic dark surfaces inside the Chat layout.
     /// </summary>
     public bool ChatDarker { get; set; }

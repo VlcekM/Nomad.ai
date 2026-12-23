@@ -1,0 +1,36 @@
+namespace Nomad.Core.Agents;
+
+/// <summary>
+/// Optional desktop response format shared by the agent backends.
+/// </summary>
+internal static class RichReplies
+{
+    /// <summary>
+    /// A readable text fallback keeps the same replies useful on clients without the desktop renderer.
+    /// </summary>
+    private const string Guide = """
+        When a visual helps explain an answer, use a top-level Markdown code fence named nomad, like this:
+        ```nomad
+        card | Build machine | €73/month | Before tax
+        CPU | 8 cores
+        RAM | 32 GB
+        ```
+        First line: type | title | optional highlight | optional subtitle. Then 1-24 rows: label | value | optional color.
+        Types: card (specs), list (colored items), chart (nonnegative decimal values, same unit in title),
+        flow (steps with details, top to bottom), branches (first row splits into 2-6 parallel rows that rejoin at the last row),
+        exchange (exactly two rows, each value labels the arrow to the other node).
+        For a compact illustrated section header use a single line: header | title | gear, globe, branch or file | short subtitle.
+        Colors: blue, green, purple, orange, red, gray. Plain text only, no pipes inside fields.
+        A card can end with "link | https://..." for a relevant source. Never invent data, URLs or verification claims.
+        """;
+
+    /// <summary>
+    /// Preserve existing workspace instructions and leave non-desktop sessions alone.
+    /// </summary>
+    public static string Append(string instructions, bool enabled)
+    {
+        if (!enabled) return instructions;
+
+        return instructions.Length == 0 ? Guide : instructions + "\n\n" + Guide;
+    }
+}

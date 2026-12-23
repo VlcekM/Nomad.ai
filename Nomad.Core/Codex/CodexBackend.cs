@@ -73,8 +73,9 @@ public sealed class CodexBackend : IAgentBackend, ISteerableBackend, ICodexThrea
         }
 
         // Send an empty string too, so removing the last folder clears instructions saved on the thread.
-        parameters["developerInstructions"] = _additionalDirectories.Count == 0 ? ""
+        var workspace = _additionalDirectories.Count == 0 ? ""
             : "Additional workspace folders selected by the user:\n" + string.Join("\n", _additionalDirectories);
+        parameters["developerInstructions"] = RichReplies.Append(workspace, options.RichResponses);
 
         // The chat tools and Nomad's desktop tools, through the same bridge Antigravity uses.
         if (options.ChatKey is { } chatKey && ChatBridge.CodexConfig(chatKey) is { } config)

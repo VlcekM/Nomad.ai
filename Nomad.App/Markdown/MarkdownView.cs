@@ -27,6 +27,11 @@ public sealed class MarkdownView : StackPanel
     private bool _dirty;
     private MarkdownStyle? _renderedStyle;
 
+    /// <summary>
+    /// Interpret visual fences in assistant replies only. File previews and user messages keep the literal code.
+    /// </summary>
+    public bool AllowVisuals { get; set; }
+
     public MarkdownView()
     {
         Spacing = MarkdownStyle.Current.ParagraphSpacing;
@@ -131,44 +136,7 @@ public sealed class MarkdownView : StackPanel
             // Defer syntax highlighting on the actively streaming last block so a growing code block does not rebuild
             // thousands of tokenized runs 25 times a second; it highlights once closed or when streaming ends.
             var highlight = !IsStreaming || index < count - 1;
-            var span = block.Span;
-            var source = (span.Start >= 0 && span.End < text.Length && span.Length > 0
-                ? text.Substring(span.Start, span.Length)
-                : block.GetType().Name + index) + (highlight ? "" : "\0plain");
-
-            if (index < _sources.Count && _sources[index] == source && index < Children.Count)
-            {
-                index++;
-                continue;
-            }
-
-            var control = MarkdownRenderer.RenderBlock(block, isFirst: index == 0, highlight: highlight);
-            if (IsStreaming || animate)
-            {
-                try
-                {
-                    FadeIn(index, index < Children.Count ? Children[index] : null, control);
-                }
-                catch (Exception)
-                {
-                    // Cosmetic only: an odd block simply appears without the fade.
-                }
-            }
-            else
-            {
-                _fades.RemoveAll(f => f.Block == index);
-            }
-
-            if (index < Children.Count)
-            {
-                Children[index] = control;
-                _sources[index] = source;
-            }
-            else
-            {
-                Children.Add(control);
-                _sources.Add(source);
-            }
+            UpdateBlock(block, text, index, highlight, IsStreaming || animate);
 
             index++;
         }
@@ -182,6 +150,89 @@ public sealed class MarkdownView : StackPanel
         {
             _sources.RemoveAt(_sources.Count - 1);
         }
+    }
+
+    /// <summary>
+    /// Reuse unchanged blocks, including the placeholder while a visual is streaming.
+    /// </summary>
+    private void UpdateBlock(Markdig.Syntax.Block block, string text, int index, bool highlight, bool animate)
+    {
+        var fence = AllowVisuals ? block as Markdig.Syntax.FencedCodeBlock : null;
+        var visual = fence?.Info == "nomad";
+        var pending = visual && !highlight && fence!.ClosingFencedCharCount == 0;
+        var source = pending ? "\0visual" : BlockSource(block, text, index, highlight || visual);
+        if (index < _sources.Count && _sources[index] == source && index < Children.Count) return;
+
+        var control = BuildBlock(block, index, highlight, visual, pending);
+        if (animate) AnimateText(index, control);
+        else _fades.RemoveAll(f => f.Block == index);
+
+        if (index < Children.Count)
+        {
+            Children[index] = control;
+            _sources[index] = source;
+        }
+        else
+        {
+            Children.Add(control);
+            _sources.Add(source);
+        }
+
+        if (!animate) return;
+
+        if (control is ReplyVisualView)
+        {
+            control.IsVisible = false;
+            Fold.SetIsOpen(control, true);
+        }
+        else if (pending)
+        {
+            Glide.Play(control, default, 180, fade: true);
+        }
+    }
+
+    /// <summary>
+    /// Include the deferred highlighting state in the cache key.
+    /// </summary>
+    private static string BlockSource(Markdig.Syntax.Block block, string text, int index, bool highlight)
+    {
+        var span = block.Span;
+        var source = span.Start >= 0 && span.End < text.Length && span.Length > 0
+            ? text.Substring(span.Start, span.Length)
+            : block.GetType().Name + index;
+
+        return highlight ? source : source + "\0plain";
+    }
+
+    /// <summary>
+    /// An unusual block that cannot be split into fading runs still renders in full.
+    /// </summary>
+    private void AnimateText(int index, Control control)
+    {
+        if (control is ReplyVisualView) return;
+
+        try
+        {
+            FadeIn(index, index < Children.Count ? Children[index] : null, control);
+        }
+        catch (Exception)
+        {
+            // Cosmetic only: an odd block simply appears without the fade.
+        }
+    }
+
+    /// <summary>
+    /// Keep a stable placeholder until a visual closes. Unrecognized or unfinished data falls back to ordinary code at turn end.
+    /// </summary>
+    private static Control BuildBlock(Markdig.Syntax.Block block, int index, bool highlight, bool visual, bool pending)
+    {
+        if (pending) return new TextBlock { Text = "Drawing visual…", Opacity = 0.7, FontSize = MarkdownStyle.Current.BodySize };
+
+        if (visual && block is Markdig.Syntax.FencedCodeBlock { ClosingFencedCharCount: > 0 } fence
+            && ReplyVisual.Parse(fence.Lines.ToString()) is { } data)
+            return new ReplyVisualView(data);
+
+        return MarkdownRenderer.RenderBlock(block, isFirst: index == 0, highlight: highlight);
     }
 
     // ------------------------------------------------------------------ streaming fade-in

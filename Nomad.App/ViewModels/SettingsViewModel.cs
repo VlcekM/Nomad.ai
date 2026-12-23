@@ -58,6 +58,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         TranscriptWidth = s.TranscriptWidth;
         Theme = s.Theme;
         ChatStyle = s.ChatStyle;
+        RichResponses = s.RichResponses;
         ChatDarker = s.ChatDarker;
         ColorfulHarnessIcons = s.ColorfulHarnessIcons;
         ChatAccent = new ThemeColorRow(new ThemeToken("Accent", "Chat", "Accent"), Themes.ChatAccent, s.ChatAccent, ChangeChatAccent);
@@ -248,6 +249,23 @@ public sealed partial class SettingsViewModel : ObservableObject
     }
 
     #region Chat style
+
+    /// <summary>
+    /// Ask agents to use visual explanations in new sessions.
+    /// </summary>
+    [ObservableProperty]
+    public partial bool RichResponses { get; set; }
+
+    /// <summary>
+    /// Toggle the preference without changing saved replies.
+    /// </summary>
+    [RelayCommand]
+    private void ToggleRichResponses() => RichResponses = !RichResponses;
+
+    /// <summary>
+    /// Save the preference for the next backend start.
+    /// </summary>
+    partial void OnRichResponsesChanged(bool value) => Apply(s => s.RichResponses = value, appearance: false);
 
     /// <summary>
     /// Whether the dark Chat layout replaces the Classic theme.

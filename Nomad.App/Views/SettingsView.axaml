@@ -614,6 +614,19 @@
                 </Border>
               </Grid>
               <Border Classes="rowline" />
+              <Grid Classes="row" ColumnDefinitions="*,Auto">
+                <StackPanel VerticalAlignment="Center" Margin="0,12,16,12">
+                  <TextBlock Text="Rich responses" Classes="rowlabel" />
+                  <TextBlock Text="Ask agents to use cards, diagrams and charts when helpful. Applies when sessions next start." Classes="rowhint" />
+                </StackPanel>
+                <Button Grid.Column="1" Theme="{StaticResource FlatButton}" Padding="6" VerticalAlignment="Center"
+                        Command="{Binding ToggleRichResponsesCommand}">
+                  <Border Classes="switch large" Classes.on="{Binding RichResponses}">
+                    <Ellipse />
+                  </Border>
+                </Button>
+              </Grid>
+              <Border Classes="rowline" />
               <Grid Classes="row" ColumnDefinitions="*,Auto" c:Fold.IsOpen="{Binding ChatStyle}" IsVisible="False">
                 <StackPanel VerticalAlignment="Center" Margin="0,12">
                   <TextBlock Text="Darker backgrounds" Classes="rowlabel" />

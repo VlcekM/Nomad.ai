@@ -4427,6 +4427,7 @@ public sealed partial class SessionViewModel : ObservableObject
         Effort = string.IsNullOrEmpty(Effort) ? null : Effort,
         ThinkingDisplay = "summarized",
         PromptSuggestions = _main.Settings.PromptSuggestions,
+        RichResponses = _main.Settings.RichResponses,
         SuggestNewChats = _main.Settings.SuggestsNewChatsIn(Folder),
         FastMode = FastMode,
         Ultracode = Ultracode,
