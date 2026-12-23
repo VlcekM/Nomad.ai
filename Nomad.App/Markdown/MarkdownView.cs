@@ -1,3 +1,4 @@
+using System.Globalization;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Documents;
@@ -75,7 +76,8 @@ public sealed class MarkdownView : StackPanel
         }
         else if (change.Property == IsStreamingProperty && !IsStreaming)
         {
-            Render();
+            // The final flush may include text still waiting on the coalescing timer.
+            Render(animate: true);
         }
     }
 
@@ -116,7 +118,7 @@ public sealed class MarkdownView : StackPanel
         }
     }
 
-    private void Render()
+    private void Render(bool animate = false)
     {
         _dirty = false;
         _renderedStyle = MarkdownStyle.Current;
@@ -141,7 +143,7 @@ public sealed class MarkdownView : StackPanel
             }
 
             var control = MarkdownRenderer.RenderBlock(block, isFirst: index == 0, highlight: highlight);
-            if (IsStreaming)
+            if (IsStreaming || animate)
             {
                 try
                 {
@@ -184,20 +186,33 @@ public sealed class MarkdownView : StackPanel
 
     // ------------------------------------------------------------------ streaming fade-in
 
-    private static readonly TimeSpan FadeTime = TimeSpan.FromMilliseconds(160);
+    private const int FadeMs = 160;
+    private const int MaxLeadMs = 90;
 
     /// <summary>A stretch of new text in one block (visible-character offsets) and when it arrived.</summary>
-    private sealed class Fade(int block, int start, int end)
+    private sealed class Fade(int block, int start, int end, long first, long last)
     {
         public int Block { get; } = block;
         public int Start { get; } = start;
         public int End { get; } = end;
-        public DateTime Born { get; } = DateTime.UtcNow;
-        public Dictionary<Color, SolidColorBrush> Brushes { get; } = [];
+        public long Last { get; } = last;
+        public Dictionary<(Color Color, long At), SolidColorBrush> Brushes { get; } = [];
         public HashSet<TextBlock> Targets { get; } = [];
 
-        public double Progress => Math.Clamp((DateTime.UtcNow - Born) / FadeTime, 0, 1);
-        public double Alpha => 1 - Math.Pow(1 - Progress, 3);
+        // Bound the number of brush changes even for a large paste or a slow connection.
+        private readonly int _bands = Math.Min(end - start, 1 + (int)(last - first) / 10);
+
+        public long RevealAt(int position)
+        {
+            var band = (long)(position - Start) * _bands / (End - Start);
+            return first + band * (Last - first) / Math.Max(1, _bands - 1);
+        }
+
+        public static double Alpha(long now, long at)
+        {
+            var remaining = 1 - Math.Clamp((now - at) / (double)FadeMs, 0, 1);
+            return 1 - remaining * remaining * remaining;
+        }
     }
 
     /// <summary>
@@ -229,7 +244,12 @@ public sealed class MarkdownView : StackPanel
 
         if (after > before)
         {
-            _fades.Add(new Fade(block, before, after));
+            // Schedule only the ink. Layout and selection get the full text immediately. A burst
+            // follows the previous reveal, compressing its spacing instead of building up a queue.
+            var now = Environment.TickCount64;
+            var first = Math.Max(now, _fades.LastOrDefault()?.Last ?? now);
+            var last = Math.Min(now + MaxLeadMs, first + (after - before - 1L) * 12);
+            _fades.Add(new Fade(block, before, after, first, last));
         }
 
         foreach (var fade in _fades.Where(f => f.Block == block))
@@ -247,23 +267,24 @@ public sealed class MarkdownView : StackPanel
 
     private void StepFades()
     {
-        foreach (var fade in _fades)
+        var now = Environment.TickCount64;
+        for (var i = _fades.Count - 1; i >= 0; i--)
         {
-            var done = fade.Progress >= 1;
-            var alpha = done ? 1.0 : fade.Alpha;
-            foreach (var (color, brush) in fade.Brushes)
+            var fade = _fades[i];
+            foreach (var (key, brush) in fade.Brushes)
             {
-                brush.Color = done ? color : Color.FromArgb((byte)Math.Round(color.A * alpha), color.R, color.G, color.B);
+                brush.Opacity = Fade.Alpha(now, key.At);
             }
 
-            // Mutating SolidColorBrush.Color on a Run.Foreground does not notify its host TextBlock to repaint.
+            // Changing a run's brush does not notify its host to repaint.
             foreach (var target in fade.Targets)
             {
                 target.InvalidateVisual();
             }
+
+            if (now >= fade.Last + FadeMs) _fades.RemoveAt(i);
         }
 
-        _fades.RemoveAll(f => f.Progress >= 1);
         if (_fades.Count == 0)
         {
             _fadeFrames?.Stop();
@@ -275,9 +296,9 @@ public sealed class MarkdownView : StackPanel
     {
         foreach (var fade in _fades)
         {
-            foreach (var (color, brush) in fade.Brushes)
+            foreach (var brush in fade.Brushes.Values)
             {
-                brush.Color = color;
+                brush.Opacity = 1;
             }
 
             foreach (var target in fade.Targets)
@@ -301,7 +322,7 @@ public sealed class MarkdownView : StackPanel
         }
 
         // Compute edits forward so character offsets stay exact, then apply per owner from back to front so indices stay valid.
-        var alpha = fade.Alpha;
+        var now = Environment.TickCount64;
         var offset = 0;
         var edits = new List<(InlineCollection Owner, Run Run, List<Run> Parts)>();
         foreach (var (run, owner, foreground, host) in all)
@@ -316,12 +337,6 @@ public sealed class MarkdownView : StackPanel
                 continue;
             }
 
-            if (!fade.Brushes.TryGetValue(solid.Color, out var brush))
-            {
-                brush = new SolidColorBrush(Color.FromArgb((byte)Math.Round(solid.Color.A * alpha), solid.Color.R, solid.Color.G, solid.Color.B));
-                fade.Brushes[solid.Color] = brush;
-            }
-
             fade.Targets.Add(host);
 
             var parts = new List<Run>(3);
@@ -330,7 +345,26 @@ public sealed class MarkdownView : StackPanel
                 parts.Add(Copy(run, text[..from], run.Foreground));
             }
 
-            parts.Add(Copy(run, text[from..to], brush));
+            // Keep emoji and combining marks together when dividing a burst into overlapping fades.
+            while (from < to)
+            {
+                var at = fade.RevealAt(start + from);
+                var next = from;
+                do
+                {
+                    next += StringInfo.GetNextTextElementLength(text.AsSpan(next, to - next));
+                }
+                while (next < to && fade.RevealAt(start + next) == at);
+
+                if (!fade.Brushes.TryGetValue((solid.Color, at), out var brush))
+                {
+                    brush = new SolidColorBrush(solid.Color) { Opacity = Fade.Alpha(now, at) };
+                    fade.Brushes[(solid.Color, at)] = brush;
+                }
+
+                parts.Add(Copy(run, text[from..next], brush));
+                from = next;
+            }
             if (to < text.Length)
             {
                 parts.Add(Copy(run, text[to..], run.Foreground));

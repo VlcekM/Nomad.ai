@@ -605,7 +605,7 @@ public static class MarkdownRenderer
         }
         else
         {
-            text.Text = code;
+            text.Inlines!.Add(new Run(code));
         }
         var scroll = new ScrollViewer
         {
