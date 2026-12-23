@@ -47,6 +47,7 @@ internal sealed partial class AntigravityBackgroundWork : IDisposable
         public string? MatchHint { get; } = matchHint;
         public string? TaskId { get; set; }
         public bool IsBackgrounded { get; set; }
+        public bool Announced { get; set; }
     }
 
     /// <summary>
@@ -484,7 +485,10 @@ internal sealed partial class AntigravityBackgroundWork : IDisposable
                 if (work.TaskId is { } tid && _finishedTaskIds.Contains(tid)) continue;
 
                 _awaitedWork[id] = new AwaitedWork("local_bash", work.IsRecurring, work.MatchHint, work.TaskId);
-                promoted.Add(new TaskStartedEvent(work.TaskId ?? "", id, "local_bash", work.Description));
+                if (!work.Announced)
+                {
+                    promoted.Add(new TaskStartedEvent(work.TaskId ?? "", id, "local_bash", work.Description));
+                }
             }
 
             foreach (var (id, work) in _openTimers)
@@ -505,18 +509,53 @@ internal sealed partial class AntigravityBackgroundWork : IDisposable
     }
 
     /// <summary>
+    /// Looks up the raw command line recorded for a tracked background task ID.
+    /// </summary>
+    public bool TryGetCommandHint(string taskId, out string? commandLine)
+    {
+        lock (_gate)
+        {
+            foreach (var work in _openCommands.Values)
+            {
+                if (string.Equals(work.TaskId, taskId, StringComparison.OrdinalIgnoreCase))
+                {
+                    commandLine = work.MatchHint;
+                    return !string.IsNullOrWhiteSpace(commandLine);
+                }
+            }
+
+            foreach (var awaited in _awaitedWork.Values)
+            {
+                if (awaited.TaskType == "local_bash"
+                    && string.Equals(awaited.TaskId, taskId, StringComparison.OrdinalIgnoreCase))
+                {
+                    commandLine = awaited.MatchHint;
+                    return !string.IsNullOrWhiteSpace(commandLine);
+                }
+            }
+        }
+
+        commandLine = null;
+        return false;
+    }
+
+    /// <summary>
     /// Drops uncompleted call tracking when a prompt fails or is cancelled.
     /// </summary>
     public void ClearOpenWork()
     {
+        List<AgentEvent> events = [];
         lock (_gate)
         {
+            StopAnnouncedOpenWorkLocked(events);
             _openCommands.Clear();
             _openTimers.Clear();
             _openSubagents.Clear();
             _openManageCalls.Clear();
             UpdateTranscriptPollLocked();
         }
+
+        Emit(events);
     }
 
     /// <summary>
@@ -605,10 +644,19 @@ internal sealed partial class AntigravityBackgroundWork : IDisposable
     {
         EndReply();
         EndChildren("stopped", null);
-        List<string> awaited;
+        List<(string? TaskId, string CallId)> stopped = [];
         lock (_gate)
         {
-            awaited = [.. _awaitedWork.Keys];
+            foreach (var (id, awaited) in _awaitedWork)
+            {
+                stopped.Add((awaited.TaskId, id));
+            }
+
+            foreach (var (id, work) in _openCommands)
+            {
+                if (work.Announced) stopped.Add((work.TaskId, id));
+            }
+
             _awaitedWork.Clear();
             _openCommands.Clear();
             _openTimers.Clear();
@@ -625,9 +673,9 @@ internal sealed partial class AntigravityBackgroundWork : IDisposable
             _transcriptPoll.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
         }
 
-        foreach (var id in awaited)
+        foreach (var (taskId, id) in stopped)
         {
-            _raise(new TaskNotificationEvent(null, id, "stopped", null));
+            _raise(new TaskNotificationEvent(taskId, id, "stopped", null));
         }
     }
 
@@ -873,7 +921,7 @@ internal sealed partial class AntigravityBackgroundWork : IDisposable
             var taskId = bgMatch.Groups[1].Value.Trim();
             var descMatch = TaskDescriptionLinePattern().Match(content);
             var taskDesc = descMatch.Success ? descMatch.Groups[1].Value.Trim() : null;
-            BindBackgroundTaskIdLocked(taskId, taskDesc);
+            BindBackgroundTaskIdLocked(taskId, taskDesc, events);
             return;
         }
 
@@ -999,6 +1047,7 @@ internal sealed partial class AntigravityBackgroundWork : IDisposable
                 {
                     EndAllChildrenLocked("stopped", null, events);
                     FinishAllAwaitedWorkLocked("stopped", events);
+                    StopAnnouncedOpenWorkLocked(events);
                     _openCommands.Clear();
                     _openTimers.Clear();
                     _openSubagents.Clear();
@@ -1062,8 +1111,9 @@ internal sealed partial class AntigravityBackgroundWork : IDisposable
 
     /// <summary>
     /// Binds a background task ID learned from <c>transcript.jsonl</c> to the corresponding open or awaited command/timer.
+    /// Announces backgrounded shell commands immediately so the UI can show and stop them before the turn ends.
     /// </summary>
-    private void BindBackgroundTaskIdLocked(string taskId, string? taskDescription)
+    private void BindBackgroundTaskIdLocked(string taskId, string? taskDescription, List<AgentEvent> events)
     {
         var isTimer = taskDescription is not null
             && (taskDescription.StartsWith("Timer:", StringComparison.OrdinalIgnoreCase)
@@ -1071,63 +1121,134 @@ internal sealed partial class AntigravityBackgroundWork : IDisposable
 
         if (isTimer)
         {
-            if (BindOpenWork(_openTimers, taskId, taskDescription)) return;
-            if (BindAwaitedWork("timer", taskId, taskDescription)) return;
+            if (BindOpenWork(_openTimers, taskId, taskDescription) is not null) return;
+            if (BindAwaitedWork("timer", taskId, taskDescription) is not null) return;
         }
         else
         {
-            if (BindOpenWork(_openCommands, taskId, taskDescription)) return;
-            if (BindAwaitedWork("local_bash", taskId, taskDescription)) return;
+            if (BindOpenCommandLocked(taskId, taskDescription, events)) return;
+            if (BindAwaitedCommandLocked(taskId, taskDescription, events)) return;
         }
 
         // Fallback across the other bucket if description didn't disambiguate.
-        if (!BindOpenWork(isTimer ? _openCommands : _openTimers, taskId, taskDescription))
+        if (isTimer)
         {
-            BindAwaitedWork(isTimer ? "local_bash" : "timer", taskId, taskDescription);
+            if (!BindOpenCommandLocked(taskId, taskDescription, events))
+            {
+                BindAwaitedCommandLocked(taskId, taskDescription, events);
+            }
+        }
+        else if (BindOpenWork(_openTimers, taskId, taskDescription) is null)
+        {
+            BindAwaitedWork("timer", taskId, taskDescription);
         }
     }
 
-    private static bool BindOpenWork(Dictionary<string, OpenWork> dict, string taskId, string? taskDescription)
+    private bool BindOpenCommandLocked(string taskId, string? taskDescription, List<AgentEvent> events)
     {
-        if (dict.Values.Any(w => string.Equals(w.TaskId, taskId, StringComparison.OrdinalIgnoreCase)))
-        {
-            return true;
-        }
+        if (BindOpenWork(_openCommands, taskId, taskDescription) is not { } match) return false;
 
-        OpenWork? best = null;
-        if (!string.IsNullOrEmpty(taskDescription))
-        {
-            best = dict.Values.FirstOrDefault(w => w.TaskId is null && w.MatchHint is { Length: > 0 } hint
-                && taskDescription.Contains(hint, StringComparison.Ordinal));
-        }
-
-        best ??= dict.Values.FirstOrDefault(w => w.TaskId is null);
-        if (best is null) return false;
-
-        best.TaskId = taskId;
-        best.IsBackgrounded = true;
+        AnnounceCommandIfNeededLocked(match.CallId, match.Work, taskId, events);
         return true;
     }
 
-    private bool BindAwaitedWork(string taskType, string taskId, string? taskDescription)
+    private bool BindAwaitedCommandLocked(string taskId, string? taskDescription, List<AgentEvent> events)
     {
-        if (_awaitedWork.Values.Any(w => string.Equals(w.TaskId, taskId, StringComparison.OrdinalIgnoreCase)))
+        if (BindAwaitedWork("local_bash", taskId, taskDescription) is not { } callId) return false;
+
+        if (!_finishedTaskIds.Contains(taskId))
         {
-            return true;
+            events.Add(new TaskStartedEvent(taskId, callId, "local_bash", taskDescription));
         }
 
-        AwaitedWork? best = null;
+        return true;
+    }
+
+    private void AnnounceCommandIfNeededLocked(string callId, OpenWork work, string taskId, List<AgentEvent> events)
+    {
+        if (work.IsDaemon || work.Announced || _finishedTaskIds.Contains(taskId)) return;
+
+        work.Announced = true;
+        events.Add(new TaskStartedEvent(taskId, callId, "local_bash", work.Description));
+    }
+
+    private static (string CallId, OpenWork Work)? BindOpenWork(Dictionary<string, OpenWork> dict, string taskId, string? taskDescription)
+    {
+        foreach (var (callId, work) in dict)
+        {
+            if (string.Equals(work.TaskId, taskId, StringComparison.OrdinalIgnoreCase)) return (callId, work);
+        }
+
+        KeyValuePair<string, OpenWork>? best = null;
         if (!string.IsNullOrEmpty(taskDescription))
         {
-            best = _awaitedWork.Values.FirstOrDefault(w => w.TaskType == taskType && w.TaskId is null && w.MatchHint is { Length: > 0 } hint
-                && taskDescription.Contains(hint, StringComparison.Ordinal));
+            foreach (var pair in dict)
+            {
+                if (pair.Value.TaskId is null && pair.Value.MatchHint is { Length: > 0 } hint
+                    && taskDescription.Contains(hint, StringComparison.Ordinal))
+                {
+                    best = pair;
+                    break;
+                }
+            }
         }
 
-        best ??= _awaitedWork.Values.FirstOrDefault(w => w.TaskType == taskType && w.TaskId is null);
-        if (best is null) return false;
+        if (best is null)
+        {
+            foreach (var pair in dict)
+            {
+                if (pair.Value.TaskId is null)
+                {
+                    best = pair;
+                    break;
+                }
+            }
+        }
 
-        best.TaskId = taskId;
-        return true;
+        if (best is not { } found) return null;
+
+        found.Value.TaskId = taskId;
+        found.Value.IsBackgrounded = true;
+        return (found.Key, found.Value);
+    }
+
+    private string? BindAwaitedWork(string taskType, string taskId, string? taskDescription)
+    {
+        foreach (var (callId, awaited) in _awaitedWork)
+        {
+            if (string.Equals(awaited.TaskId, taskId, StringComparison.OrdinalIgnoreCase)) return null;
+        }
+
+        KeyValuePair<string, AwaitedWork>? best = null;
+        if (!string.IsNullOrEmpty(taskDescription))
+        {
+            foreach (var pair in _awaitedWork)
+            {
+                if (pair.Value.TaskType == taskType && pair.Value.TaskId is null && pair.Value.MatchHint is { Length: > 0 } hint
+                    && taskDescription.Contains(hint, StringComparison.Ordinal))
+                {
+                    best = pair;
+                    break;
+                }
+            }
+        }
+
+        if (best is null)
+        {
+            foreach (var pair in _awaitedWork)
+            {
+                if (pair.Value.TaskType == taskType && pair.Value.TaskId is null)
+                {
+                    best = pair;
+                    break;
+                }
+            }
+        }
+
+        if (best is not { } found) return null;
+
+        found.Value.TaskId = taskId;
+        return found.Key;
     }
 
     /// <summary>
@@ -1149,6 +1270,7 @@ internal sealed partial class AntigravityBackgroundWork : IDisposable
             {
                 _openCommands.Remove(callId);
                 _finishedTaskIds.Add(taskId);
+                if (work.Announced) EmitTaskEnded(callId, taskId, "local_bash", status, events);
                 return;
             }
         }
@@ -1172,7 +1294,7 @@ internal sealed partial class AntigravityBackgroundWork : IDisposable
 
             _awaitedWork.Remove(callId);
             _finishedTaskIds.Add(taskId);
-            EmitTaskEnded(callId, awaited.TaskType, status, events);
+            EmitTaskEnded(callId, taskId, awaited.TaskType, status, events);
             return;
         }
 
@@ -1251,7 +1373,7 @@ internal sealed partial class AntigravityBackgroundWork : IDisposable
         if (content.Contains("No background tasks are currently running", StringComparison.OrdinalIgnoreCase))
         {
             FinishAllAwaitedWorkLocked("completed", events);
-            RemoveBackgroundedOpenWorkLocked();
+            RemoveBackgroundedOpenWorkLocked(events);
             return;
         }
 
@@ -1281,7 +1403,7 @@ internal sealed partial class AntigravityBackgroundWork : IDisposable
         if (activeTaskIds.Count == 0)
         {
             FinishAllAwaitedWorkLocked("completed", events);
-            RemoveBackgroundedOpenWorkLocked();
+            RemoveBackgroundedOpenWorkLocked(events);
             return;
         }
 
@@ -1291,7 +1413,7 @@ internal sealed partial class AntigravityBackgroundWork : IDisposable
             {
                 _awaitedWork.Remove(callId);
                 _finishedTaskIds.Add(tid);
-                EmitTaskEnded(callId, awaited.TaskType, "completed", events);
+                EmitTaskEnded(callId, tid, awaited.TaskType, "completed", events);
             }
         }
 
@@ -1301,6 +1423,7 @@ internal sealed partial class AntigravityBackgroundWork : IDisposable
             {
                 _openCommands.Remove(callId);
                 _finishedTaskIds.Add(tid);
+                if (work.Announced) EmitTaskEnded(callId, tid, "local_bash", "completed", events);
             }
         }
 
@@ -1314,16 +1437,27 @@ internal sealed partial class AntigravityBackgroundWork : IDisposable
         }
     }
 
-    private void RemoveBackgroundedOpenWorkLocked()
+    private void RemoveBackgroundedOpenWorkLocked(List<AgentEvent> events)
     {
         foreach (var (callId, work) in _openCommands.ToList())
         {
-            if (work.IsBackgrounded) _openCommands.Remove(callId);
+            if (!work.IsBackgrounded) continue;
+
+            _openCommands.Remove(callId);
+            if (work.Announced) EmitTaskEnded(callId, work.TaskId, "local_bash", "completed", events);
         }
 
         foreach (var (callId, work) in _openTimers.ToList())
         {
             if (work.IsBackgrounded) _openTimers.Remove(callId);
+        }
+    }
+
+    private void StopAnnouncedOpenWorkLocked(List<AgentEvent> events)
+    {
+        foreach (var (callId, work) in _openCommands)
+        {
+            if (work.Announced) events.Add(new TaskNotificationEvent(work.TaskId, callId, "stopped", null));
         }
     }
 
@@ -1340,6 +1474,7 @@ internal sealed partial class AntigravityBackgroundWork : IDisposable
                 || string.Equals(callId, target, StringComparison.OrdinalIgnoreCase))
             {
                 _openCommands.Remove(callId);
+                if (work.Announced) events.Add(new TaskNotificationEvent(work.TaskId ?? target, callId, "stopped", null));
                 return;
             }
         }
@@ -1355,12 +1490,14 @@ internal sealed partial class AntigravityBackgroundWork : IDisposable
         }
 
         string? matchedCallId = null;
+        string? matchedTaskId = null;
         foreach (var (callId, awaited) in _awaitedWork)
         {
             if (string.Equals(awaited.TaskId, target, StringComparison.OrdinalIgnoreCase)
                 || string.Equals(callId, target, StringComparison.OrdinalIgnoreCase))
             {
                 matchedCallId = callId;
+                matchedTaskId = awaited.TaskId;
                 break;
             }
         }
@@ -1373,7 +1510,7 @@ internal sealed partial class AntigravityBackgroundWork : IDisposable
 
         if (matchedCallId is not null && _awaitedWork.Remove(matchedCallId, out _))
         {
-            events.Add(new TaskNotificationEvent(null, matchedCallId, "stopped", null));
+            events.Add(new TaskNotificationEvent(matchedTaskId ?? target, matchedCallId, "stopped", null));
         }
     }
 
@@ -1382,21 +1519,21 @@ internal sealed partial class AntigravityBackgroundWork : IDisposable
         foreach (var (callId, awaited) in _awaitedWork.ToList())
         {
             if (awaited.TaskId is { } tid) _finishedTaskIds.Add(tid);
-            EmitTaskEnded(callId, awaited.TaskType, status, events);
+            EmitTaskEnded(callId, awaited.TaskId, awaited.TaskType, status, events);
         }
 
         _awaitedWork.Clear();
     }
 
-    private static void EmitTaskEnded(string toolCallId, string taskType, string status, List<AgentEvent> events)
+    private static void EmitTaskEnded(string toolCallId, string? taskId, string taskType, string status, List<AgentEvent> events)
     {
         if (taskType == "timer" || status is "stopped" or "killed")
         {
-            events.Add(new TaskNotificationEvent(null, toolCallId, status, null));
+            events.Add(new TaskNotificationEvent(taskId, toolCallId, status, null));
         }
         else
         {
-            events.Add(new ForegroundTaskEndedEvent("", toolCallId, status));
+            events.Add(new ForegroundTaskEndedEvent(taskId ?? "", toolCallId, status));
         }
     }
 

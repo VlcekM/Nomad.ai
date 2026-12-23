@@ -111,6 +111,26 @@ internal sealed class AcpConnection : IAsyncDisposable
     public bool IsRunning => Volatile.Read(ref _stopping) == 0 && !_process.HasExited;
 
     /// <summary>
+    /// The OS process identifier of the running ACP agent, or 0 once stopping.
+    /// </summary>
+    public int ProcessId
+    {
+        get
+        {
+            if (Volatile.Read(ref _stopping) != 0) return 0;
+
+            try
+            {
+                return _process.Id;
+            }
+            catch (InvalidOperationException)
+            {
+                return 0;
+            }
+        }
+    }
+
+    /// <summary>
     /// Sends a request and awaits its response.
     /// </summary>
     public async Task<JsonElement> CallAsync(string method, JsonObject parameters, CancellationToken cancellationToken)

@@ -698,9 +698,15 @@ public sealed class AntigravityBackend : IAgentBackend, ISteerableBackend
         Task.FromResult(false);
 
     /// <summary>
-    /// This backend cancels at the turn level.
+    /// Stops a backgrounded shell command by terminating its matching child process tree under the ACP process.
     /// </summary>
-    public Task<bool> StopTaskAsync(string taskId, CancellationToken cancellationToken = default) => Task.FromResult(false);
+    public Task<bool> StopTaskAsync(string taskId, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(taskId) || _connection is not { IsRunning: true } connection) return Task.FromResult(false);
+        if (!_background.TryGetCommandHint(taskId, out var commandLine)) return Task.FromResult(false);
+
+        return Task.FromResult(AntigravityProcessKiller.KillMatchingChild(connection.ProcessId, commandLine));
+    }
 
     /// <summary>
     /// Leaves title generation to Nomad.
