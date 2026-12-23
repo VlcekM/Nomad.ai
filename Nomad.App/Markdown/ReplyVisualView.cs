@@ -21,32 +21,51 @@ internal sealed class ReplyVisualView : Border
     /// </summary>
     public ReplyVisualView(ReplyVisual visual)
     {
-        CornerRadius = new CornerRadius(14);
-        BorderThickness = new Thickness(1);
-        Padding = new Thickness(17, 15);
-        this[!BorderBrushProperty] = new DynamicResourceExtension("BorderBrush");
-        this[!BackgroundProperty] = new DynamicResourceExtension("BgRaisedBrush");
-
         if (visual.Kind == "header")
         {
             Child = Header(visual);
             return;
         }
 
+        if (visual.Kind == "image" && visual.Image is { } source)
+        {
+            Child = Illustration(visual, source);
+            return;
+        }
+
+        CornerRadius = new CornerRadius(14);
+        BorderThickness = new Thickness(1);
+        Padding = new Thickness(14, 12);
+        this[!BorderBrushProperty] = new DynamicResourceExtension("BorderBrush");
+        if (visual.Kind == "card") this[!BackgroundProperty] = new DynamicResourceExtension("BgRaisedBrush");
+
         var body = new StackPanel { Spacing = 10 };
         body.Children.Add(Label(visual.Title, bold: true, size: _style.H2));
         if (visual.Highlight.Length > 0) body.Children.Add(Label(visual.Highlight, true, _style.H1 + 3, "AccentBrush"));
         if (visual.Subtitle.Length > 0) body.Children.Add(Label(visual.Subtitle, resource: "TextSecondaryBrush"));
 
-        if (visual.Image is { } sourceImage)
-            body.Children.Add(new Controls.ChatImage { Caption = visual.Title, Source = sourceImage });
-        else if (visual.Kind == "exchange") body.Children.Add(Exchange(visual.Rows));
+        if (visual.Kind == "exchange") body.Children.Add(Exchange(visual.Rows));
         else if (visual.Kind == "branches") AddBranches(body, visual.Rows);
         else AddRows(body, visual);
 
-        if (visual.Source is { } source) body.Children.Add(SourceButton(source));
+        if (visual.Source is { } link) body.Children.Add(SourceButton(link));
 
         Child = body;
+    }
+
+    /// <summary>
+    /// Align the title, image edge and optional caption with surrounding prose.
+    /// </summary>
+    private Control Illustration(ReplyVisual visual, string source)
+    {
+        var body = new StackPanel { Spacing = 8 };
+        body.Children.Add(Label(visual.Title, true));
+        body.Children.Add(new Controls.ChatImage(source, visual.Title));
+
+        if (visual.Subtitle.Length > 0)
+            body.Children.Add(Label(visual.Subtitle, size: _style.BodySize - 1, resource: "TextSecondaryBrush"));
+
+        return body;
     }
 
     /// <summary>
@@ -61,20 +80,21 @@ internal sealed class ReplyVisualView : Border
             "globe" => "IconGlobe",
             _ => "IconFile",
         };
-        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*"), ColumnSpacing = 15 };
+        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*"), ColumnSpacing = 9 };
         Control icon = visual.Image is { } path
-            ? Thumbnail(path, visual.Title, 36)
+            ? Thumbnail(path, visual.Title, 24)
             : new Controls.Icon
             {
-                Size = 30,
+                Size = _style.H2 + 2,
                 [!Controls.Icon.DataProperty] = new DynamicResourceExtension(key),
                 [!Controls.Icon.StrokeProperty] = new DynamicResourceExtension("ReplyIconBrush"),
             };
+        icon.VerticalAlignment = VerticalAlignment.Top;
         grid.Children.Add(icon);
 
         var caption = new StackPanel { Spacing = 3 };
         caption.Children.Add(Label(visual.Title, true, _style.H2));
-        caption.Children.Add(Label(visual.Subtitle, resource: "TextSecondaryBrush"));
+        if (visual.Subtitle.Length > 0) caption.Children.Add(Label(visual.Subtitle, resource: "TextSecondaryBrush"));
         Grid.SetColumn(caption, 1);
         grid.Children.Add(caption);
 

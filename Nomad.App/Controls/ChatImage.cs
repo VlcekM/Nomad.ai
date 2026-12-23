@@ -88,6 +88,26 @@ public sealed class ChatImage : Border
     private readonly bool _thumbnail;
 
     /// <summary>
+    /// Fit a rich illustration to the reply column without reserving empty space beside a portrait image.
+    /// </summary>
+    private readonly bool _illustration;
+
+    /// <summary>
+    /// Use the image itself as the frame for a rich response, with the caption available in the viewer.
+    /// </summary>
+    internal ChatImage(string source, string caption) : this()
+    {
+        _illustration = true;
+        MaxWidth = double.PositiveInfinity;
+        _image.MaxHeight = 720;
+        _room.MaxHeight = 720;
+        BorderThickness = default;
+        CornerRadius = new CornerRadius(14);
+        Caption = caption;
+        Source = source;
+    }
+
+    /// <summary>
     /// Compact rich response icons share the chat preview, copy and save actions without a full loading label.
     /// </summary>
     internal ChatImage(int size) : this()
@@ -200,6 +220,8 @@ public sealed class ChatImage : Border
     protected override Size MeasureOverride(Size availableSize)
     {
         var measured = base.MeasureOverride(availableSize);
+        if (_illustration) return measured;
+
         return new Size(Math.Min(560, availableSize.Width), measured.Height);
     }
 
