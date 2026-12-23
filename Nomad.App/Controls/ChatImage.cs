@@ -101,7 +101,6 @@ public sealed class ChatImage : Border
         MaxWidth = double.PositiveInfinity;
         _image.MaxHeight = 720;
         _room.MaxHeight = 720;
-        BorderThickness = default;
         CornerRadius = new CornerRadius(14);
         Caption = caption;
         Source = source;
@@ -116,7 +115,6 @@ public sealed class ChatImage : Border
         Height = size;
         HorizontalAlignment = HorizontalAlignment.Center;
         VerticalAlignment = VerticalAlignment.Center;
-        BorderThickness = default;
         CornerRadius = new CornerRadius(4);
         _status.Margin = default;
         _status.HorizontalAlignment = HorizontalAlignment.Center;
@@ -136,8 +134,6 @@ public sealed class ChatImage : Border
         HorizontalAlignment = HorizontalAlignment.Left;
         CornerRadius = new CornerRadius(8);
         ClipToBounds = true;
-        BorderThickness = new Thickness(1);
-        this.Bind(BorderBrushProperty, this.GetResourceObservable("BorderCardBrush"));
         _status.Classes.Add("muted");
         var panel = new Panel();
         panel.Children.Add(_room);

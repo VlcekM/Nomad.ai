@@ -33,11 +33,11 @@ internal sealed class ReplyVisualView : Border
             return;
         }
 
-        CornerRadius = new CornerRadius(14);
+        CornerRadius = new CornerRadius(16);
         BorderThickness = new Thickness(1);
-        Padding = new Thickness(14, 12);
-        this[!BorderBrushProperty] = new DynamicResourceExtension("BorderBrush");
-        if (visual.Kind == "card") this[!BackgroundProperty] = new DynamicResourceExtension("BgRaisedBrush");
+        Padding = new Thickness(16);
+        this[!BorderBrushProperty] = new DynamicResourceExtension("ReplyLineBrush");
+        this[!BackgroundProperty] = new DynamicResourceExtension("ReplySurfaceBrush");
 
         var body = new StackPanel { Spacing = 10 };
         body.Children.Add(Label(visual.Title, bold: true, size: _style.H2));
@@ -46,6 +46,7 @@ internal sealed class ReplyVisualView : Border
 
         if (visual.Kind == "exchange") body.Children.Add(Exchange(visual.Rows));
         else if (visual.Kind == "branches") AddBranches(body, visual.Rows);
+        else if (visual.Kind == "chart") body.Children.Add(Chart(visual.Rows));
         else AddRows(body, visual);
 
         if (visual.Source is { } link) body.Children.Add(SourceButton(link));
@@ -162,11 +163,10 @@ internal sealed class ReplyVisualView : Border
     }
 
     /// <summary>
-    /// Render each entry once. Zero-only charts have an empty track for every row.
+    /// Render a list, specification card or sequence of steps.
     /// </summary>
     private void AddRows(StackPanel body, ReplyVisual visual)
     {
-        var maximum = visual.Rows.Max(row => row.Number);
         for (var i = 0; i < visual.Rows.Count; i++)
         {
             var row = visual.Rows[i];
@@ -189,9 +189,40 @@ internal sealed class ReplyVisualView : Border
             Grid.SetColumn(value, 1);
             grid.Children.Add(value);
             body.Children.Add(grid);
-
-            if (visual.Kind == "chart") body.Children.Add(Bar(row, maximum));
         }
+    }
+
+    /// <summary>
+    /// Keep the scale aligned across rows, including rows with different numbers of digits.
+    /// </summary>
+    private Control Chart(List<ReplyRow> rows)
+    {
+        var maximum = rows.Max(row => row.Number);
+        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("1*,5*,Auto"), ColumnSpacing = 10, RowSpacing = 12 };
+        grid.ColumnDefinitions[0].MinWidth = _style.BodySize * 5;
+        grid.ColumnDefinitions[2].MaxWidth = _style.BodySize * 8;
+        for (var i = 0; i < rows.Count; i++)
+        {
+            grid.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
+            var row = rows[i];
+            var label = RowLabel(row, Label(row.Label, size: _style.BodySize - 1), false);
+            var bar = Bar(row, maximum);
+            var value = Label(row.Value, bold: true);
+            value.TextAlignment = TextAlignment.Right;
+            value.VerticalAlignment = VerticalAlignment.Center;
+            label.VerticalAlignment = VerticalAlignment.Center;
+
+            Grid.SetRow(label, i);
+            Grid.SetRow(bar, i);
+            Grid.SetRow(value, i);
+            Grid.SetColumn(bar, 1);
+            Grid.SetColumn(value, 2);
+            grid.Children.Add(label);
+            grid.Children.Add(bar);
+            grid.Children.Add(value);
+        }
+
+        return grid;
     }
 
     /// <summary>
@@ -219,16 +250,17 @@ internal sealed class ReplyVisualView : Border
         var share = maximum == 0 ? 0 : (double)(row.Number / maximum);
         var track = new Grid
         {
-            Height = 7,
+            Height = 18,
+            VerticalAlignment = VerticalAlignment.Center,
             ColumnDefinitions =
             {
                 new ColumnDefinition(share, GridUnitType.Star),
                 new ColumnDefinition(1 - share, GridUnitType.Star),
             },
         };
-        if (share > 0) track.Children.Add(new Border { Background = Tint(row), CornerRadius = new CornerRadius(4) });
+        if (share > 0) track.Children.Add(new Border { Background = Tint(row), CornerRadius = new CornerRadius(5) });
 
-        return new Border { Child = track, CornerRadius = new CornerRadius(4), [!BackgroundProperty] = new DynamicResourceExtension("BorderBrush") };
+        return track;
     }
 
     /// <summary>
@@ -314,7 +346,7 @@ internal sealed class ReplyVisualView : Border
     private static Border Line() => new()
     {
         Height = 1,
-        [!BackgroundProperty] = new DynamicResourceExtension("BorderSubtleBrush"),
+        [!BackgroundProperty] = new DynamicResourceExtension("ReplyLineBrush"),
     };
 
     /// <summary>
@@ -322,12 +354,12 @@ internal sealed class ReplyVisualView : Border
     /// </summary>
     private static SolidColorBrush Tint(ReplyRow row) => SolidColorBrush.Parse(row.Color?.ToLowerInvariant() switch
     {
-        "green" => "#39B67A",
-        "purple" => "#B075EB",
+        "green" => "#16A34A",
+        "purple" => "#A855F7",
         "orange" => "#ECA735",
         "red" => "#EB7169",
         "gray" => "#93969F",
-        _ => "#499FE8",
+        _ => "#3B82F6",
     });
 
     /// <summary>

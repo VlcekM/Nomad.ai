@@ -1014,7 +1014,6 @@
           <ItemsControl.ItemTemplate>
             <DataTemplate x:DataType="Bitmap">
               <Border Classes="tap" CornerRadius="8" ClipToBounds="True" MaxWidth="560" MaxHeight="400" Cursor="Hand"
-                      BorderBrush="{DynamicResource BorderCardBrush}" BorderThickness="1"
                       HorizontalAlignment="Left" Tapped="OnSentImageTapped">
                 <Border.ContextMenu>
                   <ContextMenu>
