@@ -38,7 +38,9 @@ internal sealed class ReplyVisualView : Border
         if (visual.Highlight.Length > 0) body.Children.Add(Label(visual.Highlight, true, _style.H1 + 3, "AccentBrush"));
         if (visual.Subtitle.Length > 0) body.Children.Add(Label(visual.Subtitle, resource: "TextSecondaryBrush"));
 
-        if (visual.Kind == "exchange") body.Children.Add(Exchange(visual.Rows));
+        if (visual.Image is { } sourceImage)
+            body.Children.Add(new Controls.ChatImage { Caption = visual.Title, Source = sourceImage });
+        else if (visual.Kind == "exchange") body.Children.Add(Exchange(visual.Rows));
         else if (visual.Kind == "branches") AddBranches(body, visual.Rows);
         else AddRows(body, visual);
 
@@ -60,12 +62,15 @@ internal sealed class ReplyVisualView : Border
             _ => "IconFile",
         };
         var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*"), ColumnSpacing = 15 };
-        grid.Children.Add(new Controls.Icon
-        {
-            Size = 30,
-            [!Controls.Icon.DataProperty] = new DynamicResourceExtension(key),
-            [!Controls.Icon.StrokeProperty] = new DynamicResourceExtension("AccentBrush"),
-        });
+        Control icon = visual.Image is { } path
+            ? Thumbnail(path, visual.Title, 36)
+            : new Controls.Icon
+            {
+                Size = 30,
+                [!Controls.Icon.DataProperty] = new DynamicResourceExtension(key),
+                [!Controls.Icon.StrokeProperty] = new DynamicResourceExtension("ReplyIconBrush"),
+            };
+        grid.Children.Add(icon);
 
         var caption = new StackPanel { Spacing = 3 };
         caption.Children.Add(Label(visual.Title, true, _style.H2));
@@ -75,6 +80,15 @@ internal sealed class ReplyVisualView : Border
 
         return grid;
     }
+
+    /// <summary>
+    /// Fixed-size thumbnails keep text aligned while the file is loading.
+    /// </summary>
+    private static Controls.ChatImage Thumbnail(string path, string caption, int size) => new(size)
+    {
+        Caption = caption,
+        Source = path,
+    };
 
     /// <summary>
     /// A common input feeds independent branches which converge on a single output.
@@ -147,14 +161,9 @@ internal sealed class ReplyVisualView : Border
 
             var grid = new Grid { ColumnDefinitions = new ColumnDefinitions(visual.Kind == "card" ? "2*,3*" : "3*,2*"), ColumnSpacing = 12 };
             var label = Label(row.Label, resource: visual.Kind == "card" ? "TextSecondaryBrush" : "TextPrimaryBrush");
-            if (visual.Kind == "list")
-            {
-                label.Margin = new Thickness(18, 0, 0, 0);
-                grid.Children.Add(Dot(row));
-            }
-
-            grid.Children.Add(label);
+            grid.Children.Add(RowLabel(row, label, visual.Kind == "list"));
             var value = Label(row.Value, bold: true);
+            value.VerticalAlignment = VerticalAlignment.Center;
             if (visual.Kind != "card") value.TextAlignment = TextAlignment.Right;
 
             Grid.SetColumn(value, 1);
@@ -163,6 +172,23 @@ internal sealed class ReplyVisualView : Border
 
             if (visual.Kind == "chart") body.Children.Add(Bar(row, maximum));
         }
+    }
+
+    /// <summary>
+    /// Keep a list's color marker alongside its optional item picture.
+    /// </summary>
+    private static Control RowLabel(ReplyRow row, Control label, bool marker)
+    {
+        if (!marker && row.Image is null) return label;
+
+        var line = new DockPanel { HorizontalSpacing = 9 };
+        if (row.Image is { } image) line.Children.Add(Thumbnail(image, row.Label, 28));
+        if (marker) line.Children.Add(Dot(row));
+
+        label.VerticalAlignment = VerticalAlignment.Center;
+        line.Children.Add(label);
+
+        return line;
     }
 
     /// <summary>
@@ -233,6 +259,8 @@ internal sealed class ReplyVisualView : Border
     private Border Node(ReplyRow row, bool details)
     {
         var panel = new StackPanel { Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
+        if (row.Image is { } image) panel.Children.Add(Thumbnail(image, row.Label, 40));
+
         panel.Children.Add(Centered(row.Label, true));
         if (details) panel.Children.Add(Centered(row.Value.Replace(" · ", "\n", StringComparison.Ordinal)));
 

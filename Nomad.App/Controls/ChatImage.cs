@@ -82,6 +82,33 @@ public sealed class ChatImage : Border
     /// </summary>
     private bool _bitmapShared;
 
+    /// <summary>
+    /// Use short status indicators in a fixed-size thumbnail.
+    /// </summary>
+    private readonly bool _thumbnail;
+
+    /// <summary>
+    /// Compact rich response icons share the chat preview, copy and save actions without a full loading label.
+    /// </summary>
+    internal ChatImage(int size) : this()
+    {
+        Width = size;
+        Height = size;
+        HorizontalAlignment = HorizontalAlignment.Center;
+        VerticalAlignment = VerticalAlignment.Center;
+        BorderThickness = default;
+        CornerRadius = new CornerRadius(4);
+        _status.Margin = default;
+        _status.HorizontalAlignment = HorizontalAlignment.Center;
+        _status.VerticalAlignment = VerticalAlignment.Center;
+        _image.VerticalAlignment = VerticalAlignment.Center;
+        _room.VerticalAlignment = VerticalAlignment.Center;
+        _thumbnail = true;
+    }
+
+    /// <summary>
+    /// Build a chat image with shared preview and context menu actions.
+    /// </summary>
     public ChatImage()
     {
         Classes.Add("tap"); // The transcript's text-selection helper leaves image clicks alone.
@@ -237,7 +264,7 @@ public sealed class ChatImage : Border
 
         var size = SizeBeforeLoading(source, directory);
         _room.Source = size is { } known ? new Blank(new Size(known.Width, known.Height)) : null;
-        _status.Text = "Loading image…";
+        _status.Text = _thumbnail ? "…" : "Loading image…";
         Fold.SetIsOpen(_status, true);
         Cursor = null;
         ToolTip.SetTip(this, null);
@@ -274,7 +301,7 @@ public sealed class ChatImage : Border
         var token = loading.Token;
         try
         {
-            var (bitmap, bytes, extension) = await Task.Run(() => ReadAsync(source, directory, token), token);
+            var (bitmap, bytes, extension) = await Task.Run(() => ReadAsync(source, directory, token, _thumbnail), token);
             if (token.IsCancellationRequested)
             {
                 bitmap.Dispose();
@@ -291,7 +318,8 @@ public sealed class ChatImage : Border
             if (!token.IsCancellationRequested)
             {
                 _room.Source = null; // no image is coming: the row is just the line saying so
-                _status.Text = string.IsNullOrWhiteSpace(Caption) ? "Image unavailable" : $"Image unavailable: {Caption}";
+                _status.Text = _thumbnail ? "?" : "Image unavailable";
+                if (!_thumbnail && !string.IsNullOrWhiteSpace(Caption)) _status.Text += $": {Caption}";
                 ToolTip.SetTip(this, ex.Message);
             }
         }
@@ -363,7 +391,11 @@ public sealed class ChatImage : Border
         }
     }
 
-    private static async Task<(Bitmap Bitmap, byte[] Bytes, string? Extension)> ReadAsync(string source, string? directory, CancellationToken token)
+    /// <summary>
+    /// Retain the original bytes for saving and a display bitmap for the chat and its viewer.
+    /// </summary>
+    private static async Task<(Bitmap Bitmap, byte[] Bytes, string? Extension)> ReadAsync(
+        string source, string? directory, CancellationToken token, bool thumbnail)
     {
         byte[] bytes;
         string? extension;
@@ -402,8 +434,26 @@ public sealed class ChatImage : Border
 
         token.ThrowIfCancellationRequested();
         using var data = new MemoryStream(bytes);
-        return (Avalonia.Media.Imaging.Bitmap.DecodeToWidth(data, 1600, BitmapInterpolationMode.HighQuality), bytes,
+        var width = thumbnail ? ThumbnailDecodeWidth(bytes) : 1600;
+        return (Avalonia.Media.Imaging.Bitmap.DecodeToWidth(data, width, BitmapInterpolationMode.HighQuality), bytes,
             string.IsNullOrEmpty(extension) ? null : extension);
+    }
+
+    /// <summary>
+    /// A list can contain many small PNGs. Keep their native pixels up to preview size instead of upscaling each to 1600 px.
+    /// </summary>
+    private static int ThumbnailDecodeWidth(byte[] bytes)
+    {
+        using var stream = new MemoryStream(bytes, writable: false);
+        using var codec = SkiaSharp.SKCodec.Create(stream);
+        if (codec is null || codec.EncodedFormat != SkiaSharp.SKEncodedImageFormat.Png)
+            throw new InvalidDataException("Expected a PNG image.");
+
+        var size = codec.Info;
+        if (size.Width <= 0 || size.Height <= 0) throw new InvalidDataException("Invalid PNG size.");
+
+        var scale = Math.Min(1, 1024d / Math.Max(size.Width, size.Height));
+        return Math.Max(1, (int)(size.Width * scale));
     }
 
     /// <summary>A file extension for an image media subtype ("png", "jpeg", "svg+xml").</summary>

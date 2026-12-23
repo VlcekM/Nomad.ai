@@ -180,6 +180,7 @@
       <SolidColorBrush x:Key="SkeletonBrush" Color="#18FFFFFF" />
       <SolidColorBrush x:Key="SliderTickBrush" Color="#55FFFFFF" />
       <SolidColorBrush x:Key="SwitchOffBrush" Color="#38383A" />
+      <SolidColorBrush x:Key="ReplyIconBrush" Color="White" />
       <SolidColorBrush x:Key="SwitchOnBrush" Color="White" />
       <SolidColorBrush x:Key="SwitchOnKnobBrush" Color="Black" />
       <SolidColorBrush x:Key="ScrollThumbBrush" Color="#1FFFFFFF" />
@@ -373,6 +374,7 @@
       <SolidColorBrush x:Key="SkeletonBrush" Color="#14000000" />
       <SolidColorBrush x:Key="SliderTickBrush" Color="#59000000" />
       <SolidColorBrush x:Key="SwitchOffBrush" Color="#C9C7BE" />
+      <SolidColorBrush x:Key="ReplyIconBrush" Color="Black" />
       <SolidColorBrush x:Key="SwitchOnBrush" Color="Black" />
       <SolidColorBrush x:Key="SwitchOnKnobBrush" Color="White" />
       <SolidColorBrush x:Key="ScrollThumbBrush" Color="#26000000" />
