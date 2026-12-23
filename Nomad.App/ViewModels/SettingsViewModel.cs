@@ -528,6 +528,13 @@ public sealed partial class SettingsViewModel : ObservableObject
             else
             {
                 foreach (var m in Catalog.Models) DefaultModelChoices.Add(m);
+
+                // The model menu can make any version the default, also one the list leaves out.
+                if (DefaultModelChoices.All(m => m.Id != s.DefaultModel))
+                {
+                    DefaultModelChoices.Add(new(s.DefaultModel, Catalog.ModelName(s.DefaultModel), 0));
+                }
+
                 DefaultModel = DefaultModelChoices.FirstOrDefault(m => m.Id == s.DefaultModel) ?? DefaultModelChoices.FirstOrDefault();
             }
         }
@@ -558,25 +565,10 @@ public sealed partial class SettingsViewModel : ObservableObject
             return;
         }
 
+        if (!_loaded) return;
+
         var backend = DefaultBackend?.Id ?? Nomad.Core.Agents.AgentBackends.ClaudeCode;
-        Apply(s =>
-        {
-            switch (backend)
-            {
-                case Nomad.Core.Agents.AgentBackends.Antigravity:
-                    s.AntigravityModel = value.Id;
-                    break;
-                case Nomad.Core.Agents.AgentBackends.Codex:
-                    s.CodexModel = string.IsNullOrEmpty(value.Id) ? null : value.Id;
-                    break;
-                case Nomad.Core.Agents.AgentBackends.OpenCode:
-                    s.OpenCodeModel = string.IsNullOrEmpty(value.Id) ? null : value.Id;
-                    break;
-                default:
-                    s.DefaultModel = value.Id;
-                    break;
-            }
-        }, appearance: false);
+        _main.SetDefaultModel(backend, string.IsNullOrEmpty(value.Id) ? null : value.Id);
     }
 
     partial void OnDefaultModeChanged(ModeOption value)

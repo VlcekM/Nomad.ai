@@ -18,7 +18,7 @@ namespace Nomad.App.Infrastructure;
 ///                               --dev-session), write them to this JSON file and exit
 /// --dev-overlays [fps,render,layout,dirty]  Avalonia's renderer overlays in the window's corner: the FPS counter and the render / layout
 ///                               frame-time graphs (the default three), dirty rects
-/// --dev-menu model|mode|folder|branch|plus|workflows|prompts|usage|remote|update|list|alivelist|row|forkrow|group|composer   open a menu (the update prompt, the composer's edit menu, the Idle or Alive list options, the first Idle row's, forked row's or folder heading's context menu) before the screenshot
+/// --dev-menu model|mode|default-model|default-agent|folder|branch|plus|workflows|prompts|usage|remote|update|list|alivelist|row|forkrow|group|composer   open a menu (the update prompt, the composer's edit menu, the Idle or Alive list options, the first Idle row's, forked row's or folder heading's context menu) before the screenshot
 /// --dev-settings-open [appearance|agents|remotecontrol|hub|updates]  open the settings dialog (or that page) before the screenshot
 /// --dev-no-banner              hide the title bar stripes and DEBUG label
 /// --dev-settings &lt;path&gt;        settings file to use instead of %APPDATA%\Nomad\settings.json

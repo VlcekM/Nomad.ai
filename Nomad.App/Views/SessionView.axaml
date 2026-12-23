@@ -2851,6 +2851,41 @@
                     </Flyout>
                   </FlyoutBase.AttachedFlyout>
                 </Button>
+                <!-- Default model for this agent's new sessions, with the list in a menu of its own beside this one. -->
+                <Button Name="DefaultModelRow" Theme="{StaticResource MenuItemButton}" Click="OnDefaultModelRowClick">
+                  <Grid ColumnDefinitions="Auto,*,Auto">
+                    <TextBlock Text="Default model" />
+                    <TextBlock Grid.Column="1"
+                               Text="{Binding DefaultModelName}"
+                               Classes="muted"
+                               TextTrimming="CharacterEllipsis"
+                               HorizontalAlignment="Right"
+                               Margin="12,0,4,0" />
+                    <c:Icon Grid.Column="2" Size="12" Data="{StaticResource IconChevronRight}" />
+                  </Grid>
+                  <FlyoutBase.AttachedFlyout>
+                    <Flyout Placement="LeftEdgeAlignedBottom" FlyoutPresenterClasses="menu">
+                      <StackPanel Width="{Binding ModelMenuWidth}">
+                        <TextBlock Text="Default model · new sessions" Classes="menuheader" />
+                        <ScrollViewer MaxHeight="360" HorizontalScrollBarVisibility="Disabled">
+                          <ItemsControl ItemsSource="{Binding DefaultModelOptions}">
+                            <ItemsControl.ItemTemplate>
+                              <DataTemplate x:DataType="vm:MenuOption">
+                                <Button Theme="{StaticResource MenuItemButton}" Click="OnDefaultModelOptionClick">
+                                  <Grid ColumnDefinitions="*,Auto">
+                                    <TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis" />
+                                    <c:Icon Grid.Column="1" Size="13" Data="{StaticResource IconCheck}" Stroke="{DynamicResource CheckBrush}"
+                                            IsVisible="{Binding IsSelected}" Margin="8,0,0,0" />
+                                  </Grid>
+                                </Button>
+                              </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                          </ItemsControl>
+                        </ScrollViewer>
+                      </StackPanel>
+                    </Flyout>
+                  </FlyoutBase.AttachedFlyout>
+                </Button>
                 <!-- Default agent for new sessions, with the list in a menu of its own beside this one. -->
                 <Button Name="DefaultAgentRow" Theme="{StaticResource MenuItemButton}" Click="OnDefaultAgentRowClick">
                   <Grid ColumnDefinitions="Auto,*,Auto">

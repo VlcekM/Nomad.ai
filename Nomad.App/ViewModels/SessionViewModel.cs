@@ -145,6 +145,7 @@ public sealed partial class SessionViewModel : ObservableObject
         RefreshEffortStops();
         OnPropertyChanged(nameof(HasNoModels));
         OnPropertyChanged(nameof(NoModelsText));
+        OnPropertyChanged(nameof(DefaultModelName));
     }
 
     /// <summary>
@@ -953,6 +954,53 @@ public sealed partial class SessionViewModel : ObservableObject
     {
         var current = DefaultBackend;
         foreach (var option in DefaultBackendOptions) option.IsSelected = option.Id == current;
+    }
+
+    /// <summary>
+    /// The default-model menu in the model picker: this agent's models, the one new sessions start with checked.
+    /// </summary>
+    public ObservableCollection<MenuOption> DefaultModelOptions { get; } = [];
+
+    /// <summary>
+    /// Display name of the model new sessions of this agent start with.
+    /// </summary>
+    public string DefaultModelName => DefaultModelFor(Backend) is { Length: > 0 } id ? Catalog.ModelName(id) : "";
+
+    /// <summary>
+    /// A session without a prompt yet, still on the default model.
+    /// </summary>
+    internal bool IsOnDefaultModel => IsNew && Model == DefaultModelFor(Backend);
+
+    /// <summary>
+    /// Takes the changed default model, with the effort last chosen for it.
+    /// </summary>
+    internal void FollowDefaultModel()
+    {
+        Model = DefaultModelFor(Backend);
+        Effort = _main.EffortFor(Model, Backend);
+        RebuildOptions();
+    }
+
+    /// <summary>
+    /// Fills <see cref="DefaultModelOptions"/> in the model menu's order.
+    /// </summary>
+    public void RebuildDefaultModelOptions()
+    {
+        var current = DefaultModelFor(Backend);
+        DefaultModelOptions.Clear();
+        foreach (var option in ModelOptions.Concat(OtherModelOptions))
+            DefaultModelOptions.Add(new MenuOption(option.Id, option.Label) { IsSelected = option.Id == current });
+    }
+
+    /// <summary>
+    /// Picks the default model for new sessions from the model picker, also switching this draft if still unstarted.
+    /// </summary>
+    [RelayCommand]
+    private async Task SelectDefaultModelAsync(string id)
+    {
+        _main.SetDefaultModel(Backend, id);
+        OnPropertyChanged(nameof(DefaultModelName));
+        if (IsNew) await SelectModelAsync(id);
     }
 
     /// <summary>Narrows OpenCode's model list (connected providers may offer hundreds).</summary>
@@ -3502,23 +3550,10 @@ public sealed partial class SessionViewModel : ObservableObject
             _restartRequired = true;
         }
 
-        if (IsOpenCode)
-        {
-            // The next OpenCode session starts on it too.
-            ModelFilter = "";
-            _main.Settings.OpenCodeModel = id;
-            _main.SaveSettings();
-        }
-        else if (IsCodex)
-        {
-            _main.Settings.CodexModel = id;
-            _main.SaveSettings();
-        }
-        else if (IsAntigravity)
-        {
-            _main.Settings.AntigravityModel = id;
-            _main.SaveSettings();
-        }
+        if (IsOpenCode) ModelFilter = "";
+
+        // The next session of these agents starts on it too; Claude Code's default is picked on its own.
+        if (!IsClaudeCode) _main.SetDefaultModel(Backend, id);
 
         // Each model comes back at the effort last chosen with it.
         await ApplyEffortAsync(_main.EffortFor(id, Backend));

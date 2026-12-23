@@ -1238,6 +1238,35 @@ public sealed partial class MainViewModel : ObservableObject
         }
     }
 
+    /// <summary>
+    /// Sets the model new sessions of <paramref name="backend"/> start with (null: the agent's own); new sessions still on the old default follow.
+    /// </summary>
+    public void SetDefaultModel(string backend, string? model)
+    {
+        var following = LiveSessions.Append(_draft).Append(Current).OfType<SessionViewModel>().Distinct()
+            .Where(s => s.Backend == backend && s.IsOnDefaultModel)
+            .ToList();
+
+        switch (backend)
+        {
+            case AgentBackends.OpenCode:
+                Settings.OpenCodeModel = model;
+                break;
+            case AgentBackends.Codex:
+                Settings.CodexModel = model;
+                break;
+            case AgentBackends.Antigravity:
+                Settings.AntigravityModel = model;
+                break;
+            default:
+                Settings.DefaultModel = model ?? Settings.DefaultModel;
+                break;
+        }
+
+        SaveSettings();
+        foreach (var session in following) session.FollowDefaultModel();
+    }
+
     /// <summary>The new-session page, shown or kept aside: its text is saved for the next start.</summary>
     private SessionViewModel? DraftSession => Current.IsNew && Current.Items.Count == 0 ? Current : _draft;
 

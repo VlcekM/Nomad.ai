@@ -78,17 +78,14 @@ public partial class SessionView : UserControl
         TrackOpen(BackendChip, BackendChip.Flyout);
         TrackOpen(ModeRow, FlyoutBase.GetAttachedFlyout(ModeRow));
         TrackOpen(DefaultAgentRow, FlyoutBase.GetAttachedFlyout(DefaultAgentRow));
+        TrackOpen(DefaultModelRow, FlyoutBase.GetAttachedFlyout(DefaultModelRow));
         TrackOpen(FolderChip, FlyoutBase.GetAttachedFlyout(FolderChip));
         TrackOpen(AdditionalFoldersChip, AdditionalFoldersChip.Flyout);
         AdditionalFolderList.ContainerPrepared += (_, e) => Controls.Entrance.Play(e.Container);
         TrackOpen(UsageChip, UsageChip.Flyout);
         if (ModelChip.Flyout is { } models)
         {
-            models.Closed += (_, _) =>
-            {
-                FlyoutBase.GetAttachedFlyout(ModeRow)?.Hide();
-                FlyoutBase.GetAttachedFlyout(DefaultAgentRow)?.Hide();
-            };
+            models.Closed += (_, _) => HideModelSubmenus();
 
             // Models starred or unstarred since it was last open move to (or from) the top now, not under the pointer.
             ((PopupFlyoutBase)models).Opening += (_, _) =>
@@ -990,6 +987,10 @@ public partial class SessionView : UserControl
                 ShowModelMenu();
                 Dispatcher.UIThread.Post(() => FlyoutBase.ShowAttachedFlyout(DefaultAgentRow), DispatcherPriority.Loaded);
                 break;
+            case "default-model":
+                ShowModelMenu();
+                Dispatcher.UIThread.Post(() => OnDefaultModelRowClick(DefaultModelRow, new RoutedEventArgs()), DispatcherPriority.Loaded);
+                break;
             case "folder":
                 FlyoutBase.ShowAttachedFlyout(FolderChip);
                 break;
@@ -1026,8 +1027,7 @@ public partial class SessionView : UserControl
     {
         BackendChip.Flyout?.Hide();
         ModelChip.Flyout?.Hide();
-        FlyoutBase.GetAttachedFlyout(ModeRow)?.Hide();
-        FlyoutBase.GetAttachedFlyout(DefaultAgentRow)?.Hide();
+        HideModelSubmenus();
         FlyoutBase.GetAttachedFlyout(WorkflowRow)?.Hide();
         FlyoutBase.GetAttachedFlyout(PromptsRow)?.Hide();
         PlusButton.Flyout?.Hide();
@@ -1268,7 +1268,7 @@ public partial class SessionView : UserControl
     /// </summary>
     private void OnModeRowClick(object? sender, RoutedEventArgs e)
     {
-        FlyoutBase.GetAttachedFlyout(DefaultAgentRow)?.Hide();
+        HideModelSubmenus();
         FlyoutBase.ShowAttachedFlyout(ModeRow);
     }
 
@@ -1277,8 +1277,41 @@ public partial class SessionView : UserControl
     /// </summary>
     private void OnDefaultAgentRowClick(object? sender, RoutedEventArgs e)
     {
-        FlyoutBase.GetAttachedFlyout(ModeRow)?.Hide();
+        HideModelSubmenus();
         FlyoutBase.ShowAttachedFlyout(DefaultAgentRow);
+    }
+
+    /// <summary>
+    /// The model menu's Default model row: this agent's models open in a menu of their own beside it.
+    /// </summary>
+    private void OnDefaultModelRowClick(object? sender, RoutedEventArgs e)
+    {
+        HideModelSubmenus();
+        Vm?.RebuildDefaultModelOptions();
+        FlyoutBase.ShowAttachedFlyout(DefaultModelRow);
+    }
+
+    /// <summary>
+    /// Sets the default model for new sessions from the model menu's Default model submenu.
+    /// </summary>
+    private void OnDefaultModelOptionClick(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Control { DataContext: MenuOption option })
+        {
+            Vm?.SelectDefaultModelCommand.Execute(option.Id);
+        }
+
+        HideMenus();
+    }
+
+    /// <summary>
+    /// Closes the menus opened beside the model menu.
+    /// </summary>
+    private void HideModelSubmenus()
+    {
+        FlyoutBase.GetAttachedFlyout(ModeRow)?.Hide();
+        FlyoutBase.GetAttachedFlyout(DefaultModelRow)?.Hide();
+        FlyoutBase.GetAttachedFlyout(DefaultAgentRow)?.Hide();
     }
 
     /// <summary>
