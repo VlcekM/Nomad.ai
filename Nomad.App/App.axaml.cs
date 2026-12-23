@@ -75,7 +75,7 @@ public partial class App : Application
             }
 
             var window = new MainWindow(vm);
-            ApplyTextRendering(window, settings.ChatStyle);
+            TextOptions.SetTextRenderingMode(window, TextRenderingMode.SubpixelAntialias);
             desktop.MainWindow = window;
             desktop.ShutdownMode = ShutdownMode.OnMainWindowClose;
             desktop.Exit += (_, _) =>
@@ -135,7 +135,7 @@ public partial class App : Application
             return;
         }
 
-        var style = MarkdownStyle.From(settings.TextSize, settings.InterfaceFont, settings.CodeFont, settings.ChatStyle);
+        var style = MarkdownStyle.From(settings.TextSize, settings.InterfaceFont, settings.CodeFont);
         ApplyTypography(settings, style, Set);
         var themeChanged = ApplyWorkspace(app, settings, Set);
 
@@ -187,32 +187,19 @@ public partial class App : Application
     }
 
     /// <summary>
-    /// TextOptions takes a concrete mode, so apply it at startup and when switching workspace styles.
-    /// </summary>
-    private static void ApplyTextRendering(Window window, bool chatStyle)
-    {
-        TextOptions.SetTextRenderingMode(window, chatStyle ? TextRenderingMode.SubpixelAntialias : TextRenderingMode.Unspecified);
-    }
-
-    /// <summary>
     /// Update the workspace geometry and palette, reporting whether rendered markdown needs new brushes.
     /// </summary>
     private static bool ApplyWorkspace(Application app, NomadSettings settings, Action<string, object> set)
     {
         // Theme: the palette's resources follow at once; rendered markdown (brushes picked in code) is rebuilt.
-        set("ChatStyle", settings.ChatStyle);
         set("ColorfulHarnessIcons", settings.ColorfulHarnessIcons);
-        if (app.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime { MainWindow: { } window })
-            ApplyTextRendering(window, settings.ChatStyle);
+        set("HeaderHeight", 34d);
+        set("WorkspaceCorner", new CornerRadius(14, 0, 0, 0));
+        set("WorkspaceInnerCorner", new CornerRadius(13, 0, 0, 0));
+        set("WorkspaceEdge", new Thickness(1, 1, 0, 0));
+        set("SidebarEdge", default(Thickness));
 
-        set("ClassicStyle", !settings.ChatStyle);
-        set("HeaderHeight", settings.ChatStyle ? 34d : 40d);
-        set("WorkspaceCorner", new CornerRadius(settings.ChatStyle ? 14 : 0, 0, 0, 0));
-        set("WorkspaceInnerCorner", new CornerRadius(settings.ChatStyle ? 13 : 0, 0, 0, 0));
-        set("WorkspaceEdge", settings.ChatStyle ? new Thickness(1, 1, 0, 0) : default);
-        set("SidebarEdge", settings.ChatStyle ? default : new Thickness(0, 0, 1, 0));
-
-        var theme = (settings.ChatStyle ? "Dark" : settings.Theme) switch
+        var theme = (settings.ChatPalette ? "Dark" : settings.Theme) switch
         {
             "Light" => Avalonia.Styling.ThemeVariant.Light,
             "System" => Avalonia.Styling.ThemeVariant.Default,
@@ -224,7 +211,7 @@ public partial class App : Application
             app.RequestedThemeVariant = theme;
         }
 
-        themeChanged |= settings.ChatStyle
+        themeChanged |= settings.ChatPalette
             ? Infrastructure.Themes.UseChat(settings.ChatAccent, settings.ChatDarker, settings.ChatActivityMark)
             : Infrastructure.Themes.Use(settings.ColorTheme);
 

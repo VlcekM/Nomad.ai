@@ -411,7 +411,7 @@ public static class MarkdownRenderer
         {
             FontFamily = style.CodeFont,
             FontSize = style.CodeSize,
-            FontWeight = style.ChatStyle ? FontWeight.Normal : FontWeight.SemiLight,
+            FontWeight = FontWeight.Normal,
             Foreground = InlineCode,
         };
         target.Add(run);

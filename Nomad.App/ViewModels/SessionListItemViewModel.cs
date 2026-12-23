@@ -19,7 +19,7 @@ public sealed partial class SessionListItemViewModel : ObservableObject
 
     /// <summary>The agent the session runs on (Nomad.Core.Agents.AgentBackends).</summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsOpenCode), nameof(IsCodex), nameof(IsClaudeCode), nameof(ShowLogo), nameof(ShowLogoTop), nameof(ShowLogoBottom))]
+    [NotifyPropertyChangedFor(nameof(IsOpenCode), nameof(IsCodex), nameof(IsClaudeCode), nameof(ShowLogo))]
     public partial string Backend { get; set; } = Nomad.Core.Agents.AgentBackends.ClaudeCode;
 
     public bool IsOpenCode => Backend == Nomad.Core.Agents.AgentBackends.OpenCode;
@@ -30,22 +30,16 @@ public sealed partial class SessionListItemViewModel : ObservableObject
 
     public string BackendName => Nomad.Core.Agents.AgentBackends.Name(Backend);
 
-    /// <summary>The main agent (a setting): its rows show no logo. Null: every row shows one.</summary>
+    /// <summary>The default agent is identified by the absence of a logo.</summary>
     public static string? MainBackend { get; set; }
 
-    /// <summary>The row shows its agent's logo: on the title line, or beside the project on the second line.</summary>
+    /// <summary>Show other agents beside the session title.</summary>
     public bool ShowLogo => Backend != MainBackend;
-
-    public bool ShowLogoTop => ShowLogo && !ShowProject;
-
-    public bool ShowLogoBottom => ShowLogo && ShowProject;
 
     /// <summary>The main agent changed: the logo shows or hides.</summary>
     public void RefreshLogo()
     {
         OnPropertyChanged(nameof(ShowLogo));
-        OnPropertyChanged(nameof(ShowLogoTop));
-        OnPropertyChanged(nameof(ShowLogoBottom));
     }
 
     /// <summary>There is something to open: a transcript, or a session in OpenCode's or Codex's store.</summary>
@@ -105,7 +99,6 @@ public sealed partial class SessionListItemViewModel : ObservableObject
 
     /// <summary>The row shows <see cref="ProjectName"/> on a second line (the Alive list's "Show project").</summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(ShowLogoTop), nameof(ShowLogoBottom))]
     public partial bool ShowProject { get; set; }
 
     /// <summary>Its folder's project ("No folder" for a scratch one): set while <see cref="ShowProject"/> is on.</summary>

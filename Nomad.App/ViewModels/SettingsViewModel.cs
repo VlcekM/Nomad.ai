@@ -57,7 +57,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         InterfaceTextSize = s.InterfaceTextSize;
         TranscriptWidth = s.TranscriptWidth;
         Theme = s.Theme;
-        ChatStyle = s.ChatStyle;
+        ChatPalette = s.ChatPalette;
         RichResponses = s.RichResponses;
         ChatDarker = s.ChatDarker;
         ColorfulHarnessIcons = s.ColorfulHarnessIcons;
@@ -115,7 +115,6 @@ public sealed partial class SettingsViewModel : ObservableObject
                 },
                 () => _main.OnAgentAuthChanged(Nomad.Core.Agents.AgentBackends.OpenCode)),
         ];
-        MainBackend = MainBackends.FirstOrDefault(b => b.Id == (s.MainBackend ?? "")) ?? MainBackends[0];
         AutoUpdate = s.AutoUpdate;
         AutoArchive = s.AutoArchive;
         SleepIdle = s.SleepIdleSessions;
@@ -268,19 +267,19 @@ public sealed partial class SettingsViewModel : ObservableObject
     partial void OnRichResponsesChanged(bool value) => Apply(s => s.RichResponses = value, appearance: false);
 
     /// <summary>
-    /// Whether the dark Chat layout replaces the Classic theme.
+    /// Whether to use the default dark palette with adjustable accents.
     /// </summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(ClassicStyle))]
-    public partial bool ChatStyle { get; set; }
+    [NotifyPropertyChangedFor(nameof(CustomPalette))]
+    public partial bool ChatPalette { get; set; }
 
     /// <summary>
-    /// The Classic side of the style selector.
+    /// Use theme presets and the light, dark or system appearance.
     /// </summary>
-    public bool ClassicStyle
+    public bool CustomPalette
     {
-        get => !ChatStyle;
-        set => SetIf(value, () => ChatStyle = false);
+        get => !ChatPalette;
+        set => SetIf(value, () => ChatPalette = false);
     }
 
     /// <summary>
@@ -295,14 +294,13 @@ public sealed partial class SettingsViewModel : ObservableObject
     private void UseWhiteAccent() => ChatAccent.Color = Colors.White;
 
     /// <summary>
-    /// Switch the layout and palette together.
+    /// Switch palettes without changing the layout.
     /// </summary>
-    partial void OnChatStyleChanged(bool value)
+    partial void OnChatPaletteChanged(bool value)
     {
-        Apply(s => s.ChatStyle = value, appearance: true);
+        Apply(s => s.ChatPalette = value, appearance: true);
         if (!_loaded) return;
 
-        _main.ApplyMainBackend();
         RefreshThemeColors();
     }
 
@@ -313,7 +311,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     public partial bool ChatDarker { get; set; }
 
     /// <summary>
-    /// Apply the chosen shade without changing Classic or the Chat accent.
+    /// Apply the chosen shade without changing other themes or the accent.
     /// </summary>
     partial void OnChatDarkerChanged(bool value) => Apply(s => s.ChatDarker = value, appearance: true);
 
@@ -341,7 +339,7 @@ public sealed partial class SettingsViewModel : ObservableObject
     private void ToggleHarnessColors() => ColorfulHarnessIcons = !ColorfulHarnessIcons;
 
     /// <summary>
-    /// Save the accent separately so Classic presets remain intact.
+    /// Save the accent separately so theme presets remain intact.
     /// </summary>
     private void ChangeChatAccent(ThemeColorRow row)
     {
@@ -460,20 +458,6 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     [ObservableProperty]
     public partial EffortOption DefaultEffort { get; set; }
-
-    /// <summary>"None" (every row shows its agent's logo), then each agent.</summary>
-    public IReadOnlyList<Nomad.Core.Agents.AgentBackendInfo> MainBackends { get; } =
-        [new("", "None", ""), .. Nomad.Core.Agents.AgentBackends.All];
-
-    [ObservableProperty]
-    public partial Nomad.Core.Agents.AgentBackendInfo MainBackend { get; set; }
-
-    partial void OnMainBackendChanged(Nomad.Core.Agents.AgentBackendInfo value)
-    {
-        var id = string.IsNullOrEmpty(value?.Id) ? null : value.Id;
-        Apply(s => s.MainBackend = id, appearance: false);
-        _main.ApplyMainBackend();
-    }
 
     partial void OnDefaultModeChanged(ModeOption value)
     {
@@ -1516,7 +1500,7 @@ public sealed partial class SettingsViewModel : ObservableObject
             Avalonia.Threading.Dispatcher.UIThread.Post(() =>
             {
                 _restyleQueued = false;
-                if (!ChatStyle && _theme is not null && SelectedColorTheme is { IsBuiltIn: false } choice)
+                if (!ChatPalette && _theme is not null && SelectedColorTheme is { IsBuiltIn: false } choice)
                 {
                     Themes.Apply(choice.Id, _theme);
                     App.RestyleMarkdown();

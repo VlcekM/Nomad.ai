@@ -118,9 +118,7 @@ public sealed class MarkdownTextBlock : SelectableTextBlock
                 var inBubble = this.GetVisualAncestors().OfType<Border>().Any(b => b.Classes.Contains("bubble"));
                 _background = inBubble
                     ? Brush("BgInputBrush", "#161617")
-                    : MarkdownStyle.Current.ChatStyle
-                        ? outline
-                        : Brush("BgRaisedBrush", "#1F1F1F");
+                    : outline;
                 _border = new Pen(outline, 1);
                 _pillHeight = Math.Round(codeSize + 6);
                 _resolvedTheme = theme;

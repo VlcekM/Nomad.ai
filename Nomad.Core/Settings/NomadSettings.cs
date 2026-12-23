@@ -20,9 +20,9 @@ public sealed partial class NomadSettings
     public string InterfaceTextSize { get; set; } = "Medium";
 
     /// <summary>
-    /// Use the dark Chat layout while preserving the Classic theme preferences.
+    /// Use the built-in dark palette instead of a separately configured color theme.
     /// </summary>
-    public bool ChatStyle { get; set; }
+    public bool ChatPalette { get; set; } = true;
 
     /// <summary>
     /// Ask desktop agents to include native visuals in explanations where helpful.
@@ -30,7 +30,7 @@ public sealed partial class NomadSettings
     public bool RichResponses { get; set; } = true;
 
     /// <summary>
-    /// Use the Classic dark surfaces inside the Chat layout.
+    /// Use deeper backgrounds with the built-in dark palette.
     /// </summary>
     public bool ChatDarker { get; set; }
 
@@ -40,10 +40,10 @@ public sealed partial class NomadSettings
     public bool ColorfulHarnessIcons { get; set; }
 
     /// <summary>
-    /// Chat omits the default agent's logo. Classic uses the separately chosen main agent.
+    /// Omit the default agent's logo from the sidebar.
     /// </summary>
     [JsonIgnore]
-    public string? HiddenSidebarAgent => ChatStyle ? Agents.AgentBackends.Normalize(DefaultBackend) : MainBackend;
+    public string? HiddenSidebarAgent => Agents.AgentBackends.Normalize(DefaultBackend);
 
     /// <summary>
     /// The Chat accent in hexadecimal. Null restores the default accent.
@@ -93,7 +93,7 @@ public sealed partial class NomadSettings
     public List<string>? NewSessionUsageCards { get; set; }
 
     /// <summary>
-    /// Keep only the current model on the status row. Classic also moves the effort slider into the menu.
+    /// Keep only the current model on the status row.
     /// </summary>
     public bool CompactModelPicker { get; set; }
 
@@ -159,9 +159,6 @@ public sealed partial class NomadSettings
     // Agents
     /// <summary>The agent a new session runs on: claude-code | codex | opencode (Agents.AgentBackends).</summary>
     public string DefaultBackend { get; set; } = Agents.AgentBackends.ClaudeCode;
-
-    /// <summary>The agent mostly used: its sessions show no logo in the sidebar, only the others' do. Null: every row shows its logo.</summary>
-    public string? MainBackend { get; set; }
 
     // OpenCode
     public string OpenCodePath { get; set; } = "opencode";
@@ -688,7 +685,20 @@ public static class SettingsStore
 
             var json = File.ReadAllText(path);
             settings = JsonSerializer.Deserialize(json, SettingsJsonContext.Default.NomadSettings);
-            return settings is not null;
+            if (settings is null) return false;
+
+            // Keep a light, system or customized palette active when upgrading from the old layout selector.
+            if (settings.Theme != "Dark" || settings.ColorTheme != "nomad")
+            {
+                using var document = JsonDocument.Parse(json);
+                var root = document.RootElement;
+                if (!root.TryGetProperty("chatPalette", out _))
+                {
+                    settings.ChatPalette = root.TryGetProperty("chatStyle", out var old) && old.ValueKind == JsonValueKind.True;
+                }
+            }
+
+            return true;
         }
         catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException)
         {

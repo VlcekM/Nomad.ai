@@ -603,13 +603,13 @@
               <TextBlock Text="Theme" Classes="pagetitle" />
               <Grid Classes="row" ColumnDefinitions="*,Auto">
                 <StackPanel VerticalAlignment="Center" Margin="0,12,16,12">
-                  <TextBlock Text="Interface style" Classes="rowlabel" />
-                  <TextBlock Text="Chat uses a compact header and a rounded prompt bar with model controls below it." Classes="rowhint" />
+                  <TextBlock Text="Color palette" Classes="rowlabel" />
+                  <TextBlock Text="Choose Custom for light mode, system colors or saved themes." Classes="rowhint" />
                 </StackPanel>
                 <Border Grid.Column="1" Classes="segments">
                   <StackPanel Orientation="Horizontal">
-                    <RadioButton Theme="{StaticResource SegmentButton}" GroupName="Layout" IsChecked="{Binding ClassicStyle}" Content="Classic" />
-                    <RadioButton Theme="{StaticResource SegmentButton}" GroupName="Layout" IsChecked="{Binding ChatStyle}" Content="Chat" />
+                    <RadioButton Theme="{StaticResource SegmentButton}" GroupName="Palette" IsChecked="{Binding ChatPalette}" Content="Default" />
+                    <RadioButton Theme="{StaticResource SegmentButton}" GroupName="Palette" IsChecked="{Binding CustomPalette}" Content="Custom" />
                   </StackPanel>
                 </Border>
               </Grid>
@@ -627,10 +627,10 @@
                 </Button>
               </Grid>
               <Border Classes="rowline" />
-              <Grid Classes="row" ColumnDefinitions="*,Auto" c:Fold.IsOpen="{Binding ChatStyle}" IsVisible="False">
+              <Grid Classes="row" ColumnDefinitions="*,Auto" c:Fold.IsOpen="{Binding ChatPalette}" IsVisible="False">
                 <StackPanel VerticalAlignment="Center" Margin="0,12">
                   <TextBlock Text="Darker backgrounds" Classes="rowlabel" />
-                  <TextBlock Text="Use Classic’s dark backgrounds with the Chat layout." Classes="rowhint" />
+                  <TextBlock Text="Use deeper shades for the sidebar and conversation." Classes="rowhint" />
                 </StackPanel>
                 <Button Grid.Column="1" Theme="{StaticResource FlatButton}" Padding="6" VerticalAlignment="Center"
                         Command="{Binding ToggleChatDarkerCommand}" AutomationProperties.Name="Darker backgrounds">
@@ -639,8 +639,8 @@
                   </Border>
                 </Button>
               </Grid>
-              <Border Classes="rowline" IsVisible="{Binding ChatStyle}" />
-              <Grid Classes="row" ColumnDefinitions="*,Auto" c:Fold.IsOpen="{Binding ChatStyle}" IsVisible="False">
+              <Border Classes="rowline" IsVisible="{Binding ChatPalette}" />
+              <Grid Classes="row" ColumnDefinitions="*,Auto">
                 <TextBlock Text="Colorful harness icons in sidebar" Classes="rowlabel" VerticalAlignment="Center" />
                 <Button Grid.Column="1" Theme="{StaticResource FlatButton}" Padding="6" VerticalAlignment="Center"
                         Command="{Binding ToggleHarnessColorsCommand}" AutomationProperties.Name="Colorful harness icons in sidebar">
@@ -649,8 +649,8 @@
                   </Border>
                 </Button>
               </Grid>
-              <Border Classes="rowline" IsVisible="{Binding ChatStyle}" />
-              <Grid Classes="row" ColumnDefinitions="*,Auto" c:Fold.IsOpen="{Binding ChatStyle}" IsVisible="False">
+              <Border Classes="rowline" IsVisible="{Binding ChatPalette}" />
+              <Grid Classes="row" ColumnDefinitions="*,Auto" c:Fold.IsOpen="{Binding ChatPalette}" IsVisible="False">
                 <TextBlock Text="Accent color" Classes="rowlabel" VerticalAlignment="Center" />
                 <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                   <Border Classes="swatch" Background="{Binding ChatAccent.Swatch}" PointerPressed="OnSwatchPressed" ToolTip.Tip="Pick a color">
@@ -667,8 +667,8 @@
                   <Button Theme="{StaticResource LineButton}" Command="{Binding ChatAccent.ResetCommand}" Content="Reset" />
                 </StackPanel>
               </Grid>
-              <Border Classes="rowline" IsVisible="{Binding ChatStyle}" />
-              <Grid Classes="row" ColumnDefinitions="*,Auto" c:Fold.IsOpen="{Binding ChatStyle}" IsVisible="False">
+              <Border Classes="rowline" IsVisible="{Binding ChatPalette}" />
+              <Grid Classes="row" ColumnDefinitions="*,Auto" c:Fold.IsOpen="{Binding ChatPalette}" IsVisible="False">
                 <StackPanel VerticalAlignment="Center" Margin="0,12">
                   <TextBlock Text="Activity indicator" Classes="rowlabel" />
                   <TextBlock Text="Working animations and waiting dots follow the accent until you choose a color." Classes="rowhint" />
@@ -687,7 +687,8 @@
                   <Button Theme="{StaticResource LineButton}" Command="{Binding ChatActivityMark.ResetCommand}" Content="Use accent" />
                 </StackPanel>
               </Grid>
-              <Grid Classes="row" ColumnDefinitions="*,Auto" c:Fold.IsOpen="{Binding ClassicStyle}" IsVisible="False">
+              <Border Classes="rowline" IsVisible="{Binding CustomPalette}" />
+              <Grid Classes="row" ColumnDefinitions="*,Auto" c:Fold.IsOpen="{Binding CustomPalette}" IsVisible="False">
                 <StackPanel VerticalAlignment="Center" Margin="0,12">
                   <TextBlock Text="Theme" Classes="rowlabel" />
                   <TextBlock Text="System follows the Windows app mode." Classes="rowhint" />
@@ -700,9 +701,9 @@
                   </StackPanel>
                 </Border>
               </Grid>
-              <Border Classes="rowline" IsVisible="{Binding ClassicStyle}" />
+              <Border Classes="rowline" IsVisible="{Binding CustomPalette}" />
 
-              <Grid Classes="row" ColumnDefinitions="*,Auto" c:Fold.IsOpen="{Binding ClassicStyle}" IsVisible="False">
+              <Grid Classes="row" ColumnDefinitions="*,Auto" c:Fold.IsOpen="{Binding CustomPalette}" IsVisible="False">
                 <StackPanel VerticalAlignment="Center" Margin="0,12,16,12">
                   <TextBlock Text="Color theme" Classes="rowlabel" />
                   <TextBlock Text="Nomad and its presets are built in. Duplicate a theme to make one of your own and change its colors, or import one exported as JSON."
@@ -748,7 +749,7 @@
                 </StackPanel>
               </Grid>
 
-              <StackPanel IsVisible="{Binding ClassicStyle}">
+              <StackPanel IsVisible="{Binding CustomPalette}">
               <!-- Why an import or export failed. -->
               <TextBlock Classes="rowhint failed" Text="{Binding ThemeFileProblem}" Margin="0,0,0,12"
                          c:Fold.IsOpen="{Binding ThemeFileProblem, Converter={x:Static ObjectConverters.IsNotNull}}" IsVisible="False" />
@@ -1235,20 +1236,6 @@
                   </DataTemplate>
                 </ItemsControl.ItemTemplate>
               </ItemsControl>
-
-              <Grid Classes="row" ColumnDefinitions="*,Auto" IsVisible="{Binding ClassicStyle}">
-                <StackPanel VerticalAlignment="Center" Margin="0,12">
-                  <TextBlock Text="Main agent" Classes="rowlabel" />
-                  <TextBlock Text="Its sessions show no logo in the sidebar; the other agents' sessions do. None: every session shows its logo." Classes="rowhint" TextWrapping="Wrap" />
-                </StackPanel>
-                <ComboBox Grid.Column="1" ItemsSource="{Binding MainBackends}" SelectedItem="{Binding MainBackend}">
-                  <ComboBox.ItemTemplate>
-                    <DataTemplate x:DataType="agents:AgentBackendInfo">
-                      <TextBlock Text="{Binding Name}" />
-                    </DataTemplate>
-                  </ComboBox.ItemTemplate>
-                </ComboBox>
-              </Grid>
 
               <TextBlock Text="New sessions" Classes="pagetitle" Margin="0,40,0,10" />
 

@@ -1550,8 +1550,8 @@
   </UserControl.DataTemplates>
 
   <!-- ================================================================ layout -->
-  <c:SessionLayout RowDefinitions="*,Auto,Auto,Auto" ChatStyle="{DynamicResource ChatStyle}" Classes.new="{Binding IsNew}"
-                   Focusable="{DynamicResource ChatStyle}" IsTabStop="False" FocusAdorner="{x:Null}">
+  <c:SessionLayout RowDefinitions="*,Auto,Auto,Auto" Classes="chat" Classes.new="{Binding IsNew}"
+                   Focusable="True" IsTabStop="False" FocusAdorner="{x:Null}">
 
     <!-- Transcript -->
     <Panel Grid.Row="0">
@@ -2725,15 +2725,14 @@
           <TextBlock Text="{Binding EffortLabel}" Classes="status muted effortlabel" VerticalAlignment="Center" />
         </StackPanel>
 
-        <Button Name="ModelChip" Theme="{StaticResource ChipButton}" Classes.selected="{DynamicResource ChatStyle}" ToolTip.Tip="Models and permissions">
-          <Grid Classes="modelarrow" Classes.chat="{DynamicResource ChatStyle}" Classes.open="{Binding #ModelChip.Flyout.IsOpen}">
+        <Button Name="ModelChip" Theme="{StaticResource ChipButton}" Classes="selected" ToolTip.Tip="Models and permissions">
+          <Grid Classes="modelarrow chat" Classes.open="{Binding #ModelChip.Flyout.IsOpen}">
             <c:Icon Size="12" Data="{StaticResource IconChevronDown}" />
           </Grid>
           <Button.Flyout>
             <Flyout Placement="TopEdgeAlignedRight" FlyoutPresenterClasses="menu">
-              <StackPanel Width="{Binding ModelMenuWidth}" Classes.chatpicker="{DynamicResource ChatStyle}">
-                <TextBlock Text="Model · this session" Classes="menuheader" IsVisible="{DynamicResource ClassicStyle}" />
-                <StackPanel Orientation="Horizontal" Spacing="8" Margin="8,2,8,4" IsVisible="{DynamicResource ChatStyle}">
+              <StackPanel Width="{Binding ModelMenuWidth}" Classes="chatpicker">
+                <StackPanel Orientation="Horizontal" Spacing="8" Margin="8,2,8,4">
                   <c:AgentLogo Size="16" Backend="{Binding Backend}" />
                   <TextBlock Text="{Binding BackendName}" FontWeight="SemiBold" />
                   <TextBlock Text="Models" Classes="muted" />
@@ -2757,29 +2756,8 @@
                     </StackPanel>
                   </StackPanel>
                 </ScrollViewer>
-                <!-- Classic compact mode moves effort into the picker. -->
-                <StackPanel IsVisible="{DynamicResource ClassicStyle}">
-                  <StackPanel IsVisible="{Binding ShowMenuEffort}">
-                    <Border Classes="rule" />
-                    <TextBlock Text="Effort" Classes="menuheader" />
-                    <StackPanel Orientation="Horizontal" Spacing="8" Margin="8,2,8,4">
-                      <c:FillSlider Name="MenuEffortSlider"
-                                    Width="150" Height="24"
-                                    Thickness="16"
-                                    TickBrush="{DynamicResource SliderTickBrush}"
-                                    Maximum="{Binding EffortMaximum}"
-                                    Value="{Binding EffortPosition}"
-                                    TrackBrush="{DynamicResource BarTrackBrush}"
-                                    FillBrush="{DynamicResource AccentBrush}"
-                                    KnobBrush="{DynamicResource AccentKnobBrush}"
-                                    VerticalAlignment="Center" />
-                      <TextBlock Text="{Binding EffortLabel}" Classes="status muted" VerticalAlignment="Center" />
-                    </StackPanel>
-                  </StackPanel>
-                </StackPanel>
                 <StackPanel IsVisible="{Binding IsClaudeCode}">
                   <Border Classes="rule" />
-                  <TextBlock Text="Fast mode" Classes="menuheader" IsVisible="{DynamicResource ClassicStyle}" />
                   <Button Theme="{StaticResource MenuItemButton}" Command="{Binding ToggleFastModeCommand}">
                     <Grid ColumnDefinitions="*,Auto">
                       <TextBlock Text="Enable fast mode" />
@@ -2792,7 +2770,6 @@
                 <!-- Workflows: offered only when the account may run them (the CLI says so once a process runs). -->
                 <StackPanel IsVisible="{Binding UltracodeAvailable}">
                   <Border Classes="rule" />
-                  <TextBlock Text="Workflows" Classes="menuheader" IsVisible="{DynamicResource ClassicStyle}" />
                   <Button Theme="{StaticResource MenuItemButton}" Command="{Binding ToggleUltracodeCommand}"
                           ToolTip.Tip="Claude may start multi-agent workflows without being asked to in the prompt">
                     <Grid ColumnDefinitions="*,Auto">

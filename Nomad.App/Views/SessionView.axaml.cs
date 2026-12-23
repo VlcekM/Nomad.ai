@@ -98,9 +98,6 @@ public partial class SessionView : UserControl
             };
         }
 
-        // Classic focuses the composer on a blank page click. Chat leaves focus where the user clicked.
-        AddHandler(PointerReleasedEvent, OnPageClicked, RoutingStrategies.Bubble, handledEventsToo: true);
-
         // Below these widths the full row (folder, git, four model chips, effort, ring) would not fit: first the
         // other model chips go, then the branch name and the effort's name.
         SizeChanged += (_, e) =>
@@ -115,7 +112,6 @@ public partial class SessionView : UserControl
 
         // The effort thumb glides while dragged and settles on the nearest stop when let go.
         EffortSlider.Released += (_, _) => Vm?.SnapEffort();
-        MenuEffortSlider.Released += (_, _) => Vm?.SnapEffort();
 
         // New transcript items, attachments and queued prompts fade and slide in; activity lines carry a class
         // so "Show activity" can leave them out. The transcript is virtualized, so its containers are prepared again
@@ -1072,11 +1068,7 @@ public partial class SessionView : UserControl
     /// </summary>
     private void OnProjectClick(object? sender, RoutedEventArgs e)
     {
-        if (sender is Control { DataContext: ProjectViewModel project })
-        {
-            Vm?.SetFolder(project.Path);
-            if (Content is Controls.SessionLayout { ChatStyle: false }) FocusComposerSoon();
-        }
+        if (sender is Control { DataContext: ProjectViewModel project }) Vm?.SetFolder(project.Path);
     }
 
     private void OnWorktreeClick(object? sender, RoutedEventArgs e)
@@ -1425,7 +1417,7 @@ public partial class SessionView : UserControl
     /// </summary>
     private void OnWindowPressed(object? sender, PointerPressedEventArgs e)
     {
-        if (Content is not Controls.SessionLayout { ChatStyle: true } layout) return;
+        if (Content is not Controls.SessionLayout layout) return;
         if (!ComposerBar.IsKeyboardFocusWithin && !CommandPopup.IsOpen) return;
         if (e.GetCurrentPoint(this).Properties.PointerUpdateKind != PointerUpdateKind.LeftButtonPressed) return;
         if (e.Source is not Visual source || source == ComposerBar || ComposerBar.IsVisualAncestorOf(source)) return;
@@ -1433,32 +1425,6 @@ public partial class SessionView : UserControl
 
         if (CommandPopup.IsOpen) Vm?.DismissCommandMenu();
         if (ComposerBar.IsKeyboardFocusWithin) layout.Focus(NavigationMethod.Pointer);
-    }
-
-    /// <summary>
-    /// Classic focuses the composer after a click on unused space.
-    /// </summary>
-    private void OnPageClicked(object? sender, PointerReleasedEventArgs e)
-    {
-        if (Content is Controls.SessionLayout { ChatStyle: true }) return;
-
-        if (e.InitialPressMouseButton != MouseButton.Left || Composer.IsFocused || Controls.SelectionAssist.IsSelecting)
-        {
-            return;
-        }
-
-        for (var visual = e.Source as Visual; visual is not null && !ReferenceEquals(visual, this); visual = visual.GetVisualParent())
-        {
-            switch (visual)
-            {
-                case Button or TextBox or ToggleButton or ComboBox or Slider or Controls.FillSlider or ScrollBar:
-                    return;
-                case SelectableTextBlock { SelectedText.Length: > 0 }:
-                    return;
-            }
-        }
-
-        Composer.Focus();
     }
 
     /// <summary>A click on the composer bar around the text (not on its buttons) puts the caret in it.</summary>

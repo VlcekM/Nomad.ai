@@ -291,7 +291,6 @@ public sealed partial class SessionViewModel : ObservableObject
 
         FillChips();
         OnPropertyChanged(nameof(CompactModelPicker));
-        OnPropertyChanged(nameof(ShowMenuEffort));
     }
 
     /// <summary>
@@ -807,7 +806,7 @@ public sealed partial class SessionViewModel : ObservableObject
     /// <summary>The agent this session runs on (AgentBackends): chosen on the new-session screen, then kept.</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsOpenCode), nameof(IsCodex), nameof(IsClaudeCode), nameof(BackendName), nameof(CompactModelPicker), nameof(UltracodeAvailable))]
-    [NotifyPropertyChangedFor(nameof(ShowMenuEffort), nameof(ModelMenuWidth), nameof(BackendToolTip), nameof(Usage))]
+    [NotifyPropertyChangedFor(nameof(ModelMenuWidth), nameof(BackendToolTip), nameof(Usage))]
     public partial string Backend { get; set; }
 
     public bool IsOpenCode => Backend == AgentBackends.OpenCode;
@@ -858,9 +857,6 @@ public sealed partial class SessionViewModel : ObservableObject
 
     /// <summary>OpenCode's model names are longer and come with their provider's.</summary>
     public double ModelMenuWidth => IsOpenCode ? 340 : IsCodex ? 270 : 250;
-
-    /// <summary>The model menu's effort slider: in the compact picker, when the model has levels to choose from.</summary>
-    public bool ShowMenuEffort => CompactModelPicker && HasEffortLevels;
 
     /// <summary>Why the model list is empty.</summary>
     public string NoModelsText => IsCodex
@@ -1233,7 +1229,6 @@ public sealed partial class SessionViewModel : ObservableObject
         OnPropertyChanged(nameof(EffortStops));
         OnPropertyChanged(nameof(EffortMaximum));
         OnPropertyChanged(nameof(HasEffortLevels));
-        OnPropertyChanged(nameof(ShowMenuEffort));
         _effortPosition = EffortIndex(Effort);
         OnPropertyChanged(nameof(EffortPosition));
     }
@@ -2465,7 +2460,6 @@ public sealed partial class SessionViewModel : ObservableObject
     public void OnCompactModelPickerChanged()
     {
         OnPropertyChanged(nameof(CompactModelPicker));
-        OnPropertyChanged(nameof(ShowMenuEffort));
     }
 
     [RelayCommand]

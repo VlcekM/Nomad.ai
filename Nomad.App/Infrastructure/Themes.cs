@@ -182,7 +182,7 @@ public static class Themes
     }
 
     /// <summary>
-    /// Apply the Chat surfaces and one accent without changing the saved Classic palette.
+    /// Apply the Chat surfaces and one accent without changing the saved color theme.
     /// </summary>
     public static bool UseChat(string? hex, bool darker, string? activityHex)
     {

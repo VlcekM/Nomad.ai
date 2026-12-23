@@ -135,7 +135,7 @@
       <!-- (Its right edge, SidebarGrip below, drags the width.) -->
       <Border Grid.Column="0"
               Name="Sidebar"
-              Classes.chat="{DynamicResource ChatStyle}"
+              Classes="chat"
               Classes.closed="{Binding !IsSidebarOpen}"
               ClipToBounds="True"
               Background="{DynamicResource BgSidebarBrush}"
@@ -185,17 +185,6 @@
             </Style>
             <Style Selector="Border.searchframe:focus-within">
               <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
-            </Style>
-            <Style Selector="Border.selbar">
-              <Setter Property="Opacity" Value="0" />
-              <Setter Property="Transitions">
-                <Transitions>
-                  <DoubleTransition Property="Opacity" Duration="0:0:0.16" Easing="CubicEaseOut" />
-                </Transitions>
-              </Setter>
-            </Style>
-            <Style Selector="Button.sessionrow.selected Border.selbar">
-              <Setter Property="Opacity" Value="1" />
             </Style>
             <!-- Picked with Ctrl or Shift+click: a soft accent wash, over hover and the open row's grey. -->
             <Style Selector="Button.sessionrow.picked">
@@ -344,9 +333,6 @@
             </Style>
             <Style Selector="Border.agentlogo.leading.shown">
               <Setter Property="Margin" Value="0,0,6,0" />
-            </Style>
-            <Style Selector="Border.agentlogo.bottom.shown">
-              <Setter Property="Margin" Value="5,-5,0,0" />
             </Style>
             <!-- A forked session listed under its parent: the row's content steps right behind a rounded connector from it. -->
             <Style Selector="Border.forkmark">
@@ -568,14 +554,6 @@
                 </Button.ContextMenu>
                 <!-- The first line keeps the row's 29 px, so its marks stay at the top when the project line shows. -->
                 <Panel>
-                  <Border Classes="selbar" IsVisible="{DynamicResource ClassicStyle}"
-                          Width="2.5"
-                          CornerRadius="1.5"
-                          Background="{DynamicResource AccentBrush}"
-                          HorizontalAlignment="Left"
-                          VerticalAlignment="Stretch"
-                          Margin="-7,7,0,7"
-                          IsHitTestVisible="False" />
                 <Grid ColumnDefinitions="Auto,*,Auto,Auto,Auto" RowDefinitions="29,Auto">
                   <StackPanel Orientation="Horizontal" VerticalAlignment="Stretch">
                     <!-- Forked from the row above it: a short line comes down and rounds the corner into this one. -->
@@ -625,17 +603,12 @@
                             IsVisible="{Binding IsElsewhere}"
                             ToolTip.Tip="Running in another Nomad window or a terminal" />
                     <Border Classes="agentlogo leading" Classes.shown="{Binding ShowLogo}" Classes.colorful="{DynamicResource ColorfulHarnessIcons}" Background="Transparent"
-                            IsVisible="{DynamicResource ChatStyle}" ToolTip.Tip="{Binding BackendName}">
+                            ToolTip.Tip="{Binding BackendName}">
                       <c:AgentLogo Size="15" Backend="{Binding Backend}" />
                     </Border>
                   </StackPanel>
-                  <!-- Classic places the logo beside the title or the project line. -->
                   <c:TrailPanel Grid.Column="1" IsVisible="{Binding !IsRenaming}" VerticalAlignment="Center">
                     <c:SessionTitle Classes="sessiontitle" Text="{Binding Title}" VerticalAlignment="Center" ClipToBounds="True" />
-                    <Border Classes="agentlogo" Classes.shown="{Binding ShowLogoTop}" IsVisible="{DynamicResource ClassicStyle}" Background="Transparent"
-                            ToolTip.Tip="{Binding BackendName}">
-                      <c:AgentLogo Size="15" Backend="{Binding Backend}" FillOpacity="0.5" />
-                    </Border>
                   </c:TrailPanel>
                   <!-- Rename (double-click, F2 or the context menu): the title turns editable in place, no frame;
                        Enter saves, Esc keeps the old name. -->
@@ -647,7 +620,6 @@
                            Text="{Binding RenameText}"
                            MaxLength="200"
                            LostFocus="OnRenameLostFocus" />
-                  <!-- When the project line is visible, the provider logo moves down with it. -->
                   <c:TrailPanel Grid.Row="1" Grid.Column="1">
                     <c:EdgeFade Classes="project" Margin="0,-5,0,0">
                       <TextBlock Text="{Binding ProjectLine}"
@@ -655,10 +627,6 @@
                                  FontWeight="Normal"
                                  Foreground="{DynamicResource TextMutedBrush}" />
                     </c:EdgeFade>
-                    <Border Classes="agentlogo bottom" Classes.shown="{Binding ShowLogoBottom}" IsVisible="{DynamicResource ClassicStyle}" Background="Transparent"
-                            ToolTip.Tip="{Binding BackendName}">
-                      <c:AgentLogo Size="15" Backend="{Binding Backend}" />
-                    </Border>
                   </c:TrailPanel>
                   <!-- GitHub: the branch's pull request and the issue the session works on, in their state's colour;
                        a click opens them in the browser. -->
@@ -1142,8 +1110,7 @@
            sidebar's border. -->
       <Border Grid.Column="0"
               Name="SidebarGrip"
-              Classes.chat="{DynamicResource ChatStyle}"
-              Classes="resizegrip"
+              Classes="resizegrip chat"
               Margin="0,0,-4,0"
               HorizontalAlignment="Right"
               IsVisible="{Binding IsSidebarOpen}"
@@ -1156,9 +1123,9 @@
 
       <!-- ============================================================ main -->
       <Grid Grid.Column="1" RowDefinitions="Auto,*">
-        <Border Grid.RowSpan="2" Background="{DynamicResource BgSidebarBrush}" IsVisible="{DynamicResource ChatStyle}" />
+        <Border Grid.RowSpan="2" Background="{DynamicResource BgSidebarBrush}" />
         <Border Grid.Row="0">
-        <Grid Name="TitleBar" Classes.chat="{DynamicResource ChatStyle}" Height="{DynamicResource HeaderHeight}"
+        <Grid Name="TitleBar" Classes="chat" Height="{DynamicResource HeaderHeight}"
               ColumnDefinitions="*,Auto"
               Background="Transparent"
               PointerPressed="OnTitleBarPointerPressed">
@@ -1233,7 +1200,7 @@
                           TextElement.FontSize="{DynamicResource UiFontSizeSmall}"
                           ToolTip.Tip="{Binding Current.FolderToolTip}">
                 <c:Icon Size="12" Data="{StaticResource IconFolder}" Stroke="{DynamicResource TextMutedBrush}"
-                        VerticalAlignment="Center" IsVisible="{DynamicResource ChatStyle}" />
+                        VerticalAlignment="Center" />
                 <TextBlock Text="{Binding Current.TitleProjectName}"
                            Classes="muted gitname"
                            TextTrimming="CharacterEllipsis"
@@ -1285,7 +1252,7 @@
                       ToolTip.Tip="{Binding Current.WorktreeTitleToolTip}">
                 <StackPanel Orientation="Horizontal" Spacing="5">
                   <c:Icon Size="13" Data="{StaticResource IconWorktree}" Stroke="{DynamicResource RingBrush}" VerticalAlignment="Center" />
-                  <Panel IsVisible="{DynamicResource ChatStyle}">
+                  <Panel>
                     <TextBlock Classes="muted worktreename" FontSize="{DynamicResource UiFontSizeSmall}" VerticalAlignment="Center"
                                Text="{Binding Current.TitleWorktreeName}" MaxWidth="112" TextTrimming="CharacterEllipsis" />
                   </Panel>
