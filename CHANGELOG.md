@@ -3,6 +3,11 @@
 Released with tags `v<version>` by `.github/workflows/release.yml`, which needs a non-empty `## v<version>` section here.
 Newest first: the newest heading is also the version of local builds (`Directory.Build.props`).
 
+## v5.2.1
+
+- Turn on **Require explicit effort** in Settings → Agents to hide Default and choose a reasoning level before sending. Nomad remembers your choice for each model.
+- When a model reports its default effort, the desktop app labels it in the chooser and marks it on the slider.
+
 ## v5.2.0
 
 - Desktop replies can now include cards, illustrated headings, lists, bar charts, flow diagrams and PNGs. Rich responses are on by default and can be turned off in Settings → Appearance.
