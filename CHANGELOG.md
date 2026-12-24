@@ -3,6 +3,14 @@
 Released with tags `v<version>` by `.github/workflows/release.yml`, which needs a non-empty `## v<version>` section here.
 Newest first: the newest heading is also the version of local builds (`Directory.Build.props`).
 
+## v5.2.0
+
+- Desktop replies can now include cards, illustrated headings, lists, bar charts, flow diagrams and PNGs. Rich responses are on by default and can be turned off in Settings → Appearance.
+- Chat is now the only desktop layout. Light mode, system colors and saved themes remain available under Appearance → Color palette → Custom.
+- Desktop switches now follow the light or dark theme. Images no longer have an extra border, and diagrams fit the reply column.
+- Choose a default model for each agent directly from the model menu.
+- Antigravity shows background command task IDs sooner and lets you stop those commands on Windows.
+
 ## v5.1.3
 
 - Desktop replies now fade in gradually as they stream, keeping text in place and smoothing out bursts of words and code.
