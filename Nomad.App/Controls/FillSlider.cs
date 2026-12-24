@@ -17,6 +17,12 @@ public sealed class FillSlider : Control
     public static readonly StyledProperty<double> ValueProperty =
         AvaloniaProperty.Register<FillSlider, double>(nameof(Value), defaultBindingMode: BindingMode.TwoWay);
 
+    /// <summary>
+    /// Optional reference level above the track.
+    /// </summary>
+    public static readonly StyledProperty<int> MarkerPositionProperty =
+        AvaloniaProperty.Register<FillSlider, int>(nameof(MarkerPosition), -1);
+
     public static readonly StyledProperty<double> MaximumProperty =
         AvaloniaProperty.Register<FillSlider, double>(nameof(Maximum), 1);
 
@@ -67,7 +73,7 @@ public sealed class FillSlider : Control
     static FillSlider()
     {
         AffectsRender<FillSlider>(MaximumProperty, PaceValueProperty, PaceBrushProperty, TrackBrushProperty, FillBrushProperty, KnobBrushProperty,
-            TickBrushProperty, ThicknessProperty, RoundStopsProperty);
+            TickBrushProperty, ThicknessProperty, RoundStopsProperty, MarkerPositionProperty);
         FocusableProperty.OverrideDefaultValue<FillSlider>(false);
         CursorProperty.OverrideDefaultValue<FillSlider>(new Cursor(StandardCursorType.Hand));
     }
@@ -76,6 +82,15 @@ public sealed class FillSlider : Control
     {
         get => GetValue(ValueProperty);
         set => SetValue(ValueProperty, value);
+    }
+
+    /// <summary>
+    /// The marked stop, or a negative number to omit the marker.
+    /// </summary>
+    public int MarkerPosition
+    {
+        get => GetValue(MarkerPositionProperty);
+        set => SetValue(MarkerPositionProperty, value);
     }
 
     public double Maximum
@@ -284,6 +299,9 @@ public sealed class FillSlider : Control
         var x = XOf(_shown);
         DrawBar(context, bounds, x);
         DrawStops(context, bounds.Center.Y);
+
+        if (MarkerPosition >= 0 && FillBrush is { } marker)
+            context.DrawEllipse(marker, null, new Point(XOf(MarkerPosition), 2), 2, 2);
 
         if (KnobBrush is not { } knob) return;
 

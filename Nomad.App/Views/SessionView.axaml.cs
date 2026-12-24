@@ -265,6 +265,7 @@ public partial class SessionView : UserControl
         if (_vm is not null)
         {
             _vm.ContentChanged -= OnContentChanged;
+            _vm.EffortRequested -= OpenEffortChooser;
             _vm.RevealRequested -= OnRevealRequested;
             _vm.ComposerEndRequested -= OnComposerEndRequested;
             _vm.Items.CollectionChanged -= OnItemsChanged;
@@ -276,11 +277,30 @@ public partial class SessionView : UserControl
         if (_vm is not null)
         {
             _vm.ContentChanged += OnContentChanged;
+            _vm.EffortRequested += OpenEffortChooser;
             _vm.RevealRequested += OnRevealRequested;
             _vm.ComposerEndRequested += OnComposerEndRequested;
             _vm.Items.CollectionChanged += OnItemsChanged;
             Dispatcher.UIThread.Post(() => _animateNew = true, DispatcherPriority.Background);
         }
+    }
+
+    /// <summary>
+    /// Prompt for the missing level while leaving the draft intact.
+    /// </summary>
+    private void OpenEffortChooser() => InitialEffort.Flyout?.ShowAt(InitialEffort);
+
+    /// <summary>
+    /// Save the first level just like a slider choice, then return to the composer.
+    /// </summary>
+    private async void OnInitialEffortSelected(object? sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { DataContext: Infrastructure.EffortOption option }) return;
+        if (Vm is not { NeedsEffort: true } vm) return;
+
+        InitialEffort.Flyout?.Hide();
+        await vm.SelectEffortAsync(option.Id);
+        Composer.Focus();
     }
 
     private void OnComposerEndRequested() =>

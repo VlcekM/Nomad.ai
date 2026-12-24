@@ -1256,6 +1256,21 @@
 
               <Grid Classes="row" ColumnDefinitions="*,Auto">
                 <StackPanel VerticalAlignment="Center" Margin="0,12">
+                  <TextBlock Text="Require explicit effort" Classes="rowlabel" />
+                  <TextBlock Classes="rowhint" TextWrapping="Wrap"
+                             Text="Hide Default and choose a reasoning level before sending. Nomad remembers your choice for each model." />
+                </StackPanel>
+                <Button Grid.Column="1" Theme="{StaticResource FlatButton}" Padding="6" VerticalAlignment="Center"
+                        Command="{Binding ToggleRequireExplicitEffortCommand}">
+                  <Border Classes="switch large" Classes.on="{Binding RequireExplicitEffort}">
+                    <Ellipse />
+                  </Border>
+                </Button>
+              </Grid>
+              <Border Classes="rowline" />
+
+              <Grid Classes="row" ColumnDefinitions="*,Auto" c:Fold.IsOpen="{Binding !RequireExplicitEffort}" IsVisible="False">
+                <StackPanel VerticalAlignment="Center" Margin="0,12">
                   <TextBlock Text="Default effort" Classes="rowlabel" />
                   <TextBlock Classes="rowhint" TextWrapping="Wrap"
                              Text="Default lets the agent choose reasoning effort. Codex uses its configured effort or the model's default. Changing this setting resets the default model's saved choice. Other models keep theirs." />
@@ -1268,7 +1283,7 @@
                   </ComboBox.ItemTemplate>
                 </ComboBox>
               </Grid>
-              <Border Classes="rowline" />
+              <Border Classes="rowline" IsVisible="{Binding !RequireExplicitEffort}" />
 
               <Grid Classes="row" ColumnDefinitions="*,Auto">
                 <StackPanel VerticalAlignment="Center" Margin="0,12">

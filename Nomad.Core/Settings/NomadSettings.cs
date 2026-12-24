@@ -152,7 +152,12 @@ public sealed partial class NomadSettings
     public string DefaultEffort { get; set; } = "medium";
 
     /// <summary>
-    /// Last effort chosen per model. An empty value delegates to the agent. Missing entries use DefaultEffort.
+    /// Require a saved choice for each model with reasoning levels in the desktop composer.
+    /// </summary>
+    public bool RequireExplicitEffort { get; set; }
+
+    /// <summary>
+    /// Last effort chosen per model. An empty value delegates to the agent unless an explicit choice is required.
     /// </summary>
     public Dictionary<string, string> EffortByModel { get; set; } = [];
 

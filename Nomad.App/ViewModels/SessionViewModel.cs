@@ -1068,7 +1068,7 @@ public sealed partial class SessionViewModel : ObservableObject
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(EffortName))]
-    [NotifyPropertyChangedFor(nameof(EffortLabel))]
+    [NotifyPropertyChangedFor(nameof(EffortLabel), nameof(NeedsEffort), nameof(ShowEffortSlider))]
     [NotifyPropertyChangedFor(nameof(HasEffort))]
     public partial string Effort { get; set; }
 
@@ -1167,7 +1167,7 @@ public sealed partial class SessionViewModel : ObservableObject
     public ObservableCollection<MenuOption> ModeOptions { get; } = [];
 
     /// <summary>
-    /// The slider starts at Default (no override). While dragging, the nearest stop determines the effort.
+    /// The optional first stop delegates to the agent. While dragging, the nearest stop determines the effort.
     /// <see cref="SnapEffort"/> settles the thumb on release.
     /// </summary>
     public double EffortPosition
@@ -1175,7 +1175,7 @@ public sealed partial class SessionViewModel : ObservableObject
         get => _effortPosition;
         set
         {
-            if (SetProperty(ref _effortPosition, value))
+            if (_effortStops.Count > 0 && SetProperty(ref _effortPosition, value))
             {
                 var id = _effortStops[Math.Clamp((int)Math.Round(value), 0, _effortStops.Count - 1)].Id;
                 if (id != Effort)
@@ -1193,20 +1193,88 @@ public sealed partial class SessionViewModel : ObservableObject
     private IReadOnlyList<EffortOption> _effortStops = Catalog.Efforts;
 
     /// <summary>
-    /// Default followed by the levels available for this model.
+    /// Selectable levels, including Default when allowed.
     /// </summary>
     public IReadOnlyList<EffortOption> EffortStops => _effortStops;
 
     /// <summary>The slider's last stop.</summary>
-    public double EffortMaximum => Math.Max(1, _effortStops.Count - 1);
-
-    /// <summary>There is an effort to choose: always on Claude Code; on OpenCode when the model has variants.</summary>
-    public bool HasEffortLevels => _effortStops.Count > 1;
+    public double EffortMaximum => Math.Max(0, _effortStops.Count - 1);
 
     /// <summary>
-    /// Explains the leftmost stop even when an explicit level is selected.
+    /// Whether the model supports any explicit reasoning levels.
     /// </summary>
-    public string EffortToolTip => "Default lets the agent choose the reasoning effort for this model.";
+    public bool HasEffortLevels => _effortStops.Any(option => option.Id.Length > 0);
+
+    /// <summary>
+    /// A model without a remembered choice needs one before the first send.
+    /// </summary>
+    public bool NeedsEffort => _main.Settings.RequireExplicitEffort && HasEffortLevels && IndexOfEffort(Effort) < 0;
+
+    /// <summary>
+    /// The initial chooser replaces the slider until the user picks a level.
+    /// </summary>
+    public bool ShowEffortSlider => HasEffortLevels && !NeedsEffort;
+
+    /// <summary>
+    /// The model's advertised level, independent of the user's CLI configuration.
+    /// </summary>
+    private string? ModelDefaultEffort => IsCodex ? CodexCatalog.Find(Model)?.DefaultEffort : null;
+
+    /// <summary>
+    /// Mark the actual level even when the automatic stop is hidden.
+    /// </summary>
+    public int ModelDefaultPosition => string.IsNullOrEmpty(ModelDefaultEffort) ? -1 : IndexOfEffort(ModelDefaultEffort);
+
+    /// <summary>
+    /// Find a stop in the current slider order.
+    /// </summary>
+    private int IndexOfEffort(string? id)
+    {
+        for (var index = 0; index < _effortStops.Count; index++)
+        {
+            if (_effortStops[index].Id == id) return index;
+        }
+
+        return -1;
+    }
+
+    /// <summary>
+    /// Name the model default alongside the initial choices.
+    /// </summary>
+    public IEnumerable<EffortOption> InitialEfforts => _effortStops.Select(InitialEffort);
+
+    /// <summary>
+    /// Annotate the advertised default without changing the level sent to the agent.
+    /// </summary>
+    private EffortOption InitialEffort(EffortOption option) =>
+        option.Id == ModelDefaultEffort ? option with { DisplayName = $"{option.DisplayName} (model default)" } : option;
+
+    /// <summary>
+    /// Explain the marker and distinguish it from letting the agent choose.
+    /// </summary>
+    public string EffortToolTip
+    {
+        get
+        {
+            var hint = _main.Settings.RequireExplicitEffort
+                ? "Choose a reasoning level for this model."
+                : "Default lets the agent choose the reasoning effort for this model.";
+
+            if (string.IsNullOrEmpty(ModelDefaultEffort)) return hint;
+
+            return $"This model defaults to {Catalog.EffortName(ModelDefaultEffort)}. {hint}";
+        }
+    }
+
+    /// <summary>
+    /// Apply the preference to the draft and keep explicit levels in running chats.
+    /// </summary>
+    public void RefreshEffortChoices()
+    {
+        RefreshEffortStops();
+
+        if (IsNew || string.IsNullOrEmpty(Effort)) _ = ApplyEffortAsync(_main.EffortFor(Model, Backend));
+    }
 
     /// <summary>
     /// Update the available levels and align the thumb with the selected effort.
@@ -1220,12 +1288,19 @@ public sealed partial class SessionViewModel : ObservableObject
             AgentBackends.Antigravity => Catalog.AntigravityEfforts(Model),
             _ => Catalog.Efforts,
         };
-        if (stops.Select(s => s.Id).SequenceEqual(_effortStops.Select(s => s.Id)))
-        {
-            return;
-        }
 
+        if (_main.Settings.RequireExplicitEffort) stops = stops.Where(option => option.Id.Length > 0).ToArray();
+
+        // Models can advertise the same levels but different defaults.
+        var changed = !_effortStops.SequenceEqual(stops);
         _effortStops = stops;
+        OnPropertyChanged(nameof(EffortToolTip));
+        OnPropertyChanged(nameof(ModelDefaultPosition));
+        OnPropertyChanged(nameof(InitialEfforts));
+        OnPropertyChanged(nameof(NeedsEffort));
+        OnPropertyChanged(nameof(ShowEffortSlider));
+        if (!changed) return;
+
         OnPropertyChanged(nameof(EffortStops));
         OnPropertyChanged(nameof(EffortMaximum));
         OnPropertyChanged(nameof(HasEffortLevels));
@@ -1233,11 +1308,13 @@ public sealed partial class SessionViewModel : ObservableObject
         OnPropertyChanged(nameof(EffortPosition));
     }
 
+    /// <summary>
+    /// Locate the chosen level, falling back to High for a stale selection.
+    /// </summary>
     private double EffortIndex(string? id)
     {
-        var ids = _effortStops.Select(e => e.Id).ToList();
-        var index = ids.IndexOf(id ?? "");
-        return index >= 0 ? index : Math.Max(0, ids.IndexOf("high"));
+        var index = IndexOfEffort(id ?? "");
+        return index >= 0 ? index : Math.Max(0, IndexOfEffort("high"));
     }
 
     /// <summary>Recent folders for the new-session card (up to five).</summary>
@@ -3118,6 +3195,11 @@ public sealed partial class SessionViewModel : ObservableObject
     /// <summary>Raised after items were added or grew, so the view can follow the bottom.</summary>
     public event Action? ContentChanged;
 
+    /// <summary>
+    /// Open the effort chooser before clearing the composer.
+    /// </summary>
+    public event Action? EffortRequested;
+
     // ------------------------------------------------------------------ commands
 
     [RelayCommand]
@@ -3134,6 +3216,12 @@ public sealed partial class SessionViewModel : ObservableObject
         {
             ComposerText = "";
             await SelectModelAsync(model);
+            return;
+        }
+
+        if (NeedsEffort)
+        {
+            EffortRequested?.Invoke();
             return;
         }
 

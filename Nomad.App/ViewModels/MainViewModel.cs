@@ -877,7 +877,7 @@ public sealed partial class MainViewModel : ObservableObject
     /// </summary>
     public string EffortFor(string model, string? backend = null)
     {
-        var fallback = Settings.DefaultEffort ?? "";
+        var fallback = Settings.RequireExplicitEffort ? "" : Settings.DefaultEffort ?? "";
         var saved = Settings.EffortByModel.GetValueOrDefault(model.ToLowerInvariant());
         if (saved == "") return "";
 
@@ -909,6 +909,15 @@ public sealed partial class MainViewModel : ObservableObject
         if (saved is not null && levels.Contains(saved)) return saved;
 
         return levels.Contains(fallback) ? fallback : "";
+    }
+
+    /// <summary>
+    /// Update the available reasoning levels in each open composer.
+    /// </summary>
+    public void RefreshEffortChoices()
+    {
+        foreach (var session in _open.Values.Append(Current).Append(_draft).OfType<SessionViewModel>().Distinct())
+            session.RefreshEffortChoices();
     }
 
     /// <summary>

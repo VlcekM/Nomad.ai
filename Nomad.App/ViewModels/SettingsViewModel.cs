@@ -141,6 +141,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         DefaultMode = Catalog.Modes.FirstOrDefault(m => m.Id == s.DefaultPermissionMode) ?? Catalog.Modes[1];
         DefaultEffort = Catalog.Efforts.FirstOrDefault(e => e.Id == s.DefaultEffort) ?? Catalog.Efforts[0];
         RemoteControlByDefault = s.RemoteControlByDefault;
+        RequireExplicitEffort = s.RequireExplicitEffort;
         PromptSuggestions = s.PromptSuggestions;
         CtrlEnterQueues = s.CtrlEnterQueues;
         SuggestNewChats = s.SuggestNewChats;
@@ -458,6 +459,29 @@ public sealed partial class SettingsViewModel : ObservableObject
 
     [ObservableProperty]
     public partial EffortOption DefaultEffort { get; set; }
+
+    /// <summary>
+    /// Hide automatic effort and ask once per model.
+    /// </summary>
+    [ObservableProperty]
+    public partial bool RequireExplicitEffort { get; set; }
+
+    /// <summary>
+    /// Toggle per-model effort selection.
+    /// </summary>
+    [RelayCommand]
+    private void ToggleRequireExplicitEffort() => RequireExplicitEffort = !RequireExplicitEffort;
+
+    /// <summary>
+    /// Refresh open composers without overwriting their saved choices.
+    /// </summary>
+    partial void OnRequireExplicitEffortChanged(bool value)
+    {
+        if (!_loaded) return;
+
+        Apply(s => s.RequireExplicitEffort = value, appearance: false);
+        _main.RefreshEffortChoices();
+    }
 
     partial void OnDefaultModeChanged(ModeOption value)
     {
