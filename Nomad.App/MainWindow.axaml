@@ -419,6 +419,39 @@
               <Setter Property="Opacity" Value="1" />
             </Style>
 
+            <!-- Compact agent filter chips below the sidebar search box. -->
+            <Style Selector="Button.agentchip">
+              <Setter Property="Background" Value="Transparent" />
+              <Setter Property="BorderBrush" Value="Transparent" />
+              <Setter Property="BorderThickness" Value="1" />
+              <Setter Property="CornerRadius" Value="6" />
+              <Setter Property="Height" Value="24" />
+              <Setter Property="Padding" Value="7,0" />
+              <Setter Property="MinWidth" Value="0" />
+              <Setter Property="MinHeight" Value="0" />
+              <Setter Property="Foreground" Value="{DynamicResource TextMutedBrush}" />
+              <Setter Property="FontSize" Value="{DynamicResource UiFontSizeSmall}" />
+              <Setter Property="FontWeight" Value="Normal" />
+              <Setter Property="Cursor" Value="Hand" />
+              <Setter Property="Transitions">
+                <Transitions>
+                  <BrushTransition Property="Background" Duration="0:0:0.15" Easing="CubicEaseOut" />
+                  <BrushTransition Property="BorderBrush" Duration="0:0:0.15" Easing="CubicEaseOut" />
+                  <BrushTransition Property="Foreground" Duration="0:0:0.15" Easing="CubicEaseOut" />
+                </Transitions>
+              </Setter>
+            </Style>
+            <Style Selector="Button.agentchip:pointerover">
+              <Setter Property="Background" Value="{DynamicResource BgHoverBrush}" />
+              <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+            </Style>
+            <Style Selector="Button.agentchip.selected">
+              <Setter Property="Background" Value="{DynamicResource BgRaisedBrush}" />
+              <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
+              <Setter Property="Foreground" Value="{DynamicResource TextPrimaryBrush}" />
+              <Setter Property="FontWeight" Value="Medium" />
+            </Style>
+
             <!-- "Show project": the second line fades in as the row grows to hold it. -->
             <Style Selector="c|EdgeFade.project">
               <Setter Property="Opacity" Value="0" />
@@ -702,23 +735,29 @@
                       <MenuItem Tag="pinfolder" Click="OnPinFolderClick" />
                     </ContextMenu>
                   </Button.ContextMenu>
-                  <Grid ColumnDefinitions="Auto,Auto,Auto,*">
+                  <Grid ColumnDefinitions="Auto,Auto,Auto,Auto,*">
                     <Border Classes="pinmark" Classes.shown="{Binding IsFolderPinned}" Background="Transparent"
                             ToolTip.Tip="Pinned to Alive">
                       <c:Icon Size="11" Data="{StaticResource IconPin}" Stroke="{DynamicResource TextMutedBrush}" />
                     </Border>
-                    <TextBlock Grid.Column="1"
+                    <c:AgentLogo Grid.Column="1"
+                                 Size="13"
+                                 Backend="{Binding Backend}"
+                                 IsVisible="{Binding HasBackend}"
+                                 Margin="0,0,6,0"
+                                 VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="2"
                                Text="{Binding Title}" Classes="grouptitle"
                                TextTrimming="CharacterEllipsis"
                                VerticalAlignment="Center" />
-                    <c:Icon Grid.Column="2"
+                    <c:Icon Grid.Column="3"
                             Classes="sectionchev"
                             Size="11"
                             Margin="5,0,0,0"
                             Data="{StaticResource IconChevronDown}"
                             Stroke="{DynamicResource TextMutedBrush}"
                             VerticalAlignment="Center" />
-                    <TextBlock Grid.Column="3"
+                    <TextBlock Grid.Column="4"
                                Classes="groupcount"
                                Text="{Binding Count}"
                                HorizontalAlignment="Right"
@@ -732,7 +771,7 @@
                         Width="24" Height="24"
                         Foreground="{DynamicResource TextMutedBrush}"
                         IsVisible="{Binding CanStartNew}"
-                        ToolTip.Tip="{Binding Title, StringFormat='New session in {0}'}"
+                        ToolTip.Tip="{Binding NewSessionToolTip}"
                         Click="OnGroupNewClick">
                   <c:Icon Size="13" Data="{StaticResource IconPlus}" />
                 </Button>
@@ -845,6 +884,38 @@
 
           <!-- New, and under it, while a session row is dragged, the zone that pins (or unpins) it. -->
           <StackPanel Grid.Row="2">
+          <!-- Agent filter strip: folds in when sessions from more than one agent exist. -->
+          <Border Name="AgentFilterBar"
+                  Margin="10,6,12,0"
+                  IsVisible="{Binding ShowAgentFilter, Mode=OneTime}"
+                  c:Fold.IsOpen="{Binding ShowAgentFilter}">
+            <ItemsControl ItemsSource="{Binding AgentFilterOptions}">
+              <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate>
+                  <WrapPanel Orientation="Horizontal" ItemSpacing="4" LineSpacing="4" />
+                </ItemsPanelTemplate>
+              </ItemsControl.ItemsPanel>
+              <ItemsControl.ItemTemplate>
+                <DataTemplate x:DataType="vm:AgentFilterOption">
+                  <Button Classes="agentchip"
+                          Classes.selected="{Binding IsSelected}"
+                          Focusable="False"
+                          ToolTip.Tip="{Binding ToolTipText}"
+                          Click="OnAgentFilterClick">
+                    <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
+                      <TextBlock Text="All" IsVisible="{Binding IsAll}" VerticalAlignment="Center" />
+                      <c:AgentLogo Size="13" Backend="{Binding Id}" IsVisible="{Binding HasLogo}" VerticalAlignment="Center" />
+                      <TextBlock Text="{Binding Count}"
+                                 IsVisible="{Binding HasLogo}"
+                                 FontSize="{DynamicResource UiFontSizeTiny}"
+                                 Opacity="0.75"
+                                 VerticalAlignment="Center" />
+                    </StackPanel>
+                  </Button>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </Border>
           <Button Theme="{StaticResource RowButton}"
                   Classes.selected="{Binding IsNewSelected}"
                   Command="{Binding NewSessionCommand}"

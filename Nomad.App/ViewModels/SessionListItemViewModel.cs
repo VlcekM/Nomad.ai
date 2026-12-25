@@ -301,12 +301,31 @@ public sealed partial class SessionGroupHeader(string key, string title) : Obser
     [ObservableProperty]
     public partial int Count { get; set; }
 
-    /// <summary>An Alive folder group: its + opens the new-session page on <see cref="Folder"/>.</summary>
+    /// <summary>
+    /// An Alive folder or agent group: its + opens the new-session page on <see cref="Folder"/> or <see cref="Backend"/>.
+    /// </summary>
     [ObservableProperty]
     public partial bool CanStartNew { get; set; }
 
     /// <summary>The group's folder (pinned, or its newest session's), or null for "No folder".</summary>
     public string? Folder { get; set; }
+
+    /// <summary>
+    /// The group's agent backend (AgentBackends id), or null when not grouped by agent.
+    /// </summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasBackend), nameof(NewSessionToolTip))]
+    public partial string? Backend { get; set; }
+
+    /// <summary>
+    /// An agent group: its heading shows the logo.
+    /// </summary>
+    public bool HasBackend => Backend is not null;
+
+    /// <summary>
+    /// The + button's tooltip.
+    /// </summary>
+    public string NewSessionToolTip => Backend is not null ? $"New {Title} session" : $"New session in {Title}";
 
     /// <summary>A folder group (not "No folder"): its menu pins the folder to the Alive list, or unpins it.</summary>
     public bool CanPin { get; set; }
@@ -314,4 +333,48 @@ public sealed partial class SessionGroupHeader(string key, string title) : Obser
     /// <summary>Pinned to the Alive list: listed there even with no alive session.</summary>
     [ObservableProperty]
     public partial bool IsFolderPinned { get; set; }
+}
+
+/// <summary>
+/// A filter chip in the sidebar's agent filter bar ("All", or one agent).
+/// </summary>
+public sealed partial class AgentFilterOption(string? id, string name) : ObservableObject
+{
+    /// <summary>
+    /// The agent backend id (Nomad.Core.Agents.AgentBackends), or null for "All".
+    /// </summary>
+    public string? Id { get; } = id;
+
+    /// <summary>
+    /// The agent's name.
+    /// </summary>
+    public string Name { get; } = name;
+
+    /// <summary>
+    /// The chip that clears the filter.
+    /// </summary>
+    public bool IsAll => Id is null;
+
+    /// <summary>
+    /// An agent's chip: its logo and count.
+    /// </summary>
+    public bool HasLogo => Id is not null;
+
+    /// <summary>
+    /// The active filter.
+    /// </summary>
+    [ObservableProperty]
+    public partial bool IsSelected { get; set; }
+
+    /// <summary>
+    /// How many listed sessions run on it.
+    /// </summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ToolTipText))]
+    public partial int Count { get; set; }
+
+    /// <summary>
+    /// The name and count, on hover.
+    /// </summary>
+    public string ToolTipText => Id is null ? $"All agents ({Count})" : $"{Name} ({Count})";
 }

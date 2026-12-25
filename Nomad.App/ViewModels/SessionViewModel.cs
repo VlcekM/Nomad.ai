@@ -895,8 +895,11 @@ public sealed partial class SessionViewModel : ObservableObject
         _ = Usage.RefreshAsync();
     }
 
+    /// <summary>
+    /// Picks the agent for a new session.
+    /// </summary>
     [RelayCommand]
-    private void SelectBackend(string id)
+    public void SelectBackend(string id)
     {
         id = AgentBackends.Normalize(id);
         if (!IsNew || Backend == id) return;
