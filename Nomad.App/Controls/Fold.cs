@@ -25,6 +25,7 @@ public static class Fold
     private sealed class Run
     {
         public bool Open;
+        public bool WasClipped;
         public double FromHeight;
         public double ToHeight;
         public double FromOpacity;
@@ -55,6 +56,7 @@ public static class Fold
             return;
         }
 
+        var wasClipped = Runs.TryGetValue(control, out var previous) ? previous.WasClipped : control.ClipToBounds;
         var from = control.IsVisible ? control.Bounds.Height : 0;
         var opacity = control.IsVisible ? control.Opacity : 0;
         control.ClipToBounds = true;
@@ -75,7 +77,7 @@ public static class Fold
 
         // Each change asks a frame of its own: one asked earlier may never come (the window hidden meanwhile), and waiting on
         // it would leave the control folded at 0 for good. A frame of a run since replaced does nothing.
-        var run = new Run { Open = open, FromHeight = from, ToHeight = to, FromOpacity = opacity };
+        var run = new Run { Open = open, WasClipped = wasClipped, FromHeight = from, ToHeight = to, FromOpacity = opacity };
         Runs[control] = run;
         top.RequestAnimationFrame(t => Step(control, run, t));
     }
@@ -114,6 +116,7 @@ public static class Fold
         // Settled: give the height back to layout (the content may still grow), or hide.
         Runs.Remove(control);
         control.IsVisible = run.Open;
+        control.ClipToBounds = run.WasClipped;
         control.Height = double.NaN;
         control.Opacity = 1;
         transform.Y = 0;

@@ -519,6 +519,11 @@ public sealed partial class MainViewModel : ObservableObject
     /// </summary>
     public Func<int> SidebarRowCapacity { get; set; } = static () => 150;
 
+    /// <summary>
+    /// Wraps a sidebar list update so moved rows glide to their new places and new ones fade in. Set by the window.
+    /// </summary>
+    public Action<Action> AnimateSidebarChange { get; set; } = static apply => apply();
+
     /// <summary>The sliders menu's "Group by" choices.</summary>
     public IReadOnlyList<MenuOption> GroupingOptions { get; } =
     [
@@ -2027,6 +2032,7 @@ public sealed partial class MainViewModel : ObservableObject
     /// <summary>Brings the list's rows in line with these summaries (keeping the rows of sessions still there).</summary>
     private void MergeSummaries(IReadOnlyList<SessionSummary> summaries)
     {
+        var wasEmpty = _all.Count == 0;
         DropDuplicateRows(); // A duplicate would make ToDictionary throw, and the list would never refresh again.
         var byId = _all.ToDictionary(s => s.SessionId, StringComparer.Ordinal);
         var archived = new HashSet<string>(Settings.ArchivedSessions, StringComparer.Ordinal);
@@ -2103,7 +2109,7 @@ public sealed partial class MainViewModel : ObservableObject
             vm.IsSelected = Current.SessionId is not null && vm.SessionId == Current.SessionId;
         }
 
-        ApplyFilter();
+        ApplyFilter(animate: !wasEmpty);
     }
 
     /// <summary>Sessions in a worktree learn whether its branch has been merged into the repository (local git only).</summary>
@@ -2256,7 +2262,7 @@ public sealed partial class MainViewModel : ObservableObject
     /// <summary>Every listed session, newest first (archived ones too): what the session search looks through.</summary>
     public IReadOnlyList<SessionListItemViewModel> SearchableSessions() => _all;
 
-    private void ApplyFilter()
+    private void ApplyFilter(bool animate = true)
     {
         DropDuplicateRows();
         var query = SearchText.Trim();
@@ -2280,12 +2286,29 @@ public sealed partial class MainViewModel : ObservableObject
             }
         }
 
-        SyncList(Alive, Group(alive, [], Settings.AliveGrouping, "Alive:"));
-        SyncList(Recents, Group(list.Where(s => !s.IsAlive && !s.IsArchived).ToList(), list.Where(s => !s.IsAlive && s.IsArchived).ToList(), Settings.SessionGrouping, ""));
-        HasAlive = Alive.Count > 0;
-        AliveCount = alive.Count;
-        HasNoSessions = _all.Count == 0 && !IsLoadingSessions;
-        ShowSessionsSkeleton = _all.Count == 0 && IsLoadingSessions;
+        var nextAlive = Group(alive, [], Settings.AliveGrouping, "Alive:");
+        var nextRecents = Group(list.Where(s => !s.IsAlive && !s.IsArchived).ToList(), list.Where(s => !s.IsAlive && s.IsArchived).ToList(), Settings.SessionGrouping, "");
+        var changed = HasListChange(Alive, nextAlive) || HasListChange(Recents, nextRecents);
+
+        void Apply()
+        {
+            SyncList(Alive, nextAlive);
+            SyncList(Recents, nextRecents);
+            HasAlive = Alive.Count > 0;
+            AliveCount = alive.Count;
+            HasNoSessions = _all.Count == 0 && !IsLoadingSessions;
+            ShowSessionsSkeleton = _all.Count == 0 && IsLoadingSessions;
+        }
+
+        if (animate && !IsLoadingSessions && changed)
+        {
+            AnimateSidebarChange(Apply);
+        }
+        else
+        {
+            Apply();
+        }
+
         NumberRows();
     }
 
@@ -2462,18 +2485,15 @@ public sealed partial class MainViewModel : ObservableObject
     }
 
     /// <summary>
-    /// Unforks a session: it becomes a standalone one, listed in its own place with its project line. The row folds away and
-    /// unfolds there.
+    /// Unforks a session: it becomes a standalone one, gliding to its own place with its project line.
     /// </summary>
-    public async Task UnforkAsync(SessionListItemViewModel item)
+    public Task UnforkAsync(SessionListItemViewModel item)
     {
-        await FoldAwayAsync([item]);
         Settings.ForkedSessions.Remove(item.SessionId);
         SaveSettings();
         item.ParentSessionId = null;
         ApplyFilter();
-        await Task.Delay(30);
-        item.IsLeaving = false;
+        return Task.CompletedTask;
     }
 
     /// <summary>
@@ -2500,7 +2520,7 @@ public sealed partial class MainViewModel : ObservableObject
         var rows = GroupRows(entries, header);
         SetLeaving(rows, true);
         await Task.Delay(200);
-        ApplyFilter();
+        ApplyFilter(animate: false);
         SetLeaving(rows, false);
     }
 
@@ -2517,7 +2537,7 @@ public sealed partial class MainViewModel : ObservableObject
         // screenful: rows at 0 height all fit in view, so folding every one would build them all. The rest wait, or they would
         // show under the heading while those above them are still folded.
         var before = GroupRows(entries, header).ToHashSet();
-        ApplyFilter();
+        ApplyFilter(animate: false);
         var capacity = SidebarRowCapacity();
         DropRowsBeyond(entries, header, capacity);
         var entering = GroupRows(entries, header).Where(row => !before.Contains(row)).ToList();
@@ -2526,7 +2546,7 @@ public sealed partial class MainViewModel : ObservableObject
         SetLeaving(entering, false);
 
         await Task.Delay(200);
-        ApplyFilter();
+        ApplyFilter(animate: false);
     }
 
     /// <summary>
@@ -2760,11 +2780,10 @@ public sealed partial class MainViewModel : ObservableObject
 
     /// <summary>
     /// Pins a session (to the top of its list, kept alive and out of auto-archive) or unpins it. Pinning an archived
-    /// one brings it back. The row folds away and unfolds in its new place.
+    /// one brings it back. The row glides to its new place.
     /// </summary>
-    public async Task TogglePinnedAsync(SessionListItemViewModel item)
+    public Task TogglePinnedAsync(SessionListItemViewModel item)
     {
-        await FoldAwayAsync([item]);
         var pin = !item.IsPinned;
         Settings.PinnedSessions.Remove(item.SessionId);
         if (pin)
@@ -2779,8 +2798,7 @@ public sealed partial class MainViewModel : ObservableObject
         SaveSettings();
         item.IsPinned = pin;
         ApplyFilter();
-        await Task.Delay(30);
-        item.IsLeaving = false;
+        return Task.CompletedTask;
     }
 
     // ------------------------------------------------------------------ archive and delete
@@ -3012,6 +3030,22 @@ public sealed partial class MainViewModel : ObservableObject
 
         GoBackCommand.NotifyCanExecuteChanged();
         GoForwardCommand.NotifyCanExecuteChanged();
+    }
+
+    /// <summary>
+    /// Whether <paramref name="current"/> and <paramref name="next"/> differ in length or item identity at any position.
+    /// </summary>
+    private static bool HasListChange<T>(ObservableCollection<T> current, List<T> next)
+        where T : class
+    {
+        if (current.Count != next.Count) return true;
+
+        for (var i = 0; i < next.Count; i++)
+        {
+            if (!ReferenceEquals(current[i], next[i])) return true;
+        }
+
+        return false;
     }
 
     internal static void SyncList<T>(ObservableCollection<T> target, List<T> list)

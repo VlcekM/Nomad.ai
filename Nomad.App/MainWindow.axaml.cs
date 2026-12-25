@@ -21,6 +21,11 @@ public partial class MainWindow : Window
 {
     private readonly MainViewModel _vm;
 
+    /// <summary>
+    /// Coordinates glide and entrance animations for the sidebar's Alive and Idle lists.
+    /// </summary>
+    private readonly Controls.SidebarMotion _sidebarMotion;
+
     private const int DwmwaCloak = 13;
 
     /// <summary>
@@ -231,6 +236,8 @@ public partial class MainWindow : Window
         Sidebar.PointerCaptureLost += (_, _) => EndRowDrag(drop: false);
         vm.IsRowShown = IsRowShown;
         vm.SidebarRowCapacity = () => (int)Math.Ceiling(SessionListScroll.Viewport.Height / SessionRowHeight) + 1;
+        _sidebarMotion = new Controls.SidebarMotion(SessionListScroll, AliveHeader, AlivePanel, AliveList, IdleHeader, IdleList);
+        vm.AnimateSidebarChange = _sidebarMotion.Animate;
 
         if (vm.Dev.Overlays.Count > 0)
         {

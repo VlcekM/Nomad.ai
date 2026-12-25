@@ -888,7 +888,7 @@
           <StackPanel Margin="0,0,0,8">
 
           <!-- Alive: sessions with a running CLI process. The heading folds the list. -->
-          <Grid Classes="listheader" ColumnDefinitions="Auto,*,Auto" Margin="8,18,11,3" Height="24" Background="Transparent"
+          <Grid Name="AliveHeader" Classes="listheader" ColumnDefinitions="Auto,*,Auto" Margin="8,18,11,3" Height="24" Background="Transparent"
                 IsVisible="{Binding HasAlive}">
             <Button Grid.ColumnSpan="3"
                     Theme="{StaticResource RowButton}"
@@ -955,7 +955,7 @@
             </Button>
           </Grid>
           <!-- IsVisible once at start: Fold only acts on a change, so a list folded in the last run starts folded. -->
-          <Panel IsVisible="{Binding HasAlive}">
+          <Panel Name="AlivePanel" IsVisible="{Binding HasAlive}">
             <ItemsControl Name="AliveList"
                           ItemsSource="{Binding Alive}"
                           IsVisible="{Binding !IsAliveCollapsed, Mode=OneTime}"
@@ -969,7 +969,7 @@
           </Panel>
 
           <!-- Idle header: the heading folds the list. -->
-          <Grid Classes="listheader" ColumnDefinitions="Auto,*,Auto" Margin="8,18,11,2" Height="24" Background="Transparent">
+          <Grid Name="IdleHeader" Classes="listheader" ColumnDefinitions="Auto,*,Auto" Margin="8,18,11,2" Height="24" Background="Transparent">
             <!-- The whole heading folds the list; the list options button sits on top of it. -->
             <Button Grid.ColumnSpan="3"
                     Theme="{StaticResource RowButton}"
