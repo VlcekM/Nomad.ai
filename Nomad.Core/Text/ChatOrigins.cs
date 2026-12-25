@@ -54,10 +54,10 @@ public static partial class ChatOrigins
     [GeneratedRegex(@"([\w-]+)=""([^""]*)""")]
     private static partial Regex Attribute();
 
-    // Nomad's send_to_chat envelope: Message from chat "X" (Agent, id …), sent with Nomad's send_to_chat. …\n\nbody
-    [GeneratedRegex(@"\A\s*Message from chat ""(?<name>[^\r\n]*?)"" \((?<agent>[^,()\r\n]+), id [^)\r\n]*\), sent with Nomad's send_to_chat\.[^\r\n]*\r?\n\r?\n(?<body>.*)\z", RegexOptions.Singleline)]
+    // Nomad's send_to_chat / start_chat envelope: Message from chat "X" (Agent, id …), sent with Nomad's send_to_chat. …\n\nbody
+    [GeneratedRegex(@"\A\s*Message from chat ""(?<name>[^\r\n]*?)"" \((?<agent>[^,()\r\n]+), id [^)\r\n]*\), sent with Nomad's (?:send_to_chat|start_chat)\.[^\r\n]*\r?\n\r?\n(?<body>.*)\z", RegexOptions.Singleline)]
     private static partial Regex NomadNamed();
 
-    [GeneratedRegex(@"\A\s*Message from another chat, sent with Nomad's send_to_chat[^\r\n]*\r?\n\r?\n(?<body>.*)\z", RegexOptions.Singleline)]
+    [GeneratedRegex(@"\A\s*Message from another chat, sent with Nomad's (?:send_to_chat|start_chat)[^\r\n]*\r?\n\r?\n(?<body>.*)\z", RegexOptions.Singleline)]
     private static partial Regex NomadAnonymous();
 }

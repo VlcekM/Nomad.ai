@@ -924,7 +924,7 @@ public sealed class DaemonHubService : IAsyncDisposable
     /// <summary>
     /// Changes the settings on disk and pushes the changed session flags to the hub.
     /// </summary>
-    private bool MutateSettings(Action<NomadSettings> mutate) => MutateSettings(mutate, pushToHub: true);
+    public bool MutateSettings(Action<NomadSettings> mutate) => MutateSettings(mutate, pushToHub: true);
 
     /// <summary>
     /// Changes the settings on disk, optionally pushes the changed session flags to the hub, and reports it; false when it could not be saved.

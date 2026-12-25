@@ -30,7 +30,7 @@ internal sealed class NomadSessionServer(string workingDirectory, string? chatKe
     /// Whether <paramref name="toolName"/> is one of this server's tools, as the CLI names it (mcp__nomad_session__…).
     /// </summary>
     public static bool Owns(string? toolName) =>
-        toolName is FolderMoveTool.ToolName or NewChatTool.ToolName or ListChatsToolName or SendToChatToolName;
+        toolName is FolderMoveTool.ToolName or NewChatTool.ToolName or ListChatsToolName or SendToChatToolName or StartChatToolName;
 
     /// <summary>
     /// The listing chat tool as Claude calls it.
@@ -41,6 +41,11 @@ internal sealed class NomadSessionServer(string workingDirectory, string? chatKe
     /// The sending chat tool as Claude calls it.
     /// </summary>
     public const string SendToChatToolName = "mcp__nomad_session__" + ChatTools.SendName;
+
+    /// <summary>
+    /// The chat-spawning tool as Claude calls it.
+    /// </summary>
+    public const string StartChatToolName = "mcp__nomad_session__" + ChatTools.StartName;
 
     /// <summary>
     /// Answers one JSON-RPC message from the CLI; null for a notification, which needs no response.
@@ -123,7 +128,9 @@ internal sealed class NomadSessionServer(string workingDirectory, string? chatKe
             NewChatTool.Name => NewChatTool.Call(parameters),
             ChatTools.SendName when !mainAgent =>
                 ToolResult("Only the main conversation can message another chat. Return the message to your parent agent.", error: true),
-            ChatTools.ListName or ChatTools.SendName => await ChatTools.CallAsync(name, parameters, chatKey).ConfigureAwait(false),
+            ChatTools.StartName when !mainAgent =>
+                ToolResult("Only the main conversation can start another chat. Return the request to your parent agent.", error: true),
+            ChatTools.ListName or ChatTools.SendName or ChatTools.StartName => await ChatTools.CallAsync(name, parameters, chatKey).ConfigureAwait(false),
             _ => ToolResult($"Unknown tool: {name}.", error: true),
         };
     }

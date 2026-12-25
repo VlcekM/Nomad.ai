@@ -54,11 +54,13 @@ internal static class Program
         await using var host = new SessionHost(store, options.RawLogPath);
         var resolveTitle = DaemonChatDirectory.CreateTitleResolver(store, settingsPath);
         var desk = new DaemonAgentDesk(host, resolveTitle);
-        ChatTools.Directory = new DaemonChatDirectory(host, resolveTitle);
+        var chatDirectory = new DaemonChatDirectory(host, resolveTitle, settingsPath);
+        ChatTools.Directory = chatDirectory;
         AgentTools.Desk = desk;
         ChatBridge.Listen();
 
         await using var hub = new DaemonHubService(host, store, settingsPath);
+        chatDirectory.MutateSettings = mutate => hub.MutateSettings(mutate);
         await hub.StartAsync().ConfigureAwait(false);
 
         await using var server = new DaemonPipeServer(host, options.PipeName, onShutdownRequested: () => shutdownCts.Cancel(), hub: hub);

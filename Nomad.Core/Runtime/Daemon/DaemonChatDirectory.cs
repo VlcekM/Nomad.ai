@@ -1,4 +1,5 @@
 using Nomad.Core.Agents;
+using Nomad.Core.Antigravity;
 using Nomad.Core.Sessions;
 using Nomad.Core.Settings;
 
@@ -6,7 +7,7 @@ namespace Nomad.Core.Runtime.Daemon;
 
 /// <summary>
 /// Daemon-side <see cref="IChatDirectory"/> backing <c>list_chats</c>, <c>send_to_chat</c>, and
-/// <c>end_goal</c> across all sessions hosted in <c>Nomad.Daemon</c>.
+/// <c>start_chat</c> across all sessions hosted in <c>Nomad.Daemon</c>.
 /// </summary>
 public sealed class DaemonChatDirectory : IChatDirectory
 {
@@ -16,7 +17,12 @@ public sealed class DaemonChatDirectory : IChatDirectory
     private const int MaxSends = 10;
 
     /// <summary>
-    /// The period the send limit counts over.
+    /// How many new chats one chat may start within <see cref="SendWindow"/>.
+    /// </summary>
+    private const int MaxSpawns = 10;
+
+    /// <summary>
+    /// The period the send and spawn limits count over.
     /// </summary>
     private static readonly TimeSpan SendWindow = TimeSpan.FromMinutes(5);
 
@@ -31,7 +37,12 @@ public sealed class DaemonChatDirectory : IChatDirectory
     private readonly Func<string, string, string?, string> _titleResolver;
 
     /// <summary>
-    /// Guards <see cref="_sends"/>.
+    /// Optional path to <c>settings.json</c> for defaults and Antigravity session registration when starting chats.
+    /// </summary>
+    private readonly string? _settingsPath;
+
+    /// <summary>
+    /// Guards <see cref="_sends"/> and <see cref="_spawns"/>.
     /// </summary>
     private readonly Lock _rateLock = new();
 
@@ -41,14 +52,26 @@ public sealed class DaemonChatDirectory : IChatDirectory
     private readonly Dictionary<string, Queue<DateTime>> _sends = new(StringComparer.Ordinal);
 
     /// <summary>
+    /// When each chat started its recent chats, by chat key.
+    /// </summary>
+    private readonly Dictionary<string, Queue<DateTime>> _spawns = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// Optional callback used to persist settings updates (such as newly spawned Antigravity chats) through the hub service.
+    /// </summary>
+    public Action<Action<NomadSettings>>? MutateSettings { get; set; }
+
+    /// <summary>
     /// Creates a chat directory over <paramref name="host"/>, falling back to session ids when <paramref name="titleResolver"/> is omitted.
     /// </summary>
     public DaemonChatDirectory(
         ISessionHost host,
-        Func<string, string, string?, string>? titleResolver = null)
+        Func<string, string, string?, string>? titleResolver = null,
+        string? settingsPath = null)
     {
         _host = host;
         _titleResolver = titleResolver ?? ((sessionId, _, _) => sessionId);
+        _settingsPath = settingsPath;
     }
 
     /// <summary>
@@ -104,6 +127,172 @@ public sealed class DaemonChatDirectory : IChatDirectory
         catch (Exception ex)
         {
             throw new ChatMessageException($"\"{targetTitle}\" could not be sent the message: {ex.Message}");
+        }
+    }
+
+    /// <summary>
+    /// Starts a new Nomad-managed chat on the requested backend, sends it the initial prompt, and returns its id and summary.
+    /// </summary>
+    public async Task<string> StartAsync(string? callerKey, StartChatRequest request)
+    {
+        if (callerKey is not null && !TryCount(_spawns, callerKey, MaxSpawns))
+        {
+            throw new ChatMessageException($"This chat has started {MaxSpawns} chats in the last {SendWindow.TotalMinutes:0} minutes. " +
+                "Stop and check with the user before starting more.");
+        }
+
+        var settings = LoadCurrentSettings();
+        var sender = callerKey is null ? null : _host.Find(callerKey);
+        var backend = ChatTools.ResolveBackend(request.Backend, sender?.Backend ?? settings.DefaultBackend);
+        var model = ChatTools.ResolveModel(backend, request.Model, settings);
+        var effort = string.IsNullOrWhiteSpace(request.Effort) ? settings.DefaultEffort : request.Effort.Trim();
+        var mode = ChatTools.NormalizeMode(request.Mode, sender?.PermissionMode ?? settings.DefaultPermissionMode);
+        var folder = ResolveStartFolder(request.Folder, sender?.WorkingDirectory, settings);
+
+        var key = Guid.NewGuid().ToString("N");
+        var runtime = _host.GetOrCreate(key, backend);
+        if (runtime is SessionRuntime sessionRuntime) sessionRuntime.AutoDrainQueueWhenIdle = true;
+
+        var options = BuildStartOptions(backend, folder, key, model, effort, mode, settings);
+        var senderInfo = DescribeSender(sender);
+        var envelope = ChatTools.SpawnEnvelope(senderInfo, request.Prompt);
+
+        try
+        {
+            if (runtime is SessionRuntime sr)
+            {
+                await sr.EnsureStartedAsync(options).ConfigureAwait(false);
+                await sr.EnqueueOrSendAsync(envelope, from: senderInfo?.Title).ConfigureAwait(false);
+            }
+            else
+            {
+                await runtime.StartAsync(options).ConfigureAwait(false);
+                await runtime.SendPromptAsync(envelope).ConfigureAwait(false);
+            }
+        }
+        catch (Exception ex)
+        {
+            await _host.RemoveAsync(key).ConfigureAwait(false);
+            throw new ChatMessageException($"Could not start {AgentBackends.Name(backend)} chat: {ex.Message}");
+        }
+
+        await WaitForSessionIdAsync(runtime).ConfigureAwait(false);
+        RegisterSpawnedAntigravitySession(backend, runtime.SessionId, folder, request);
+
+        var id = runtime.SessionId ?? key;
+        var modelLabel = string.IsNullOrWhiteSpace(model) ? "" : $" on {model}";
+        return $"Started {AgentBackends.Name(backend)} chat{modelLabel} (id {id}) in {folder}. It is working on your prompt now and can be messaged with send_to_chat.";
+    }
+
+    /// <summary>
+    /// Loads the latest settings from <see cref="_settingsPath"/>, falling back to defaults when unavailable.
+    /// </summary>
+    private NomadSettings LoadCurrentSettings()
+    {
+        if (!string.IsNullOrWhiteSpace(_settingsPath) && SettingsStore.TryLoad(_settingsPath, out var loaded) && loaded is not null)
+        {
+            return loaded;
+        }
+
+        return new NomadSettings();
+    }
+
+    /// <summary>
+    /// Resolves the working directory for a spawned chat: the requested folder (must exist), else the caller's folder,
+    /// else the last used folder, else the user profile folder.
+    /// </summary>
+    private static string ResolveStartFolder(string? requested, string? callerFolder, NomadSettings settings)
+    {
+        if (!string.IsNullOrWhiteSpace(requested))
+        {
+            var trimmed = requested.Trim();
+            if (!Directory.Exists(trimmed)) throw new ChatMessageException($"Folder \"{trimmed}\" does not exist.");
+
+            return Path.GetFullPath(trimmed);
+        }
+
+        if (!string.IsNullOrWhiteSpace(callerFolder) && Directory.Exists(callerFolder)) return callerFolder;
+        if (!string.IsNullOrWhiteSpace(settings.LastFolder) && Directory.Exists(settings.LastFolder)) return settings.LastFolder;
+
+        return Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+    }
+
+    /// <summary>
+    /// Builds <see cref="AgentStartOptions"/> for a newly spawned chat.
+    /// </summary>
+    private static AgentStartOptions BuildStartOptions(
+        string backend,
+        string folder,
+        string key,
+        string? model,
+        string? effort,
+        string mode,
+        NomadSettings settings) => new()
+    {
+        WorkingDirectory = folder,
+        Model = model,
+        Effort = effort,
+        PermissionMode = mode,
+        PromptSuggestions = settings.PromptSuggestions,
+        RichResponses = settings.RichResponses,
+        SuggestNewChats = settings.SuggestsNewChatsIn(folder),
+        WorkflowSize = settings.WorkflowSize,
+        ThinkingDisplay = settings.ShowThinking ? "full" : null,
+        SystemPromptFile = settings.SystemPromptFor(folder, codex: backend == AgentBackends.Codex),
+        ChatKey = key,
+    };
+
+    /// <summary>
+    /// Waits briefly for the backend to assign its session id so the caller can address the chat immediately.
+    /// </summary>
+    private static async Task WaitForSessionIdAsync(ISessionRuntime runtime)
+    {
+        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(5);
+        while (runtime.SessionId is null && DateTime.UtcNow < deadline && runtime.IsProcessRunning)
+        {
+            await Task.Delay(100).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>
+    /// Records a newly spawned Antigravity session in settings (and writes an explicit title if given) so it appears
+    /// in Nomad's sidebar and survives restarts.
+    /// </summary>
+    private void RegisterSpawnedAntigravitySession(string backend, string? sessionId, string folder, StartChatRequest request)
+    {
+        if (backend != AgentBackends.Antigravity || string.IsNullOrWhiteSpace(sessionId)) return;
+
+        var title = string.IsNullOrWhiteSpace(request.Title)
+            ? SessionTitles.Shorten(request.Prompt.ReplaceLineEndings(" ").Trim())
+            : request.Title.Trim();
+
+        if (!string.IsNullOrWhiteSpace(request.Title)) AntigravityTitles.Write(sessionId, title);
+
+        void Record(NomadSettings s)
+        {
+            if (!s.AntigravitySessions.ContainsKey(sessionId))
+            {
+                s.AntigravitySessions[sessionId] = new SessionSummary(
+                    sessionId,
+                    "",
+                    folder,
+                    title,
+                    DateTime.UtcNow,
+                    0,
+                    Backend: AgentBackends.Antigravity);
+            }
+        }
+
+        if (MutateSettings is { } mutate)
+        {
+            mutate(Record);
+            return;
+        }
+
+        if (!string.IsNullOrWhiteSpace(_settingsPath) && SettingsStore.TryLoad(_settingsPath, out var fresh) && fresh is not null)
+        {
+            Record(fresh);
+            SettingsStore.Save(fresh, _settingsPath);
         }
     }
 
@@ -260,13 +449,18 @@ public sealed class DaemonChatDirectory : IChatDirectory
     /// <summary>
     /// Counts a send against the caller's limit; returns false without counting when the limit is exhausted.
     /// </summary>
-    private bool TryCountSend(string callerKey)
+    private bool TryCountSend(string callerKey) => TryCount(_sends, callerKey, MaxSends);
+
+    /// <summary>
+    /// Counts an action in <paramref name="buckets"/> against <paramref name="limit"/> within <see cref="SendWindow"/>.
+    /// </summary>
+    private bool TryCount(Dictionary<string, Queue<DateTime>> buckets, string callerKey, int limit)
     {
         lock (_rateLock)
         {
-            if (!_sends.TryGetValue(callerKey, out var times))
+            if (!buckets.TryGetValue(callerKey, out var times))
             {
-                _sends[callerKey] = times = new Queue<DateTime>();
+                buckets[callerKey] = times = new Queue<DateTime>();
             }
 
             var now = DateTime.UtcNow;
@@ -275,7 +469,7 @@ public sealed class DaemonChatDirectory : IChatDirectory
                 times.Dequeue();
             }
 
-            if (times.Count >= MaxSends) return false;
+            if (times.Count >= limit) return false;
 
             times.Enqueue(now);
             return true;

@@ -131,6 +131,23 @@ public sealed partial class MainViewModel
         return session;
     }
 
+    /// <summary>
+    /// A chat another chat spawns via <c>start_chat</c>: runs in the background without switching the active chat.
+    /// </summary>
+    public SessionViewModel StartSpawnedChat(string backend, string folder, string? model, string? effort, string mode)
+    {
+        var session = new SessionViewModel(this, folder, backend)
+        {
+            StartsInPlace = true,
+            PermissionMode = mode,
+        };
+        if (!string.IsNullOrWhiteSpace(model)) session.Model = model;
+        if (!string.IsNullOrWhiteSpace(effort)) session.Effort = effort;
+
+        _starting.Add(session);
+        return session;
+    }
+
     /// <summary>A phone's chat that failed to start: no longer counted as starting.</summary>
     public void DropPhoneChat(SessionViewModel session) => _starting.Remove(session);
 
