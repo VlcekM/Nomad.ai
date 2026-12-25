@@ -3,6 +3,11 @@
 Released with tags `v<version>` by `.github/workflows/release.yml`, which needs a non-empty `## v<version>` section here.
 Newest first: the newest heading is also the version of local builds (`Directory.Build.props`).
 
+## v5.2.2
+
+- Agents (Codex, Antigravity, and Claude Code) can now spawn new Nomad-managed chats on any backend via the `start_chat` MCP tool, so spawned chats appear live in the sidebar and can be messaged with `send_to_chat`.
+- Sidebar chat additions, reorders, and moves between Alive and Idle now animate smoothly.
+
 ## v5.2.1
 
 - Turn on **Require explicit effort** in Settings → Agents to hide Default and choose a reasoning level before sending. Nomad remembers your choice for each model.
