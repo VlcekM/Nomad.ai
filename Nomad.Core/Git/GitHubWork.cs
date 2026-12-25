@@ -24,6 +24,7 @@ public sealed record WorkAssignee(string Login, string AvatarUrl)
 /// </summary>
 /// <param name="Branch">A pull request's head branch; empty for an issue.</param>
 /// <param name="ReviewDecision">"APPROVED", "CHANGES_REQUESTED", "REVIEW_REQUIRED" or empty.</param>
+/// <param name="IssueType">An issue's GitHub issue type name (e.g. "Bug"); empty when unset or for pull requests.</param>
 public sealed record WorkItem(
     WorkKind Kind,
     int Number,
@@ -36,7 +37,8 @@ public sealed record WorkItem(
     string Branch = "",
     string ReviewDecision = "",
     int CommentCount = 0,
-    IReadOnlyList<WorkAssignee>? Assignees = null);
+    IReadOnlyList<WorkAssignee>? Assignees = null,
+    string IssueType = "");
 
 /// <summary>
 /// A repository's open pull requests and issues, read in <see cref="Folder"/> (the first local checkout of it).
@@ -78,7 +80,7 @@ public static class GitHubWork
     private const string BugQuery = """
         query($owner: String!, $name: String!, $direction: OrderDirection!, $cursor: String) {
           repository(owner: $owner, name: $name) {
-            issues(first: 100, after: $cursor, states: OPEN, labels: ["bug"], orderBy: {field: CREATED_AT, direction: $direction}) {
+            issues(first: 100, after: $cursor, filterBy: {states: OPEN, type: "Bug"}, orderBy: {field: CREATED_AT, direction: $direction}) {
               nodes { number url assignees(first: 1) { totalCount } }
               pageInfo { hasNextPage endCursor }
             }
@@ -108,7 +110,7 @@ public static class GitHubWork
           assignees(first: 10) { nodes { login avatarUrl(size: 48) } }
         }
         fragment IssueRow on Issue {
-          number title url author { login } updatedAt labels(first: 100) { nodes { name } }
+          number title url author { login } updatedAt issueType { name } labels(first: 100) { nodes { name } }
           comments { totalCount }
           assignees(first: 10) { nodes { login avatarUrl(size: 48) } }
         }
@@ -279,12 +281,13 @@ public static class GitHubWork
         var draft = e.TryGetProperty("isDraft", out var d) && d.ValueKind == JsonValueKind.True;
 
         var comments = e.TryGetProperty("comments", out var c) && c.ValueKind == JsonValueKind.Object ? Int(c, "totalCount") : 0;
+        var issueType = e.TryGetProperty("issueType", out var t) && t.ValueKind == JsonValueKind.Object ? Str(t, "name") : "";
         var labels = Nodes(e, "labels").Select(l => Str(l, "name")).Where(n => n.Length > 0).ToArray();
         var assignees = Nodes(e, "assignees").Select(a => new WorkAssignee(Str(a, "login"), Str(a, "avatarUrl")))
             .Where(a => a.Login.Length > 0).ToArray();
 
         return new WorkItem(kind, Int(e, "number"), Str(e, "title"), Str(e, "url"), author, updated, labels, draft,
-            Str(e, "headRefName"), Str(e, "reviewDecision"), comments, assignees);
+            Str(e, "headRefName"), Str(e, "reviewDecision"), comments, assignees, issueType);
     }
 
     /// <summary>

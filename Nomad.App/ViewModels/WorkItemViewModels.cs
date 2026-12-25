@@ -93,7 +93,8 @@ public sealed partial class WorkRowViewModel(WorkItem item) : ObservableObject
     /// <summary>
     /// Eligible for the repository's bulk bug selection.
     /// </summary>
-    public bool IsUnassignedBug => IsIssue && !IsLeaving && !HasAssignees && Labels.Contains("bug", StringComparer.OrdinalIgnoreCase);
+    public bool IsUnassignedBug => IsIssue && !IsLeaving && !HasAssignees
+        && Item.IssueType.Equals("Bug", StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// Keeps the avatar controls in place when refresh returns the same assignees.

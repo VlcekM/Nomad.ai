@@ -223,8 +223,9 @@ public sealed partial class WorkPageViewModel : ObservableObject
         WorkItem Pr(int n, string title, string author, double hours, string[] labels, bool draft = false, string review = "") =>
             new(WorkKind.PullRequest, n, title, $"https://github.com/sample/Demo.App/pull/{n}", author, now.AddHours(-hours), labels, draft,
                 $"pr-{n}", review);
-        WorkItem Issue(int n, string title, string author, double hours, string[] labels) =>
-            new(WorkKind.Issue, n, title, $"https://github.com/sample/Demo.App/issues/{n}", author, now.AddHours(-hours), labels);
+        WorkItem Issue(int n, string title, string author, double hours, string[] labels, string issueType = "") =>
+            new(WorkKind.Issue, n, title, $"https://github.com/sample/Demo.App/issues/{n}", author, now.AddHours(-hours), labels,
+                IssueType: issueType);
 
         yield return new RepoWork("sample/Demo.App", Path.GetTempPath(),
         [
@@ -233,14 +234,14 @@ public sealed partial class WorkPageViewModel : ObservableObject
             Pr(39, "Fix a crash when the project folder is removed", "cyril", 75, ["bug"], review: "CHANGES_REQUESTED"),
         ],
         [
-            Issue(40, "Sign-in loops forever on Safari", "dana", 5, ["bug"]) with
+            Issue(40, "Sign-in loops forever on Safari", "dana", 5, ["bug"], "Bug") with
             {
                 CommentCount = 12,
                 Assignees = [new("octocat", "https://github.com/octocat.png?size=48")],
             },
-            Issue(37, "Export the report as CSV", "ann", 200, ["enhancement"]),
-            Issue(36, "Restore the last active tab on startup", "lee", 32, ["bug"]),
-            Issue(31, "Keyboard focus escapes the search dialog", "ann", 48, ["bug", "ui"]),
+            Issue(37, "Export the report as CSV", "ann", 200, ["enhancement"], "Feature"),
+            Issue(36, "Restore the last active tab on startup", "lee", 32, ["bug"], "Bug"),
+            Issue(31, "Keyboard focus escapes the search dialog", "ann", 48, ["bug", "ui"], "Bug"),
         ]);
     }
 
