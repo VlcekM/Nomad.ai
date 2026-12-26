@@ -3,6 +3,13 @@
 Released with tags `v<version>` by `.github/workflows/release.yml`, which needs a non-empty `## v<version>` section here.
 Newest first: the newest heading is also the version of local builds (`Directory.Build.props`).
 
+## v5.2.3
+
+- Rich response highlights under the header now use a greener default shade (`ReplyHighlightBrush`) and support multiple inline colors with `[color:text]`, for example `[red:17.0] to [green:7.0 ms]`.
+- Rich response charts now cap at Narrow width (760 px) while staying left-aligned even in wider transcripts, controlled by **Keep charts narrow** in Settings → Appearance → Layout.
+- Group and filter sidebar sessions by agent in the Alive and Idle lists.
+- Pull requests & issues: filter unassigned bugs by GitHub issue type instead of label.
+
 ## v5.2.2
 
 - Agents (Codex, Antigravity, and Claude Code) can now spawn new Nomad-managed chats on any backend via the `start_chat` MCP tool, so spawned chats appear live in the sidebar and can be messaged with `send_to_chat`.
