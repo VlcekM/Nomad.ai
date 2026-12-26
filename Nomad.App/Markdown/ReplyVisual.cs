@@ -1,11 +1,12 @@
 using System.Globalization;
+using System.Text.RegularExpressions;
 
 namespace Nomad.App.Markdown;
 
 /// <summary>
 /// A small, bounded data format for inline visuals. Images are limited to local PNGs or HTTPS PNG URLs.
 /// </summary>
-internal sealed record ReplyVisual(string Kind, string Title, string Highlight, string Subtitle, List<ReplyRow> Rows, Uri? Source)
+internal sealed partial record ReplyVisual(string Kind, string Title, string Highlight, string Subtitle, List<ReplyRow> Rows, Uri? Source)
 {
     /// <summary>
     /// Full-size illustration or header thumbnail, loaded by the regular chat viewer.
@@ -96,7 +97,44 @@ internal sealed record ReplyVisual(string Kind, string Title, string Highlight, 
     /// Preserve empty optional fields, including a subtitle without a highlight.
     /// </summary>
     private static string[] Fields(string line) => line.Split('|', StringSplitOptions.TrimEntries);
+
+    /// <summary>
+    /// Split a highlight line into colored spans written as <c>[color:text]</c>.
+    /// Returns <see langword="null"/> when no valid span is present so plain highlights keep their default accent.
+    /// </summary>
+    public static List<ReplyHighlightSpan>? ParseHighlight(string text)
+    {
+        var matches = HighlightSpanRegex().Matches(text);
+        if (matches.Count == 0) return null;
+
+        var spans = new List<ReplyHighlightSpan>();
+        var cursor = 0;
+        foreach (Match match in matches)
+        {
+            if (match.Index > cursor)
+                spans.Add(new ReplyHighlightSpan(text[cursor..match.Index], null));
+
+            spans.Add(new ReplyHighlightSpan(match.Groups[2].Value, match.Groups[1].Value.ToLowerInvariant()));
+            cursor = match.Index + match.Length;
+        }
+
+        if (cursor < text.Length)
+            spans.Add(new ReplyHighlightSpan(text[cursor..], null));
+
+        return spans;
+    }
+
+    /// <summary>
+    /// Matches inline <c>[color:text]</c> spans for known palette colors.
+    /// </summary>
+    [GeneratedRegex(@"\[(blue|green|purple|orange|red|gray):([^\]\r\n]+)\]", RegexOptions.IgnoreCase)]
+    private static partial Regex HighlightSpanRegex();
 }
+
+/// <summary>
+/// A segment of header highlight text with an optional palette color name.
+/// </summary>
+internal sealed record ReplyHighlightSpan(string Text, string? Color);
 
 /// <summary>
 /// Plain text label and value, optional palette name, and a validated magnitude for bar charts.

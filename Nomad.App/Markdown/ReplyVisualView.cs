@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Animation;
 using Avalonia.Animation.Easings;
 using Avalonia.Controls;
+using Avalonia.Controls.Documents;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Markup.Xaml.MarkupExtensions;
@@ -37,7 +38,7 @@ internal sealed class ReplyVisualView : Border
 
         var body = new StackPanel { Spacing = 10 };
         body.Children.Add(Label(visual.Title, bold: true, size: _style.H2));
-        if (visual.Highlight.Length > 0) body.Children.Add(Label(visual.Highlight, true, _style.H1 + 3, "ReplyHighlightBrush"));
+        if (visual.Highlight.Length > 0) body.Children.Add(HighlightLabel(visual.Highlight));
         if (visual.Subtitle.Length > 0) body.Children.Add(Label(visual.Subtitle, resource: "TextSecondaryBrush"));
 
         if (visual.Kind == "exchange") body.Children.Add(Exchange(visual.Rows));
@@ -392,6 +393,46 @@ internal sealed class ReplyVisualView : Border
 
         return label;
     }
+
+    /// <summary>
+    /// Render the header highlight as a single accent line or as inline colored spans.
+    /// </summary>
+    private SelectableTextBlock HighlightLabel(string text)
+    {
+        var spans = ReplyVisual.ParseHighlight(text);
+        if (spans is null) return Label(text, true, _style.H1 + 3, "ReplyHighlightBrush");
+
+        var block = new SelectableTextBlock
+        {
+            FontFamily = _style.BodyFont,
+            FontSize = _style.H1 + 3,
+            FontWeight = FontWeight.SemiBold,
+            TextWrapping = TextWrapping.Wrap,
+            Inlines = new InlineCollection(),
+        };
+        foreach (var span in spans)
+        {
+            var run = new Run(span.Text);
+            run[!TextElement.ForegroundProperty] = new DynamicResourceExtension(HighlightBrushKey(span.Color));
+            block.Inlines.Add(run);
+        }
+
+        return block;
+    }
+
+    /// <summary>
+    /// Map a highlight span's palette name to its theme-aware text brush.
+    /// </summary>
+    private static string HighlightBrushKey(string? color) => color switch
+    {
+        "green" => "ReplyHighlightBrush",
+        "blue" => "ReplyHighlightBlueBrush",
+        "purple" => "ReplyHighlightPurpleBrush",
+        "orange" => "ReplyHighlightOrangeBrush",
+        "red" => "ReplyHighlightRedBrush",
+        "gray" => "ReplyHighlightGrayBrush",
+        _ => "TextSecondaryBrush",
+    };
 
     /// <summary>
     /// Plain selectable text with wrapping in narrow chats.

@@ -24,6 +24,7 @@ internal static class RichReplies
         or be the fourth field on a data row: label | value | color | path.png. Use existing local files (absolute or relative
         to this chat folder) or known HTTPS PNG URLs. Never guess image paths.
         Colors: blue, green, purple, orange, red, gray. Plain text only, no pipes inside fields.
+        A highlight can mix colors with [color:text], e.g. [red:17.0] to [green:7.0 ms].
         A card can end with "link | https://..." for a relevant source. Never invent data, URLs or verification claims.
         """;
 

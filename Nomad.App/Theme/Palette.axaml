@@ -184,6 +184,11 @@
       <SolidColorBrush x:Key="ReplySurfaceBrush" Color="#303030" />
       <SolidColorBrush x:Key="ReplyLineBrush" Color="#424242" />
       <SolidColorBrush x:Key="ReplyHighlightBrush" Color="#45BD6A" />
+      <SolidColorBrush x:Key="ReplyHighlightBlueBrush" Color="#60A5FA" />
+      <SolidColorBrush x:Key="ReplyHighlightPurpleBrush" Color="#C084FC" />
+      <SolidColorBrush x:Key="ReplyHighlightOrangeBrush" Color="#ECA735" />
+      <SolidColorBrush x:Key="ReplyHighlightRedBrush" Color="#EB7169" />
+      <SolidColorBrush x:Key="ReplyHighlightGrayBrush" Color="#93969F" />
       <SolidColorBrush x:Key="SwitchOnBrush" Color="White" />
       <SolidColorBrush x:Key="SwitchOnKnobBrush" Color="Black" />
       <SolidColorBrush x:Key="ScrollThumbBrush" Color="#1FFFFFFF" />
@@ -381,6 +386,11 @@
       <SolidColorBrush x:Key="ReplySurfaceBrush" Color="#F7F7F7" />
       <SolidColorBrush x:Key="ReplyLineBrush" Color="#DEDEDE" />
       <SolidColorBrush x:Key="ReplyHighlightBrush" Color="#1F8A42" />
+      <SolidColorBrush x:Key="ReplyHighlightBlueBrush" Color="#2563EB" />
+      <SolidColorBrush x:Key="ReplyHighlightPurpleBrush" Color="#7E22CE" />
+      <SolidColorBrush x:Key="ReplyHighlightOrangeBrush" Color="#B45309" />
+      <SolidColorBrush x:Key="ReplyHighlightRedBrush" Color="#C93B32" />
+      <SolidColorBrush x:Key="ReplyHighlightGrayBrush" Color="#5B606A" />
       <SolidColorBrush x:Key="SwitchOnBrush" Color="Black" />
       <SolidColorBrush x:Key="SwitchOnKnobBrush" Color="White" />
       <SolidColorBrush x:Key="ScrollThumbBrush" Color="#26000000" />
