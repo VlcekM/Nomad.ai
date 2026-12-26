@@ -1,4 +1,6 @@
 using Avalonia;
+using Avalonia.Animation;
+using Avalonia.Animation.Easings;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
@@ -33,15 +35,9 @@ internal sealed class ReplyVisualView : Border
             return;
         }
 
-        CornerRadius = new CornerRadius(16);
-        BorderThickness = new Thickness(1);
-        Padding = new Thickness(16);
-        this[!BorderBrushProperty] = new DynamicResourceExtension("ReplyLineBrush");
-        this[!BackgroundProperty] = new DynamicResourceExtension("ReplySurfaceBrush");
-
         var body = new StackPanel { Spacing = 10 };
         body.Children.Add(Label(visual.Title, bold: true, size: _style.H2));
-        if (visual.Highlight.Length > 0) body.Children.Add(Label(visual.Highlight, true, _style.H1 + 3, "AccentBrush"));
+        if (visual.Highlight.Length > 0) body.Children.Add(Label(visual.Highlight, true, _style.H1 + 3, "ReplyHighlightBrush"));
         if (visual.Subtitle.Length > 0) body.Children.Add(Label(visual.Subtitle, resource: "TextSecondaryBrush"));
 
         if (visual.Kind == "exchange") body.Children.Add(Exchange(visual.Rows));
@@ -51,7 +47,31 @@ internal sealed class ReplyVisualView : Border
 
         if (visual.Source is { } link) body.Children.Add(SourceButton(link));
 
+        if (visual.Kind == "chart")
+        {
+            var card = StyleCard(new Border { Child = body });
+            var slot = new CappedSlot { Child = card };
+            slot[!CappedSlot.CapWidthProperty] = new DynamicResourceExtension("ReplyChartMaxWidth");
+            Child = slot;
+            return;
+        }
+
+        StyleCard(this);
         Child = body;
+    }
+
+    /// <summary>
+    /// Apply the shared rounded card surface, border and padding to a rich visual container.
+    /// </summary>
+    private static Border StyleCard(Border card)
+    {
+        card.CornerRadius = new CornerRadius(16);
+        card.BorderThickness = new Thickness(1);
+        card.Padding = new Thickness(16);
+        card[!BorderBrushProperty] = new DynamicResourceExtension("ReplyLineBrush");
+        card[!BackgroundProperty] = new DynamicResourceExtension("ReplySurfaceBrush");
+
+        return card;
     }
 
     /// <summary>
@@ -385,4 +405,67 @@ internal sealed class ReplyVisualView : Border
         TextWrapping = TextWrapping.Wrap,
         [!TextBlock.ForegroundProperty] = new DynamicResourceExtension(resource),
     };
+
+    /// <summary>
+    /// Stretches a visual card up to <see cref="CapWidth"/> while keeping it left-aligned with surrounding prose.
+    /// </summary>
+    private sealed class CappedSlot : Decorator
+    {
+        /// <summary>
+        /// Maximum rendered width of the child card.
+        /// </summary>
+        public static readonly StyledProperty<double> CapWidthProperty =
+            AvaloniaProperty.Register<CappedSlot, double>(nameof(CapWidth), double.PositiveInfinity);
+
+        /// <summary>
+        /// Maximum rendered width of the child card.
+        /// </summary>
+        public double CapWidth
+        {
+            get => GetValue(CapWidthProperty);
+            set => SetValue(CapWidthProperty, value);
+        }
+
+        static CappedSlot() => AffectsMeasure<CappedSlot>(CapWidthProperty);
+
+        /// <summary>
+        /// Enable transitions only after initial layout so newly rendered charts do not animate into place.
+        /// </summary>
+        public CappedSlot()
+        {
+            Loaded += (_, _) => Transitions =
+            [
+                new DoubleTransition
+                {
+                    Property = CapWidthProperty,
+                    Duration = TimeSpan.FromMilliseconds(220),
+                    Easing = new CubicEaseOut(),
+                },
+            ];
+            Unloaded += (_, _) => Transitions = null;
+        }
+
+        protected override Size MeasureOverride(Size availableSize)
+        {
+            var child = Child;
+            if (child is null) return default;
+
+            var limit = double.IsFinite(CapWidth) ? Math.Min(availableSize.Width, CapWidth) : availableSize.Width;
+            child.Measure(new Size(limit, availableSize.Height));
+            var width = double.IsFinite(limit) ? limit : child.DesiredSize.Width;
+
+            return new Size(width, child.DesiredSize.Height);
+        }
+
+        protected override Size ArrangeOverride(Size finalSize)
+        {
+            var child = Child;
+            if (child is null) return finalSize;
+
+            var width = double.IsFinite(CapWidth) ? Math.Min(finalSize.Width, CapWidth) : finalSize.Width;
+            child.Arrange(new Rect(0, 0, width, finalSize.Height));
+
+            return finalSize;
+        }
+    }
 }

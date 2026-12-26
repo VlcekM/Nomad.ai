@@ -183,6 +183,7 @@
       <SolidColorBrush x:Key="ReplyIconBrush" Color="White" />
       <SolidColorBrush x:Key="ReplySurfaceBrush" Color="#303030" />
       <SolidColorBrush x:Key="ReplyLineBrush" Color="#424242" />
+      <SolidColorBrush x:Key="ReplyHighlightBrush" Color="#45BD6A" />
       <SolidColorBrush x:Key="SwitchOnBrush" Color="White" />
       <SolidColorBrush x:Key="SwitchOnKnobBrush" Color="Black" />
       <SolidColorBrush x:Key="ScrollThumbBrush" Color="#1FFFFFFF" />
@@ -379,6 +380,7 @@
       <SolidColorBrush x:Key="ReplyIconBrush" Color="Black" />
       <SolidColorBrush x:Key="ReplySurfaceBrush" Color="#F7F7F7" />
       <SolidColorBrush x:Key="ReplyLineBrush" Color="#DEDEDE" />
+      <SolidColorBrush x:Key="ReplyHighlightBrush" Color="#1F8A42" />
       <SolidColorBrush x:Key="SwitchOnBrush" Color="Black" />
       <SolidColorBrush x:Key="SwitchOnKnobBrush" Color="White" />
       <SolidColorBrush x:Key="ScrollThumbBrush" Color="#26000000" />
@@ -417,4 +419,5 @@
   <x:Double x:Key="BodyLineHeight">21</x:Double>
   <x:Double x:Key="CodeFontSize">13</x:Double>
   <x:Double x:Key="ColumnMaxWidth">1280</x:Double>
+  <x:Double x:Key="ReplyChartMaxWidth">760</x:Double>
 </ResourceDictionary>

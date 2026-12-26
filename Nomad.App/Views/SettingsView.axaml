@@ -872,6 +872,21 @@
 
               <Grid Classes="row" ColumnDefinitions="*,Auto">
                 <StackPanel VerticalAlignment="Center" Margin="0,12">
+                  <TextBlock Text="Keep charts narrow" Classes="rowlabel" />
+                  <TextBlock Text="Limit rich response charts to Narrow width, even when the transcript is wider."
+                             Classes="rowhint" />
+                </StackPanel>
+                <Button Grid.Column="1" Theme="{StaticResource FlatButton}" Padding="6" VerticalAlignment="Center"
+                        Command="{Binding ToggleNarrowChartsCommand}" AutomationProperties.Name="Keep charts narrow">
+                  <Border Classes="switch large" Classes.on="{Binding NarrowCharts}">
+                    <Ellipse />
+                  </Border>
+                </Button>
+              </Grid>
+              <Border Classes="rowline" />
+
+              <Grid Classes="row" ColumnDefinitions="*,Auto">
+                <StackPanel VerticalAlignment="Center" Margin="0,12">
                   <TextBlock Text="Compact model picker" Classes="rowlabel" />
                   <TextBlock Text="Show only the current model below the prompt. Turn off to show up to four favorites alongside it."
                              Classes="rowhint" />

@@ -179,7 +179,9 @@ public partial class App : Application
         set("UiFontSizeTiny", uiSize - 2);
         set("UiFontSizeLarge", uiSize + 1);
         set("UiFontSizeTitle", uiSize + 3);
-        set("ColumnMaxWidth", ColumnWidth(settings.TranscriptWidth));
+        var columnWidth = ColumnWidth(settings.TranscriptWidth);
+        set("ColumnMaxWidth", columnWidth);
+        set("ReplyChartMaxWidth", settings.NarrowCharts ? ColumnWidth("Narrow") : columnWidth);
 
         set("BodyFontSize", style.BodySize);
         set("BodyLineHeight", style.LineHeight);

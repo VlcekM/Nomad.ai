@@ -56,6 +56,7 @@ public sealed partial class SettingsViewModel : ObservableObject
         TextSize = s.TextSize;
         InterfaceTextSize = s.InterfaceTextSize;
         TranscriptWidth = s.TranscriptWidth;
+        NarrowCharts = s.NarrowCharts;
         Theme = s.Theme;
         ChatPalette = s.ChatPalette;
         RichResponses = s.RichResponses;
@@ -448,6 +449,23 @@ public sealed partial class SettingsViewModel : ObservableObject
     partial void OnInterfaceTextSizeChanged(string value) => Apply(s => s.InterfaceTextSize = value, appearance: true);
 
     partial void OnTranscriptWidthChanged(string value) => Apply(s => s.TranscriptWidth = value, appearance: true);
+
+    /// <summary>
+    /// Limit rich response charts to Narrow width even when the transcript is wider.
+    /// </summary>
+    [ObservableProperty]
+    public partial bool NarrowCharts { get; set; }
+
+    /// <summary>
+    /// Toggle the Narrow width cap for rich response charts.
+    /// </summary>
+    [RelayCommand]
+    private void ToggleNarrowCharts() => NarrowCharts = !NarrowCharts;
+
+    /// <summary>
+    /// Save and apply the chart width cap immediately.
+    /// </summary>
+    partial void OnNarrowChartsChanged(bool value) => Apply(s => s.NarrowCharts = value, appearance: true);
 
     // ------------------------------------------------------------------ Agents
 

@@ -64,6 +64,11 @@ public sealed partial class NomadSettings
     /// <summary>Narrow | Medium | Wide (760 / 1000 / 1280 px column; Wide matches the original).</summary>
     public string TranscriptWidth { get; set; } = "Wide";
 
+    /// <summary>
+    /// Cap rich response charts at Narrow transcript width (760 px) regardless of <see cref="TranscriptWidth"/>.
+    /// </summary>
+    public bool NarrowCharts { get; set; } = true;
+
     /// <summary>Show the activity lines (thinking, tool groups such as "Read a file"); off: only prompts and replies.</summary>
     public bool ShowActivity { get; set; } = true;
 
