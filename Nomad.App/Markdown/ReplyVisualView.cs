@@ -48,17 +48,10 @@ internal sealed class ReplyVisualView : Border
 
         if (visual.Source is { } link) body.Children.Add(SourceButton(link));
 
-        if (visual.Kind == "chart")
-        {
-            var card = StyleCard(new Border { Child = body });
-            var slot = new CappedSlot { Child = card };
-            slot[!CappedSlot.CapWidthProperty] = new DynamicResourceExtension("ReplyChartMaxWidth");
-            Child = slot;
-            return;
-        }
-
-        StyleCard(this);
-        Child = body;
+        var card = StyleCard(new Border { Child = body });
+        var slot = new CappedSlot { Child = card };
+        slot[!CappedSlot.CapWidthProperty] = new DynamicResourceExtension("ReplyChartMaxWidth");
+        Child = slot;
     }
 
     /// <summary>
