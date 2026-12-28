@@ -3,6 +3,10 @@
 Released with tags `v<version>` by `.github/workflows/release.yml`, which needs a non-empty `## v<version>` section here.
 Newest first: the newest heading is also the version of local builds (`Directory.Build.props`).
 
+## v5.2.4
+
+- **Keep charts narrow** now applies to all card-based rich visuals (flows, branches, exchanges, cards, and lists), not just bar charts.
+
 ## v5.2.3
 
 - Rich response highlights under the header now use a greener default shade (`ReplyHighlightBrush`) and support multiple inline colors with `[color:text]`, for example `[red:17.0] to [green:7.0 ms]`.
