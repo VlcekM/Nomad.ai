@@ -123,6 +123,23 @@ public sealed class DaemonHubService : IAsyncDisposable
             : Task.CompletedTask;
 
     /// <summary>
+    /// Unarchives a hub-archived session and downloads its files onto this PC immediately.
+    /// </summary>
+    public async Task<bool> UnarchiveSessionAsync(string backend, string sessionId, CancellationToken ct = default)
+    {
+        if (GetCurrentSync() is not { } sync || string.IsNullOrWhiteSpace(sessionId)) return false;
+
+        var normalized = AgentBackends.Normalize(backend);
+        var remote = await sync.UnarchiveAndPullAsync(normalized, sessionId, ct).ConfigureAwait(false);
+        if (remote is null) return false;
+
+        MutateSettings(s => SetMembership(s.ArchivedSessions, sessionId, false), pushToHub: false);
+        SetMembership(_archived, sessionId, false);
+        RaiseStateChanged(sessionId);
+        return true;
+    }
+
+    /// <summary>
     /// Stops the hub sync, the relays and the phone host, and stops following the sessions.
     /// </summary>
     public async ValueTask DisposeAsync()
@@ -208,6 +225,11 @@ public sealed class DaemonHubService : IAsyncDisposable
                 lock (_settingsLock)
                     return _settings.ArchivedSessions.Contains(id) ? 2 : _settings.PinnedSessions.Contains(id) ? 0 : 1;
             },
+            IsArchived = id =>
+            {
+                lock (_settingsLock) return _settings.ArchivedSessions.Contains(id);
+            },
+            CanOffload = (_, id) => _host.FindBySessionId(id) is null,
         };
     }
 
@@ -466,6 +488,7 @@ public sealed class DaemonHubService : IAsyncDisposable
             settingsGen = _settingsGeneration;
         }
 
+        var stubs = GetCurrentSync() is { } sync ? sync.GetArchivedStubs().ToList() : [];
         lock (_stateLock)
         {
             return new DaemonHubState
@@ -485,6 +508,7 @@ public sealed class DaemonHubService : IAsyncDisposable
                 SettingsGeneration = settingsGen,
                 PinnedSessions = pinned,
                 ArchivedSessions = archived,
+                ArchivedStubs = stubs,
                 AntigravitySessions = antigravity,
                 RemoteHosts = new Dictionary<string, string>(_remoteHosts, StringComparer.Ordinal),
                 RemoteChats = new Dictionary<string, RemoteChat>(_remoteChats, StringComparer.Ordinal),
@@ -530,6 +554,33 @@ public sealed class DaemonHubService : IAsyncDisposable
         sync.LeaseLost += key => OnLeaseLost(sync, key);
         sync.HandoffRequested += req => OnHandoffRequested(sync, req);
         sync.SessionDeleted += (_, id) => OnSessionDeleted(sync, id);
+        sync.ArchivedStubsChanged += () => OnArchivedStubsChanged(sync);
+        sync.SessionOffloaded += (backend, id) => OnSessionOffloaded(sync, backend, id);
+    }
+
+    /// <summary>
+    /// Broadcasts updated hub-archived session stubs to connected desktop clients.
+    /// </summary>
+    private void OnArchivedStubsChanged(HubSync sync)
+    {
+        if (!IsCurrent(sync)) return;
+
+        RaiseStateChanged(null);
+    }
+
+    /// <summary>
+    /// Removes an offloaded Antigravity session from local settings so only its hub stub remains listed.
+    /// </summary>
+    private void OnSessionOffloaded(HubSync sync, string backend, string sessionId)
+    {
+        if (!IsCurrent(sync)) return;
+
+        if (backend == AgentBackends.Antigravity)
+        {
+            MutateSettings(s => s.AntigravitySessions.Remove(sessionId), pushToHub: false);
+        }
+
+        RaiseStateChanged(sessionId);
     }
 
     /// <summary>
@@ -1045,13 +1096,16 @@ public sealed class DaemonHubService : IAsyncDisposable
     }
 
     /// <summary>
-    /// Finds the backend of a session: a running session knows it, Antigravity sessions are listed in the settings, anything else is Claude Code.
+    /// Finds the backend of a session: a running session knows it, Antigravity sessions are listed in the settings,
+    /// archived stubs keep their backend, and anything else is Claude Code.
     /// </summary>
     private string BackendOf(string sessionId, NomadSettings settings)
     {
         if (_host.FindBySessionId(sessionId) is { } rt) return rt.Backend;
 
         if (settings.AntigravitySessions.ContainsKey(sessionId)) return AgentBackends.Antigravity;
+
+        if (GetCurrentSync()?.GetArchivedStubs().FirstOrDefault(s => s.SessionId == sessionId) is { } stub) return stub.Backend;
 
         return AgentBackends.ClaudeCode;
     }

@@ -4,8 +4,10 @@ Status: phase 1 and the relay (phase 2) built (`Nomad.Hub`, `Nomad.Core/Hub`, Se
 
 Where it differs from the design below:
 
-- **Fetching is eager**, not on open: every session the hub has is written to this PC as soon as it changes,
-  so the sidebar lists it like any local session. (Hundreds of sessions are a few hundred MB.)
+- **Active sessions fetch eagerly, archived ones stay on the hub**: every non-archived session the hub has is written
+  to this PC as soon as it changes, so the sidebar lists it like any local session. Archiving a session uploads its
+  latest state to the hub and removes its local copy once confirmed, keeping a lightweight metadata stub so it stays
+  listed under Archived. Unarchiving or making it Alive downloads its files back on demand.
 - **Handoff is by prompt**: a prompt sent to a session another PC runs and doesn't stream asks that PC to hand it
   over and shows a notice; the other PC ends its process once its turn is over, and the next prompt here runs it.
   There is no Continue here button: a streamed session moves only when its host lets it go (its idle timeout, which

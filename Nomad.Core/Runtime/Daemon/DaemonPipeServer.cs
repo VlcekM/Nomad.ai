@@ -626,6 +626,8 @@ public sealed class DaemonPipeServer : IAsyncDisposable
                     return HandleHubSyncNow(req);
                 case "hub_delete_session":
                     return await HandleHubDeleteSessionAsync(req).ConfigureAwait(false);
+                case "hub_unarchive_session":
+                    return await HandleHubUnarchiveSessionAsync(req).ConfigureAwait(false);
                 default:
                     throw new InvalidOperationException($"Unknown daemon method: {req.Method}");
             }
@@ -894,6 +896,17 @@ public sealed class DaemonPipeServer : IAsyncDisposable
                 await hub.DeleteSessionAsync(req.Backend ?? "", req.Key).ConfigureAwait(false);
 
             return Acknowledge(req);
+        }
+
+        /// <summary>
+        /// Unarchives a hub-archived session and downloads its files onto this PC.
+        /// </summary>
+        private async Task<DaemonResponse> HandleHubUnarchiveSessionAsync(DaemonRequest req)
+        {
+            if (_server.Hub is not { } hub || string.IsNullOrWhiteSpace(req.Key)) return BoolResponse(req, false);
+
+            var ok = await hub.UnarchiveSessionAsync(req.Backend ?? "", req.Key).ConfigureAwait(false);
+            return BoolResponse(req, ok);
         }
 
         #endregion

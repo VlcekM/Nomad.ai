@@ -71,7 +71,13 @@ public sealed partial class HubViewModel : ObservableObject
 
     private HashSet<string> _archived = [];
     private HashSet<string> _pinned = [];
+    private List<HubArchivedSession> _archivedStubs = [];
     private bool _refreshQueued;
+
+    /// <summary>
+    /// Lightweight metadata of archived sessions stored on the hub without local files on this PC.
+    /// </summary>
+    public IReadOnlyList<HubArchivedSession> ArchivedStubs => _archivedStubs;
 
     public HubViewModel(MainViewModel main)
     {
@@ -302,7 +308,22 @@ public sealed partial class HubViewModel : ObservableObject
                 lock (_archived) if (_archived.Contains(id)) return 3;
                 lock (_pinned) return _pinned.Contains(id) ? 1 : 2;
             },
+            IsArchived = id =>
+            {
+                lock (_archived) return _archived.Contains(id);
+            },
+            CanOffload = (_, id) => !_main.IsCurrentSession(id),
         };
+        _archivedStubs = [.. _sync.GetArchivedStubs()];
+        _sync.ArchivedStubsChanged += () => Dispatcher.UIThread.Post(() =>
+        {
+            if (_sync is { } s)
+            {
+                _archivedStubs = [.. s.GetArchivedStubs()];
+                QueueRefresh();
+            }
+        });
+        _sync.SessionOffloaded += (backend, id) => Dispatcher.UIThread.Post(() => _main.OnHubSessionOffloaded(backend, id));
         _sync.Status += s => Dispatcher.UIThread.Post(() => Status = s);
         _sync.ProgressChanged += p => Dispatcher.UIThread.Post(() => ApplyProgress(p));
         _sync.SessionSynced += (_, id) => Dispatcher.UIThread.Post(() => _main.OnHubSessionSyncChanged(id));
@@ -474,10 +495,80 @@ public sealed partial class HubViewModel : ObservableObject
         _main.OnHubRemoteHostsChanged(state.RemoteHosts);
         _main.OnHubRemoteChatsChanged(state.RemoteChats);
 
+        if (UpdateArchivedStubs(state.ArchivedStubs))
+        {
+            QueueRefresh();
+        }
+
         MergePhoneSettings(state);
         InvalidateDaemonSyncCache(syncedSessionId);
 
         _main.OnHubSessionSyncChanged(syncedSessionId);
+    }
+
+    /// <summary>
+    /// Updates cached hub-archived stubs from daemon state and returns whether the list changed.
+    /// </summary>
+    private bool UpdateArchivedStubs(List<HubArchivedSession> incoming)
+    {
+        if (incoming.Count == _archivedStubs.Count && incoming.SequenceEqual(_archivedStubs)) return false;
+
+        _archivedStubs = [.. incoming];
+        foreach (var stub in incoming)
+        {
+            _main.DropCachedNonCurrent(stub.SessionId);
+            if (stub.Backend == AgentBackends.Antigravity)
+            {
+                _main.Settings.AntigravitySessions.Remove(stub.SessionId);
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Unarchives a hub-archived session and downloads its files onto this PC immediately.
+    /// </summary>
+    public async Task<bool> UnarchiveAndDownloadAsync(string backend, string sessionId, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(sessionId)) return false;
+
+        if (_daemonHost is { } daemon)
+        {
+            try
+            {
+                var ok = await daemon.HubUnarchiveSessionAsync(backend, sessionId, ct);
+                if (ok)
+                {
+                    var state = await daemon.GetHubStateAsync(ct);
+                    ApplyDaemonHubState(state, sessionId);
+                }
+
+                return ok;
+            }
+            catch (Exception ex) when (ex is IOException or TimeoutException or OperationCanceledException or InvalidOperationException)
+            {
+                return false;
+            }
+        }
+
+        if (_sync is not { } sync) return false;
+
+        try
+        {
+            var remote = await sync.UnarchiveAndPullAsync(backend, sessionId, ct);
+            if (remote is not null)
+            {
+                lock (_archived) _archived.Remove(sessionId);
+                _archivedStubs = [.. sync.GetArchivedStubs()];
+                return true;
+            }
+        }
+        catch (Exception ex) when (ex is HttpRequestException or IOException or OperationCanceledException)
+        {
+        }
+
+        return false;
     }
 
     /// <summary>

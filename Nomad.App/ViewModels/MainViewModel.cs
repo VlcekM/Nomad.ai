@@ -1375,6 +1375,16 @@ public sealed partial class MainViewModel : ObservableObject
             return;
         }
 
+        if (item.IsHubArchived)
+        {
+            var preview = CreateStoredSession(item);
+            preview.IsLoadingHistory = false;
+            preview.IsHubArchived = true;
+            preview.HubArchivedDetail = BuildHubArchivedDetail(item);
+            Current = preview;
+            return;
+        }
+
         var session = CreateStoredSession(item);
         if (_phone.Values.FirstOrDefault(p => p.SessionId == item.SessionId) is { File: not null } phone)
         {
@@ -1416,6 +1426,11 @@ public sealed partial class MainViewModel : ObservableObject
             return;
         }
 
+        if (item.IsHubArchived && !await RestoreHubArchivedAsync(item))
+        {
+            return;
+        }
+
         if (session is null)
         {
             if (!item.IsStored)
@@ -1426,8 +1441,103 @@ public sealed partial class MainViewModel : ObservableObject
             session = CreateStoredSession(item);
             await LoadHistoryAsync(session, item);
         }
+        else if (session.IsHubArchived)
+        {
+            session.IsHubArchived = false;
+            session.IsLoadingHistory = true;
+            await LoadHistoryAsync(session, item);
+        }
 
         await session.WakeAsync();
+    }
+
+    /// <summary>
+    /// Formats the metadata line shown on an archived-in-hub session preview card.
+    /// </summary>
+    private static string BuildHubArchivedDetail(SessionListItemViewModel item)
+    {
+        var parts = new List<string> { item.BackendName };
+        if (Format.FolderName(item.WorkingDirectory) is { Length: > 0 } folder) parts.Add(folder);
+        if (item.HubSize > 0) parts.Add(Format.Bytes(item.HubSize));
+
+        parts.Add(Format.Relative(item.LastActivityUtc));
+        return string.Join(" · ", parts);
+    }
+
+    /// <summary>
+    /// Unarchives a hub-archived preview session, downloads its files and loads its transcript in place.
+    /// </summary>
+    public async Task UnarchiveHubSessionAsync(SessionViewModel session)
+    {
+        if (session.SessionId is not { } id || session.IsDownloadingFromHub) return;
+
+        var item = _all.FirstOrDefault(s => s.SessionId == id);
+        if (item is null) return;
+
+        session.IsDownloadingFromHub = true;
+        session.HubArchivedError = null;
+        try
+        {
+            if (!await RestoreHubArchivedAsync(item))
+            {
+                session.HubArchivedError = "Couldn't download this session from Nomad Hub. Check your connection and try again.";
+                return;
+            }
+
+            session.IsHubArchived = false;
+            session.IsLoadingHistory = true;
+            await LoadHistoryAsync(session, item);
+        }
+        finally
+        {
+            session.IsDownloadingFromHub = false;
+        }
+    }
+
+    /// <summary>
+    /// Unarchives a hub-only session on the hub, downloads its files to disk and updates its sidebar row.
+    /// </summary>
+    private async Task<bool> RestoreHubArchivedAsync(SessionListItemViewModel item)
+    {
+        var ok = await Hub.UnarchiveAndDownloadAsync(item.Backend, item.SessionId);
+        if (!ok) return false;
+
+        Unarchive(item);
+        item.IsHubArchived = false;
+        if (item.IsClaudeCode)
+        {
+            item.FilePath = Store.FindTranscript(item.SessionId);
+        }
+
+        ApplyFilter();
+        Hub.QueueRefresh();
+        return true;
+    }
+
+    /// <summary>
+    /// Downloads hub-archived rows in the background after they are unarchived from the sidebar.
+    /// </summary>
+    private async Task RestoreHubArchivedBatchAsync(List<SessionListItemViewModel> items)
+    {
+        foreach (var item in items)
+        {
+            item.IsSwitching = true;
+            try
+            {
+                if (!await RestoreHubArchivedAsync(item)) continue;
+
+                if (_open.TryGetValue(item.SessionId, out var session) && session.IsHubArchived)
+                {
+                    session.IsHubArchived = false;
+                    session.IsLoadingHistory = true;
+                    await LoadHistoryAsync(session, item);
+                }
+            }
+            finally
+            {
+                item.IsSwitching = false;
+            }
+        }
     }
 
     /// <summary>
@@ -2134,8 +2244,46 @@ public sealed partial class MainViewModel : ObservableObject
             }
 
             vm.IsArchived = archived.Contains(s.SessionId);
+            vm.IsHubArchived = false;
             vm.IsPinned = pinned.Contains(s.SessionId);
             vm.ParentSessionId = Settings.ForkedSessions.GetValueOrDefault(s.SessionId);
+            merged.Add(vm);
+        }
+
+        // Archived sessions stored on the hub without local files stay listed under Archived.
+        foreach (var stub in Hub.ArchivedStubs)
+        {
+            if (!seen.Add(stub.SessionId))
+            {
+                continue;
+            }
+
+            if (!byId.TryGetValue(stub.SessionId, out var vm))
+            {
+                vm = new SessionListItemViewModel(stub.SessionId);
+            }
+
+            vm.FilePath = null;
+            vm.Backend = stub.Backend;
+            vm.WorkingDirectory = Settings.MovedSessionFolders.GetValueOrDefault(stub.SessionId) ?? stub.LocalFolder ?? stub.WorkingDirectory;
+            vm.CurrentDirectory = null;
+            vm.GitBranch = stub.GitBranch;
+            vm.LastActivityUtc = stub.LastActivityUtc;
+            vm.Title = string.IsNullOrWhiteSpace(stub.Title) ? "Archived session" : stub.Title;
+            vm.IsPhone = false;
+            vm.IsElsewhere = false;
+            vm.RemoteHost = null;
+            vm.IsAlive = false;
+            vm.IsRunning = false;
+            vm.IsWaiting = false;
+            vm.HasRunningSubagents = false;
+            vm.HasRunningWorkflows = false;
+            vm.IsAwaiting = false;
+            vm.IsArchived = true;
+            vm.IsHubArchived = true;
+            vm.HubSize = stub.Size;
+            vm.IsPinned = pinned.Contains(stub.SessionId);
+            vm.ParentSessionId = Settings.ForkedSessions.GetValueOrDefault(stub.SessionId);
             merged.Add(vm);
         }
 
@@ -3003,12 +3151,18 @@ public sealed partial class MainViewModel : ObservableObject
         ClearPicks();
         if (!archive)
         {
-            foreach (var item in items.Where(s => s.IsArchived))
+            var hubArchived = items.Where(s => s.IsHubArchived).ToList();
+            foreach (var item in items.Where(s => s.IsArchived && !s.IsHubArchived))
             {
                 Unarchive(item);
             }
 
             ApplyFilter();
+            if (hubArchived.Count > 0)
+            {
+                _ = RestoreHubArchivedBatchAsync(hubArchived);
+            }
+
             return;
         }
 
@@ -3083,7 +3237,11 @@ public sealed partial class MainViewModel : ObservableObject
             }
         }
 
-        if (item.IsOpenCode)
+        if (item.IsHubArchived)
+        {
+            // Hub-archived sessions have no local files to remove.
+        }
+        else if (item.IsOpenCode)
         {
             try
             {
@@ -3111,7 +3269,7 @@ public sealed partial class MainViewModel : ObservableObject
             }
         }
 
-        var file = !item.IsClaudeCode ? null : item.FilePath ?? Store.FindTranscript(item.SessionId);
+        var file = item.IsHubArchived || !item.IsClaudeCode ? null : item.FilePath ?? Store.FindTranscript(item.SessionId);
         if (file is not null)
         {
             var folder = Path.Combine(Path.GetDirectoryName(file)!, item.SessionId);
@@ -3440,6 +3598,8 @@ public sealed partial class MainViewModel : ObservableObject
     /// </summary>
     private bool SaveSessionTitle(SessionListItemViewModel item, string title)
     {
+        if (item.IsHubArchived) return false;
+
         if (item.IsOpenCode)
         {
             _ = RenameOpenCodeAsync(item.WorkingDirectory, item.SessionId, title);

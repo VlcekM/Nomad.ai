@@ -66,6 +66,16 @@ public sealed partial class HubSync : IAsyncDisposable
     /// <summary>Lower values sync first, with recent sessions first within each group.</summary>
     public Func<string, int> Priority { get; init; } = _ => 0;
 
+    /// <summary>
+    /// Whether a session is currently archived locally (not downloaded automatically and eligible to offload once synced).
+    /// </summary>
+    public Func<string, bool> IsArchived { get; init; } = _ => false;
+
+    /// <summary>
+    /// Whether a synced archived session's local files may be removed now (false while open on screen or hosted).
+    /// </summary>
+    public Func<string, string, bool> CanOffload { get; init; } = (_, _) => true;
+
     /// <param name="isBusy">Whether a session is mid-turn on this PC (its files are still being written): not touched until it isn't.</param>
     public HubSync(HubClient client, IEnumerable<ISessionFiles> backends, string statePath, Func<string, string, bool> isBusy)
     {
@@ -134,6 +144,27 @@ public sealed partial class HubSync : IAsyncDisposable
     /// <summary>A session's sync state changed (pushed, pulled, or a round finished).</summary>
     public event Action<string, string>? SessionSynced;
 
+    /// <summary>
+    /// Raised when the set of hub-archived (offloaded) session stubs changes.
+    /// </summary>
+    public event Action? ArchivedStubsChanged;
+
+    /// <summary>
+    /// Raised after an archived session's local files have been removed once confirmed on the hub.
+    /// </summary>
+    public event Action<string, string>? SessionOffloaded;
+
+    /// <summary>
+    /// Snapshot of archived sessions kept on the hub without local files on this PC.
+    /// </summary>
+    public IReadOnlyList<HubArchivedSession> GetArchivedStubs()
+    {
+        lock (_state)
+        {
+            return [.. _state.Archived.Values];
+        }
+    }
+
     public SyncProgress CurrentProgress => _progress;
 
     private void ReportProgress(bool isSyncing, string phase, int completed = 0, int total = 0, string? currentItem = null, string? error = null)
@@ -153,11 +184,18 @@ public sealed partial class HubSync : IAsyncDisposable
         }
 
         SyncedSession? known;
+        HubArchivedSession? archivedStub;
         bool retrying;
         lock (_state)
         {
             known = _state.Sessions.GetValueOrDefault(key);
+            archivedStub = _state.Archived.GetValueOrDefault(key);
             retrying = _state.Retry.Contains(key);
+        }
+
+        if (archivedStub is not null && known is null)
+        {
+            return (SessionSyncStatus.Synced, $"Archived in Nomad Hub (v{archivedStub.Version})");
         }
 
         if (retrying)
@@ -365,6 +403,18 @@ public sealed partial class HubSync : IAsyncDisposable
 
     public async Task SetStateAsync(string backend, string sessionId, string key, string? value)
     {
+        if (key == HubNames.StateArchived)
+        {
+            var archived = !string.IsNullOrEmpty(value);
+            lock (_state)
+            {
+                if (archived) _state.ArchivedIds.Add(sessionId);
+                else _state.ArchivedIds.Remove(sessionId);
+            }
+
+            if (archived) Wake(push: true, pull: false);
+        }
+
         try
         {
             await _client.SetStateAsync(backend, sessionId, key, value, DateTime.UtcNow, _stop.Token).ConfigureAwait(false);
@@ -386,24 +436,33 @@ public sealed partial class HubSync : IAsyncDisposable
     /// </summary>
     private async Task DeleteCoreAsync(string backend, string sessionId)
     {
+        var key = Key(backend, sessionId);
+        var removedStub = false;
         try
         {
             await _client.DeleteSessionAsync(backend, sessionId, _stop.Token).ConfigureAwait(false);
             lock (_state)
             {
-                _state.Sessions.Remove(Key(backend, sessionId));
+                _state.Sessions.Remove(key);
+                removedStub = _state.Archived.Remove(key);
+                _state.ArchivedIds.Remove(sessionId);
             }
 
             Save();
+            if (removedStub) ArchivedStubsChanged?.Invoke();
         }
         catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or IOException)
         {
             lock (_state)
             {
-                _state.DeletedHere.Add(Key(backend, sessionId)); // Not listed again here, though the hub still has it.
+                _state.DeletedHere.Add(key); // Not listed again here, though the hub still has it.
+                removedStub = _state.Archived.Remove(key);
+                _state.ArchivedIds.Remove(sessionId);
             }
 
             Save();
+            if (removedStub) ArchivedStubsChanged?.Invoke();
+
             Status?.Invoke("Couldn't delete the session on the hub: " + ex.Message);
         }
     }
@@ -466,12 +525,27 @@ public sealed partial class HubSync : IAsyncDisposable
     /// (null when the hub doesn't have the session).
     /// </summary>
     public Task<SessionDto?> PullOneAsync(string backend, string sessionId, CancellationToken ct = default, bool held = true) =>
-        Task.Run(() => PullOneCoreAsync(backend, sessionId, ct, held));
+        Task.Run(() => PullOneCoreAsync(backend, sessionId, ct, held, ignoreArchived: true));
+
+    /// <summary>
+    /// Clears the archived flag on the hub and downloads the session's files onto this PC immediately.
+    /// </summary>
+    public Task<SessionDto?> UnarchiveAndPullAsync(string backend, string sessionId, CancellationToken ct = default) =>
+        Task.Run(async () =>
+        {
+            lock (_state)
+            {
+                _state.ArchivedIds.Remove(sessionId);
+            }
+
+            await _client.SetStateAsync(backend, sessionId, HubNames.StateArchived, null, DateTime.UtcNow, ct).ConfigureAwait(false);
+            return await PullOneCoreAsync(backend, sessionId, ct, held: false, ignoreArchived: true).ConfigureAwait(false);
+        });
 
     /// <summary>
     /// Downloads and applies one session under the work gate on a background thread.
     /// </summary>
-    private async Task<SessionDto?> PullOneCoreAsync(string backend, string sessionId, CancellationToken ct, bool held)
+    private async Task<SessionDto?> PullOneCoreAsync(string backend, string sessionId, CancellationToken ct, bool held, bool ignoreArchived)
     {
         if (await _client.SessionAsync(backend, sessionId, ct).ConfigureAwait(false) is not { } remote)
         {
@@ -489,7 +563,7 @@ public sealed partial class HubSync : IAsyncDisposable
                 }
             }
 
-            await ApplyAsync(remote, Fetch.Normal, ct).ConfigureAwait(false);
+            await ApplyAsync(remote, Fetch.Normal, ct, ignoreArchived: ignoreArchived).ConfigureAwait(false);
             Save();
         }
         finally
@@ -573,6 +647,8 @@ public sealed partial class HubSync : IAsyncDisposable
                 _pullWanted = false;
                 await PullAsync(ct).ConfigureAwait(false);
             }
+
+            await OffloadArchivedAsync(ct).ConfigureAwait(false);
         }
         finally
         {
@@ -1028,13 +1104,10 @@ public sealed partial class HubSync : IAsyncDisposable
 
         var timer = Stopwatch.StartNew();
         var changes = await _client.ChangesAsync(since, ct).ConfigureAwait(false);
-        await ApplyManyAsync(changes.Sessions, ct).ConfigureAwait(false);
+        var unarchived = ApplyStates(changes.States);
+        var stubsChanged = await ApplyManyAsync(changes.Sessions, ct).ConfigureAwait(false);
+        var pulledUnarchived = await PullUnarchivedAsync(unarchived, changes.Sessions, ct).ConfigureAwait(false);
         Trace.WriteLine($"Hub pull {changes.Sessions.Count}: {timer.ElapsedMilliseconds} ms");
-
-        foreach (var state in changes.States)
-        {
-            StateChanged?.Invoke(state);
-        }
 
         lock (_state)
         {
@@ -1046,7 +1119,126 @@ public sealed partial class HubSync : IAsyncDisposable
 
         _projects = null;
         Save();
+        if (stubsChanged || pulledUnarchived) ArchivedStubsChanged?.Invoke();
+
         await RefreshRemoteHostsAsync(ct).ConfigureAwait(false); // A lease taken or given back is a change too.
+    }
+
+    /// <summary>
+    /// Applies state changes before session downloads so archived sessions are skipped; returns sessions newly unarchived.
+    /// </summary>
+    private List<(string Backend, string SessionId)> ApplyStates(IReadOnlyList<SessionStateDto> states)
+    {
+        var unarchived = new List<(string Backend, string SessionId)>();
+        foreach (var state in states)
+        {
+            if (state.Key == HubNames.StateArchived)
+            {
+                var on = !string.IsNullOrEmpty(state.Value);
+                lock (_state)
+                {
+                    if (on) _state.ArchivedIds.Add(state.SessionId);
+                    else _state.ArchivedIds.Remove(state.SessionId);
+                }
+
+                if (!on) unarchived.Add((state.Backend, state.SessionId));
+            }
+
+            StateChanged?.Invoke(state);
+        }
+
+        return unarchived;
+    }
+
+    /// <summary>
+    /// Fetches sessions that were unarchived on another PC when they were not already included in the session changes batch.
+    /// </summary>
+    private async Task<bool> PullUnarchivedAsync(
+        List<(string Backend, string SessionId)> unarchived, IReadOnlyList<SessionDto> alreadySeen, CancellationToken ct)
+    {
+        if (unarchived.Count == 0) return false;
+
+        var seen = alreadySeen.Select(s => Key(s.Backend, s.SessionId)).ToHashSet(StringComparer.Ordinal);
+        var fetchedAny = false;
+        foreach (var (backend, sessionId) in unarchived.Distinct())
+        {
+            if (seen.Contains(Key(backend, sessionId)) || !_backends.TryGetValue(backend, out var files)) continue;
+            if (files.StampOf(sessionId) is not null) continue;
+
+            if (await _client.SessionAsync(backend, sessionId, ct).ConfigureAwait(false) is { Deleted: false } remote)
+            {
+                if (await ApplyAsync(remote, Fetch.Normal, ct, ignoreArchived: true).ConfigureAwait(false))
+                {
+                    fetchedAny = true;
+                }
+            }
+        }
+
+        return fetchedAny;
+    }
+
+    /// <summary>
+    /// Removes local files for archived sessions whose exact local state is already confirmed on the hub,
+    /// leaving a lightweight metadata stub so they remain visible under archived sessions.
+    /// </summary>
+    private async Task OffloadArchivedAsync(CancellationToken ct)
+    {
+        var offloaded = 0;
+        foreach (var backend in _backends.Values)
+        {
+            foreach (var local in backend.List(ct))
+            {
+                ct.ThrowIfCancellationRequested();
+                if (!IsSessionArchived(local.SessionId)) continue;
+                if (_isBusy(backend.Backend, local.SessionId) || Holds(backend.Backend, local.SessionId)) continue;
+                if (!CanOffload(backend.Backend, local.SessionId) || backend.InUse(local.SessionId)) continue;
+
+                var known = Known(backend.Backend, local.SessionId);
+                if (known is null || known.Version <= 0 || known.Stamp != local.Stamp) continue;
+
+                if (!await backend.DeleteLocalAsync(local.SessionId, ct).ConfigureAwait(false)) continue;
+
+                var key = Key(backend.Backend, local.SessionId);
+                var stub = new HubArchivedSession(
+                    backend.Backend,
+                    local.SessionId,
+                    local.Title,
+                    local.WorkingDirectory,
+                    local.WorkingDirectory,
+                    local.GitBranch,
+                    local.LastActivityUtc,
+                    known.Files.Sum(f => f.Length),
+                    known.Version);
+                lock (_state)
+                {
+                    _state.Sessions.Remove(key);
+                    _state.Archived[key] = stub;
+                    _state.ArchivedIds.Add(local.SessionId);
+                }
+
+                SessionOffloaded?.Invoke(backend.Backend, local.SessionId);
+                offloaded++;
+            }
+        }
+
+        if (offloaded > 0)
+        {
+            Save();
+            ArchivedStubsChanged?.Invoke();
+        }
+    }
+
+    /// <summary>
+    /// Whether a session is known to be archived on the hub or locally.
+    /// </summary>
+    private bool IsSessionArchived(string sessionId)
+    {
+        lock (_state)
+        {
+            if (_state.ArchivedIds.Contains(sessionId)) return true;
+        }
+
+        return IsArchived(sessionId);
     }
 
     private List<ProjectDto>? _projects;
@@ -1204,7 +1396,7 @@ public sealed partial class HubSync : IAsyncDisposable
     /// changed here since the last sync (the upload sorts that out). Returns whether it was written. Its blobs come from
     /// <paramref name="prefetched"/> when they are there.
     /// </summary>
-    private async Task<bool> ApplyAsync(SessionDto remote, Fetch mode, CancellationToken ct, BlobCache? prefetched = null)
+    private async Task<bool> ApplyAsync(SessionDto remote, Fetch mode, CancellationToken ct, BlobCache? prefetched = null, bool ignoreArchived = false)
     {
         if (!_backends.TryGetValue(remote.Backend, out var backend)) return false;
 
@@ -1214,7 +1406,17 @@ public sealed partial class HubSync : IAsyncDisposable
             return false;
         }
 
-        switch (Check(remote, mode))
+        if (mode == Fetch.Normal && !ignoreArchived && IsSessionArchived(remote.SessionId))
+        {
+            if (remote.Version > 0 && backend.StampOf(remote.SessionId) is null)
+            {
+                await RecordArchivedStubAsync(remote, ct).ConfigureAwait(false);
+            }
+
+            return false;
+        }
+
+        switch (Check(remote, mode, ignoreArchived))
         {
             case Verdict.Skip:
                 return false;
@@ -1236,12 +1438,38 @@ public sealed partial class HubSync : IAsyncDisposable
     }
 
     /// <summary>
+    /// Stores lightweight metadata for an archived remote session without downloading its files.
+    /// </summary>
+    private async Task RecordArchivedStubAsync(SessionDto remote, CancellationToken ct)
+    {
+        _projects ??= await _client.ProjectsAsync(ct).ConfigureAwait(false);
+        var project = remote.ProjectId is { } id ? _projects.FirstOrDefault(p => p.Id == id) : null;
+        var localFolder = project?.LocalPath is { } mapped && Directory.Exists(mapped) ? mapped : remote.WorkingDirectory;
+        var stub = new HubArchivedSession(
+            remote.Backend,
+            remote.SessionId,
+            remote.Title,
+            remote.WorkingDirectory,
+            localFolder,
+            remote.GitBranch,
+            remote.LastActivityUtc,
+            remote.Size,
+            remote.Version);
+        lock (_state)
+        {
+            _state.Archived[Key(remote.Backend, remote.SessionId)] = stub;
+        }
+    }
+
+    /// <summary>
     /// What a fetch of a session should do, from what is here: nothing (<see cref="Verdict.Skip"/>), wait while it is open here,
     /// leave it to the upload, or download it. Changes nothing, so a batch can ask it before prefetching.
     /// </summary>
-    private Verdict Check(SessionDto remote, Fetch mode)
+    private Verdict Check(SessionDto remote, Fetch mode, bool ignoreArchived = false)
     {
         if (remote.Deleted || !_backends.TryGetValue(remote.Backend, out var backend)) return Verdict.Skip;
+
+        if (mode == Fetch.Normal && !ignoreArchived && IsSessionArchived(remote.SessionId)) return Verdict.Skip;
 
         var known = Known(remote.Backend, remote.SessionId);
         if (remote.Version == 0 || known?.Version >= remote.Version || _isBusy(remote.Backend, remote.SessionId)
@@ -1265,11 +1493,21 @@ public sealed partial class HubSync : IAsyncDisposable
     /// </summary>
     private void ForgetDeleted(SessionDto remote, ISessionFiles backend)
     {
-        if (Known(remote.Backend, remote.SessionId) is null && backend.StampOf(remote.SessionId) is null) return;
+        var key = Key(remote.Backend, remote.SessionId);
+        var removedStub = false;
+        lock (_state)
+        {
+            removedStub = _state.Archived.Remove(key);
+            _state.ArchivedIds.Remove(remote.SessionId);
+        }
+
+        if (removedStub) ArchivedStubsChanged?.Invoke();
+
+        if (Known(remote.Backend, remote.SessionId) is null && backend.StampOf(remote.SessionId) is null && !removedStub) return;
 
         lock (_state)
         {
-            _state.Sessions.Remove(Key(remote.Backend, remote.SessionId));
+            _state.Sessions.Remove(key);
         }
 
         SessionDeleted?.Invoke(remote.Backend, remote.SessionId);
@@ -1352,13 +1590,16 @@ public sealed partial class HubSync : IAsyncDisposable
     {
         var key = Key(remote.Backend, remote.SessionId);
         Remember(remote.Backend, remote.SessionId, new SyncedSession(remote.Version, newStamp ?? "", remote.Files.ToList(), known?.UsageSent ?? 0));
+        var removedStub = false;
         lock (_state)
         {
             _state.Retry.Remove(key);
             _state.DeletedHere.Remove(key); // Back from another PC: listed again.
+            removedStub = _state.Archived.Remove(key);
         }
 
         _retryAt.Remove(key);
+        if (removedStub) ArchivedStubsChanged?.Invoke();
     }
 
     /// <summary>
@@ -1493,6 +1734,20 @@ public sealed partial class HubSync : IAsyncDisposable
 /// <summary>What this PC last synced of a session: the hub version, its files then, and the local stamp then.</summary>
 public sealed record SyncedSession(int Version, string Stamp, List<SessionFileDto> Files, int UsageSent = 0);
 
+/// <summary>
+/// Lightweight metadata of an archived session kept on the hub without its files on this PC.
+/// </summary>
+public sealed record HubArchivedSession(
+    string Backend,
+    string SessionId,
+    string Title,
+    string? WorkingDirectory,
+    string? LocalFolder,
+    string? GitBranch,
+    DateTime LastActivityUtc,
+    long Size,
+    int Version);
+
 public sealed class SyncStateFile
 {
     /// <summary>The backends a state file from before <see cref="Backends"/> was kept had synced.</summary>
@@ -1501,6 +1756,16 @@ public sealed class SyncStateFile
     public string Hub { get; set; } = "";
     public long Seq { get; set; }
     public Dictionary<string, SyncedSession> Sessions { get; set; } = [];
+
+    /// <summary>
+    /// Archived sessions kept on the hub without local files on this PC, keyed by <c>backend/sessionId</c>.
+    /// </summary>
+    public Dictionary<string, HubArchivedSession> Archived { get; set; } = [];
+
+    /// <summary>
+    /// Session ids known to be archived on the hub, so pulls skip downloading them before settings catch up.
+    /// </summary>
+    public HashSet<string> ArchivedIds { get; set; } = [];
 
     /// <summary>Sessions ("backend/id") whose fetch failed, asked for again on every round until they land.</summary>
     public List<string> Retry { get; set; } = [];
@@ -1514,6 +1779,7 @@ public sealed class SyncStateFile
 
 [JsonSourceGenerationOptions(JsonSerializerDefaults.Web)]
 [JsonSerializable(typeof(SyncStateFile))]
+[JsonSerializable(typeof(HubArchivedSession))]
 internal sealed partial class HubSyncJson : JsonSerializerContext;
 
 /// <summary>

@@ -320,10 +320,12 @@ public sealed partial class HubSync
 
     /// <summary>
     /// Brings these sessions from the hub, <see cref="PullBatch"/> at a time, each batch's blobs in one request first.
+    /// Returns whether any archived session stubs were recorded or updated.
     /// </summary>
-    private async Task ApplyManyAsync(IReadOnlyList<SessionDto> remotes, CancellationToken ct)
+    private async Task<bool> ApplyManyAsync(IReadOnlyList<SessionDto> remotes, CancellationToken ct)
     {
         var done = 0;
+        var stubsChanged = false;
         var checkpoint = Stopwatch.StartNew();
         var ordered = remotes.OrderBy(r => Priority(r.SessionId)).ThenByDescending(r => r.LastActivityUtc).ToArray();
         foreach (var batch in Batches(ordered, PullBatch, FetchBytes, BytesToFetch))
@@ -332,10 +334,17 @@ public sealed partial class HubSync
             foreach (var remote in batch)
             {
                 ct.ThrowIfCancellationRequested();
-                _activeSessionKey = Key(remote.Backend, remote.SessionId);
-                ReportProgress(true, "Downloading", done++, remotes.Count, remote.Title);
+                var isArchivedStub = !remote.Deleted && remote.Version > 0 && IsSessionArchived(remote.SessionId);
+                if (!isArchivedStub)
+                {
+                    _activeSessionKey = Key(remote.Backend, remote.SessionId);
+                    ReportProgress(true, "Downloading", done, remotes.Count, remote.Title);
+                }
+
+                done++;
                 var wrote = await ApplyAsync(remote, Fetch.Normal, ct, prefetched).ConfigureAwait(false);
                 _activeSessionKey = null;
+                if (isArchivedStub) stubsChanged = true;
                 if (!wrote) continue;
 
                 SessionSynced?.Invoke(remote.Backend, remote.SessionId);
@@ -346,6 +355,7 @@ public sealed partial class HubSync
         }
 
         if (remotes.Count > 0) ReportProgress(true, "Downloading", remotes.Count, remotes.Count);
+        return stubsChanged;
     }
 
     /// <summary>

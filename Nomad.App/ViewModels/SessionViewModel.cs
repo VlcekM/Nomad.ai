@@ -4090,7 +4090,50 @@ public sealed partial class SessionViewModel : ObservableObject
     [NotifyPropertyChangedFor(nameof(ShowWhip))]
     public partial bool IsPhoneSession { get; set; }
 
-    public bool ShowComposer => !IsPhoneSession;
+    public bool ShowComposer => !IsPhoneSession && !IsHubArchived;
+
+    /// <summary>
+    /// This session is currently archived on Nomad Hub without local files on this PC.
+    /// </summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowComposer))]
+    public partial bool IsHubArchived { get; set; }
+
+    /// <summary>
+    /// Summary line shown in the archived-in-hub preview card (agent, folder, size and last activity).
+    /// </summary>
+    [ObservableProperty]
+    public partial string HubArchivedDetail { get; set; } = "";
+
+    /// <summary>
+    /// Whether the session is currently being unarchived and downloaded from Nomad Hub.
+    /// </summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HubDownloadButtonText))]
+    public partial bool IsDownloadingFromHub { get; set; }
+
+    /// <summary>
+    /// Label of the action button on the archived-in-hub preview card.
+    /// </summary>
+    public string HubDownloadButtonText => IsDownloadingFromHub ? "Downloading…" : "Unarchive & download";
+
+    /// <summary>
+    /// Error message shown when downloading an archived session from Nomad Hub fails.
+    /// </summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasHubArchivedError))]
+    public partial string? HubArchivedError { get; set; }
+
+    /// <summary>
+    /// Whether an error message is shown on the archived-in-hub preview card.
+    /// </summary>
+    public bool HasHubArchivedError => !string.IsNullOrEmpty(HubArchivedError);
+
+    /// <summary>
+    /// Unarchives this hub-archived session, downloads its files and loads its transcript.
+    /// </summary>
+    [RelayCommand]
+    private Task UnarchiveFromHubAsync() => _main.UnarchiveHubSessionAsync(this);
 
     /// <summary>
     /// Ends the phone's process and continues here. Remote Control reattaches to the same claude.ai

@@ -750,6 +750,16 @@ public sealed class DaemonSessionHost : ISessionHost
         await SendAsync(request, cancellationToken).ConfigureAwait(false);
     }
 
+    /// <summary>
+    /// Asks the daemon to unarchive a hub-archived session and download its files immediately.
+    /// </summary>
+    public async Task<bool> HubUnarchiveSessionAsync(string backend, string sessionId, CancellationToken cancellationToken = default)
+    {
+        var request = new DaemonRequest { Method = "hub_unarchive_session", Backend = backend, Key = sessionId };
+        var resp = await SendAsync(request, cancellationToken).ConfigureAwait(false);
+        return resp.BoolResult == true;
+    }
+
     #endregion
 
     #region Detach, shutdown and disposal

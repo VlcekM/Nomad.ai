@@ -70,6 +70,12 @@ public interface ISessionFiles
 
     /// <summary>Whether a process has the session's files open here, so nothing may replace them (only known for some backends).</summary>
     bool InUse(string sessionId) => false;
+
+    /// <summary>
+    /// Removes this PC's local files for a session after its latest state is archived on the hub.
+    /// Returns true when the local files are gone (or already absent), or false when this backend does not offload or files are busy.
+    /// </summary>
+    Task<bool> DeleteLocalAsync(string sessionId, CancellationToken ct) => Task.FromResult(false);
 }
 
 internal static class Stamps
@@ -180,6 +186,27 @@ public sealed class ClaudeCodeFiles(SessionStore store) : ISessionFiles
         }
 
         return Task.FromResult(StampOf(remote.SessionId));
+    }
+
+    /// <summary>
+    /// Deletes this PC's transcript and sidecar session folder once archived on the hub.
+    /// </summary>
+    public Task<bool> DeleteLocalAsync(string sessionId, CancellationToken ct)
+    {
+        if (store.FindTranscript(sessionId) is not { } transcript) return Task.FromResult(true);
+
+        var dir = Path.Combine(Path.GetDirectoryName(transcript)!, sessionId);
+        try
+        {
+            if (File.Exists(transcript)) File.Delete(transcript);
+            if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true);
+
+            return Task.FromResult(true);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return Task.FromResult(false);
+        }
     }
 }
 
@@ -390,6 +417,26 @@ public sealed class CodexFiles(string codexHome) : ISessionFiles
         }
 
         return Task.FromResult(StampOf(remote.SessionId));
+    }
+
+    /// <summary>
+    /// Deletes this PC's rollout file once archived on the hub.
+    /// </summary>
+    public Task<bool> DeleteLocalAsync(string sessionId, CancellationToken ct)
+    {
+        var rollout = MainFile(sessionId);
+        if (rollout is null) return Task.FromResult(true);
+
+        try
+        {
+            if (File.Exists(rollout)) File.Delete(rollout);
+            _paths.TryRemove(sessionId, out _);
+            return Task.FromResult(true);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return Task.FromResult(false);
+        }
     }
 }
 
@@ -769,6 +816,34 @@ public sealed class AntigravityFiles(string home, Func<IReadOnlyCollection<Sessi
 
         _pulledTitles[id] = (remote.Title, Summary(id)?.Title);
         return Task.FromResult<string?>(StampFor(id, remote.Title));
+    }
+
+    /// <summary>
+    /// Deletes this PC's database, WAL/SHM, annotation and brain folder once archived on the hub.
+    /// </summary>
+    public Task<bool> DeleteLocalAsync(string sessionId, CancellationToken ct)
+    {
+        if (!IsId(sessionId)) return Task.FromResult(false);
+        if (InUse(sessionId)) return Task.FromResult(false);
+
+        var db = DatabaseOf(sessionId);
+        var annotation = AnnotationOf(sessionId);
+        var brain = BrainOf(sessionId);
+        try
+        {
+            if (File.Exists(db)) File.Delete(db);
+            if (File.Exists(db + "-wal")) File.Delete(db + "-wal");
+            if (File.Exists(db + "-shm")) File.Delete(db + "-shm");
+            if (File.Exists(annotation)) File.Delete(annotation);
+            if (Directory.Exists(brain)) Directory.Delete(brain, recursive: true);
+
+            _pulledTitles.TryRemove(sessionId, out _);
+            return Task.FromResult(true);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return Task.FromResult(false);
+        }
     }
 
     /// <summary>Unlisted chat files already set aside, by chat: their stamp then.</summary>

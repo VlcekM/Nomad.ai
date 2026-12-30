@@ -42,8 +42,20 @@ public sealed partial class SessionListItemViewModel : ObservableObject
         OnPropertyChanged(nameof(ShowLogo));
     }
 
-    /// <summary>There is something to open: a transcript, or a session in OpenCode's or Codex's store.</summary>
-    public bool IsStored => FilePath is not null || !IsClaudeCode;
+    /// <summary>There is something to open: a transcript, a session in OpenCode's or Codex's store, or an archived hub stub.</summary>
+    public bool IsStored => FilePath is not null || !IsClaudeCode || IsHubArchived;
+
+    /// <summary>
+    /// Archived on Nomad Hub without local files on this PC; unarchiving downloads the full session on demand.
+    /// </summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsStored), nameof(ToolTipText))]
+    public partial bool IsHubArchived { get; set; }
+
+    /// <summary>
+    /// Stored byte size reported by the hub for an offloaded archived session.
+    /// </summary>
+    public long HubSize { get; set; }
 
     [ObservableProperty]
     public partial string Title { get; set; } = "";
@@ -283,7 +295,7 @@ public sealed partial class SessionListItemViewModel : ObservableObject
     /// <summary>"Moved to worktree x", on a line of its own, when it works in another checkout than the one it started in.</summary>
     private string MoveText => Nomad.Core.Git.GitInfo.WorktreeMoveNotice(WorkingDirectory, WorkFolder) is { } move ? move + "\n" : "";
 
-    public string ToolTipText =>$"{WorkingDirectory ?? "No folder"}\n{MoveText}{Format.Relative(LastActivityUtc)}" + (IsClaudeCode ? "" : "\n" + BackendName) + (IsOnOtherPc ? $"\nRunning on {RemoteHost}" : IsElsewhere ? "\nRunning in another Nomad window or a terminal" : "");
+    public string ToolTipText =>$"{WorkingDirectory ?? "No folder"}\n{MoveText}{Format.Relative(LastActivityUtc)}" + (IsClaudeCode ? "" : "\n" + BackendName) + (IsHubArchived ? "\nArchived in Nomad Hub" : "") + (IsOnOtherPc ? $"\nRunning on {RemoteHost}" : IsElsewhere ? "\nRunning in another Nomad window or a terminal" : "");
 }
 
 /// <summary>A group heading in the sidebar's Alive or Idle list ("Today", a folder, "Archived"): a click folds its rows away.</summary>

@@ -265,6 +265,11 @@ public sealed record DaemonHubState
     public List<string> ArchivedSessions { get; init; } = [];
 
     /// <summary>
+    /// Lightweight metadata of archived sessions stored on the hub without local files.
+    /// </summary>
+    public List<Nomad.Core.Hub.HubArchivedSession> ArchivedStubs { get; init; } = [];
+
+    /// <summary>
     /// Antigravity session summaries, including phone-originated renames.
     /// </summary>
     public Dictionary<string, Nomad.Core.Sessions.SessionSummary> AntigravitySessions { get; init; } = [];
@@ -657,6 +662,7 @@ public static class DaemonEventCodec
 [JsonSerializable(typeof(DaemonSessionSummary))]
 [JsonSerializable(typeof(DaemonSnapshotPayload))]
 [JsonSerializable(typeof(DaemonHubState))]
+[JsonSerializable(typeof(Nomad.Core.Hub.HubArchivedSession))]
 [JsonSerializable(typeof(DaemonSessionSyncInfo))]
 [JsonSerializable(typeof(DaemonNotifyPayload))]
 [JsonSerializable(typeof(DaemonShowFilePayload))]

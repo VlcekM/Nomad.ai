@@ -163,6 +163,36 @@ public sealed partial class MainViewModel
     }
 
     /// <summary>
+    /// Whether a session is currently visible in this window (offloading waits until the user switches away).
+    /// </summary>
+    public bool IsCurrentSession(string sessionId) => string.Equals(Current?.SessionId, sessionId, StringComparison.Ordinal);
+
+    /// <summary>
+    /// Drops a cached session view model when it is not the currently displayed session.
+    /// </summary>
+    public void DropCachedNonCurrent(string sessionId)
+    {
+        if (_open.TryGetValue(sessionId, out var open) && !ReferenceEquals(open, Current))
+        {
+            _open.Remove(sessionId);
+        }
+    }
+
+    /// <summary>
+    /// An archived session's local files were removed after being confirmed on Nomad Hub.
+    /// </summary>
+    public void OnHubSessionOffloaded(string backend, string sessionId)
+    {
+        DropCachedNonCurrent(sessionId);
+        if (backend == AgentBackends.Antigravity && Settings.AntigravitySessions.Remove(sessionId))
+        {
+            SaveSettings();
+        }
+
+        Hub.QueueRefresh();
+    }
+
+    /// <summary>
     /// This Nomad runs the session's process.
     /// </summary>
     private bool IsRunningHere(string sessionId) => _open.TryGetValue(sessionId, out var session) && session.IsProcessRunning;
