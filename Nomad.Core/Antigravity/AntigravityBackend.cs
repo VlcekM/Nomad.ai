@@ -135,6 +135,7 @@ public sealed class AntigravityBackend : IAgentBackend, ISteerableBackend
     /// </summary>
     public async Task StopAsync()
     {
+        CancelPendingQuestion();
         if (Interlocked.Exchange(ref _connection, null) is { } connection)
             await connection.DisposeAsync().ConfigureAwait(false);
 
@@ -315,6 +316,7 @@ public sealed class AntigravityBackend : IAgentBackend, ISteerableBackend
     /// </summary>
     private void ProcessExited(int code, bool expected)
     {
+        CancelPendingQuestion();
         _background.Stop();
         Raise(new ProcessExitedEvent(code, expected, expected ? "" : "Antigravity CLI stopped. Check agy acp --login."));
     }
@@ -351,7 +353,7 @@ public sealed class AntigravityBackend : IAgentBackend, ISteerableBackend
     {
         var connection = Connection;
         _background.EndReply();
-        var turn = new AntigravityTurn(_model, Raise);
+        var turn = new AntigravityTurn(_model, Raise, OnAskQuestion);
         if (Interlocked.CompareExchange(ref _turn, turn, null) is not null)
             throw new InvalidOperationException("Antigravity is already working on a prompt.");
 
@@ -401,11 +403,20 @@ public sealed class AntigravityBackend : IAgentBackend, ISteerableBackend
         {
             if (!IsPromptRunning) throw new InvalidOperationException("Antigravity is not working on a prompt.");
 
+            var pendingQuestion = Interlocked.Exchange(ref _pendingQuestion, null);
+            if (pendingQuestion is not null)
+            {
+                Raise(new PermissionCancelledEvent(pendingQuestion.RequestId));
+                Raise(new ToolResultEvent(pendingQuestion.ToolCallId, false, text, default, null));
+                Volatile.Read(ref _turn)?.ResumeAfterQuestion();
+            }
+
             _background.SteerTurn(uuid);
             var parameters = SessionParameters();
             parameters["prompt"] = PromptContent(text, images);
             var pendingReply = await connection.StartCallAsync("session/prompt", parameters, cancellationToken).ConfigureAwait(false);
             Volatile.Write(ref _latestReply, pendingReply);
+            pendingQuestion?.Decision.TrySetCanceled();
         }
         finally
         {
@@ -454,12 +465,28 @@ public sealed class AntigravityBackend : IAgentBackend, ISteerableBackend
                     continue;
                 }
 
+                if (!result.Interrupted && !result.IsError && Volatile.Read(ref _pendingQuestion) is { } question)
+                {
+                    _steerGate.Release();
+                    gateHeld = false;
+                    var continued = await ContinueAfterQuestionAsync(turn, question, pendingReply).ConfigureAwait(false);
+                    if (continued.NextReply is { } nextReply)
+                    {
+                        pendingReply = nextReply;
+                        continue;
+                    }
+
+                    if (continued.Result is { } questionResult) result = questionResult;
+                    break;
+                }
+
                 break;
             }
         }
         finally
         {
             turn.FinishBlock();
+            CancelPendingQuestion();
             foreach (var id in _permissions.Keys)
             {
                 if (_permissions.TryRemove(id, out _)) Raise(new PermissionCancelledEvent(id));
@@ -509,6 +536,7 @@ public sealed class AntigravityBackend : IAgentBackend, ISteerableBackend
 
         // An unprompted reply has no prompt for the cancel to end: it stops showing as running here.
         _background.EndReply();
+        CancelPendingQuestion();
         await connection.NotifyAsync("session/cancel", SessionParameters(), cancellationToken).ConfigureAwait(false);
     }
 
@@ -538,10 +566,39 @@ public sealed class AntigravityBackend : IAgentBackend, ISteerableBackend
     private readonly ConcurrentDictionary<string, JsonElement> _permissions = new();
 
     /// <summary>
+    /// The active <c>ask_question</c> card awaiting the user's selection, if any.
+    /// </summary>
+    private PendingQuestion? _pendingQuestion;
+
+    /// <summary>
+    /// An interactive <c>ask_question</c> prompt waiting for the user's selection before continuing the turn.
+    /// </summary>
+    private sealed record PendingQuestion(
+        string RequestId,
+        string ToolCallId,
+        JsonElement Input,
+        TaskCompletionSource<PermissionDecision> Decision);
+
+    /// <summary>
+    /// Outcome of awaiting an interactive <c>ask_question</c> card: either the continuation prompt reply or a terminal turn result.
+    /// </summary>
+    private readonly record struct QuestionContinuation(Task<JsonElement>? NextReply, TurnResult? Result);
+
+    /// <summary>
     /// Selects the permission option the agent offered for the user's decision.
     /// </summary>
     public Task RespondAsync(PermissionRequest request, PermissionDecision decision, CancellationToken cancellationToken = default)
     {
+        if (Volatile.Read(ref _pendingQuestion) is { } pending && pending.RequestId == request.RequestId)
+        {
+            if (Interlocked.CompareExchange(ref _pendingQuestion, null, pending) == pending)
+            {
+                pending.Decision.TrySetResult(decision);
+            }
+
+            return Task.CompletedTask;
+        }
+
         if (!_permissions.TryRemove(request.RequestId, out var message)) return Task.CompletedTask;
 
         var kind = decision.Choice switch
@@ -614,6 +671,110 @@ public sealed class AntigravityBackend : IAgentBackend, ISteerableBackend
             Input = CodexJson.Keep(CodexJson.Any(tool, "rawInput")),
             SuppressAllowForSession = true,
         }));
+    }
+
+    /// <summary>
+    /// Publishes an <c>AskUserQuestion</c> card when Antigravity pauses on <c>ask_question</c>.
+    /// </summary>
+    private void OnAskQuestion(string toolCallId, JsonElement input)
+    {
+        if (!IsPromptRunning) return;
+
+        var requestId = "ask-" + toolCallId;
+        if (Volatile.Read(ref _pendingQuestion)?.RequestId == requestId) return;
+
+        var pending = new PendingQuestion(
+            requestId,
+            toolCallId,
+            input.Clone(),
+            new TaskCompletionSource<PermissionDecision>(TaskCreationOptions.RunContinuationsAsynchronously));
+        if (Interlocked.Exchange(ref _pendingQuestion, pending) is { } previous)
+        {
+            previous.Decision.TrySetCanceled();
+            Raise(new PermissionCancelledEvent(previous.RequestId));
+        }
+
+        Raise(new PermissionRequestedEvent(new PermissionRequest
+        {
+            RequestId = requestId,
+            ToolUseId = toolCallId,
+            ToolName = "AskUserQuestion",
+            Title = "Question",
+            Input = pending.Input.Clone(),
+            SuppressAllowForSession = true,
+        }));
+    }
+
+    /// <summary>
+    /// Waits for the user's answer to a pending <c>ask_question</c> card and sends it as the next ACP prompt in the same turn.
+    /// </summary>
+    private async Task<QuestionContinuation> ContinueAfterQuestionAsync(
+        AntigravityTurn turn,
+        PendingQuestion question,
+        Task<JsonElement> previousReply)
+    {
+        PermissionDecision decision;
+        try
+        {
+            decision = await question.Decision.Task.ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            await _steerGate.WaitAsync().ConfigureAwait(false);
+            try
+            {
+                if (Volatile.Read(ref _latestReply) is { } steered && steered != previousReply)
+                    return new QuestionContinuation(steered, null);
+            }
+            finally
+            {
+                _steerGate.Release();
+            }
+
+            return new QuestionContinuation(null, new TurnResult { Subtype = "cancelled", Interrupted = true });
+        }
+
+        var denied = decision.Choice == PermissionChoice.Deny;
+        var answerText = denied
+            ? decision.DenyMessage ?? "The user skipped the question without answering."
+            : AntigravityTurn.FormatQuestionAnswers(question.Input, decision.UpdatedInput);
+        if (string.IsNullOrWhiteSpace(answerText))
+            answerText = "The user skipped the question without answering.";
+
+        Raise(new ToolResultEvent(question.ToolCallId, denied, answerText, decision.UpdatedInput ?? default, null));
+        turn.ResumeAfterQuestion();
+
+        await _steerGate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            if (_connection is not { IsRunning: true } connection)
+                return new QuestionContinuation(null, new TurnResult { Subtype = "error", IsError = true, ErrorMessage = "Antigravity CLI has stopped." });
+
+            var parameters = SessionParameters();
+            parameters["prompt"] = PromptContent(answerText, null);
+            var nextReply = await connection.StartCallAsync("session/prompt", parameters, CancellationToken.None).ConfigureAwait(false);
+            Volatile.Write(ref _latestReply, nextReply);
+            return new QuestionContinuation(nextReply, null);
+        }
+        catch (Exception ex)
+        {
+            return new QuestionContinuation(null, new TurnResult { Subtype = "error", IsError = true, ErrorMessage = ex.Message });
+        }
+        finally
+        {
+            _steerGate.Release();
+        }
+    }
+
+    /// <summary>
+    /// Cancels any active <c>ask_question</c> wait and withdraws its card from the transcript.
+    /// </summary>
+    private void CancelPendingQuestion()
+    {
+        if (Interlocked.Exchange(ref _pendingQuestion, null) is not { } pending) return;
+
+        pending.Decision.TrySetCanceled();
+        Raise(new PermissionCancelledEvent(pending.RequestId));
     }
 
     #endregion

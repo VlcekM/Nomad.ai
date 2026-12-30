@@ -70,7 +70,7 @@ public partial class MainWindow : Window
         };
         vm.PermissionRequested += session => CallForAttention(
             session,
-            session.PendingPermission is QuestionItem ? "Claude has a question for you" : session.PendingPermission?.Title ?? "Needs your answer");
+            session.PendingPermission is QuestionItem ? $"{session.BackendName} has a question for you" : session.PendingPermission?.Title ?? "Needs your answer");
 
         // The mouse's back and forward buttons go back and forward between sessions, as the title bar's arrows do.
         AddHandler(PointerPressedEvent, (_, e) =>

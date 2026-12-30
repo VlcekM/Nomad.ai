@@ -9,7 +9,7 @@ namespace Nomad.Core.Antigravity;
 /// <summary>
 /// Converts one ACP prompt's streaming updates into Nomad transcript events.
 /// </summary>
-internal sealed class AntigravityTurn(string? model, Action<AgentEvent> raise)
+internal sealed class AntigravityTurn(string? model, Action<AgentEvent> raise, Action<string, JsonElement>? onAskQuestion = null)
 {
     /// <summary>
     /// The transcript message containing this turn's blocks.
@@ -63,6 +63,16 @@ internal sealed class AntigravityTurn(string? model, Action<AgentEvent> raise)
     private bool _started;
 
     /// <summary>
+    /// Whether to drop Antigravity's synthetic plain-text echo of an <c>ask_question</c> prompt while Nomad shows a question card.
+    /// </summary>
+    private bool _suppressQuestionEcho;
+
+    /// <summary>
+    /// Re-enables normal assistant text streaming once a pending <c>ask_question</c> has been answered.
+    /// </summary>
+    public void ResumeAfterQuestion() => _suppressQuestionEcho = false;
+
+    /// <summary>
     /// Handles text, reasoning and tool call updates.
     /// </summary>
     public void Update(JsonElement update)
@@ -70,6 +80,8 @@ internal sealed class AntigravityTurn(string? model, Action<AgentEvent> raise)
         switch (CodexJson.Str(update, "sessionUpdate"))
         {
             case "agent_message_chunk":
+                if (_suppressQuestionEcho && string.IsNullOrEmpty(CodexJson.Str(update, "messageId"))) return;
+
                 Append(update, AgentBlockKind.Text);
                 break;
             case "agent_thought_chunk":
@@ -77,9 +89,11 @@ internal sealed class AntigravityTurn(string? model, Action<AgentEvent> raise)
                 break;
             case "tool_call":
                 StartTool(update);
+                HandleQuestionUpdate(update);
                 FinishTool(update);
                 break;
             case "tool_call_update":
+                HandleQuestionUpdate(update);
                 FinishTool(update);
                 break;
         }
@@ -305,6 +319,11 @@ internal sealed class AntigravityTurn(string? model, Action<AgentEvent> raise)
             name = "Schedule";
             input = ScheduleInput(input, title);
         }
+        else if (toolName == "ask_question")
+        {
+            name = "AskUserQuestion";
+            input = QuestionsInput(input);
+        }
         else
         {
             name = title;
@@ -398,6 +417,91 @@ internal sealed class AntigravityTurn(string? model, Action<AgentEvent> raise)
             : new JsonObject();
         obj["description"] = ScheduleDescription(input, title);
         return CodexJson.ToElement(obj);
+    }
+
+    /// <summary>
+    /// Raises the interactive question callback when Antigravity pauses on <c>ask_question</c>, and suppresses its fallback text echo.
+    /// </summary>
+    private void HandleQuestionUpdate(JsonElement update)
+    {
+        if (onAskQuestion is null) return;
+        if (CodexJson.Str(update, "name") != "ask_question" || CodexJson.Str(update, "status") != "pending") return;
+        if (CodexJson.Str(update, "toolCallId") is not { } id) return;
+
+        var translated = QuestionsInput(CodexJson.Any(update, "rawInput"));
+        if (!HasQuestions(translated)) return;
+
+        FinishBlock();
+        _suppressQuestionEcho = true;
+        onAskQuestion(id, translated);
+    }
+
+    /// <summary>
+    /// Maps Antigravity's <c>ask_question</c> input to Nomad's <c>AskUserQuestion</c> schema.
+    /// </summary>
+    internal static JsonElement QuestionsInput(JsonElement input)
+    {
+        var questions = new JsonArray();
+        foreach (var q in CodexJson.Arr(input, "questions"))
+        {
+            var text = CodexJson.Str(q, "question");
+            if (string.IsNullOrWhiteSpace(text)) continue;
+
+            var options = new JsonArray();
+            foreach (var opt in CodexJson.Arr(q, "options"))
+            {
+                if (opt.ValueKind == JsonValueKind.String && opt.GetString() is { Length: > 0 } label)
+                {
+                    options.Add((JsonNode)new JsonObject { ["label"] = label });
+                }
+                else if (opt.ValueKind == JsonValueKind.Object && CodexJson.Str(opt, "label") is { Length: > 0 } objLabel)
+                {
+                    var item = new JsonObject { ["label"] = objLabel };
+                    if (CodexJson.Str(opt, "description") is { Length: > 0 } description) item["description"] = description;
+                    options.Add((JsonNode)item);
+                }
+            }
+
+            var entry = new JsonObject
+            {
+                ["question"] = text,
+                ["multiSelect"] = CodexJson.Bool(q, "is_multi_select") == true || CodexJson.Bool(q, "multiSelect") == true,
+                ["options"] = options,
+            };
+            if (CodexJson.Str(q, "header") is { Length: > 0 } header) entry["header"] = header;
+            questions.Add((JsonNode)entry);
+        }
+
+        return CodexJson.ToElement(new JsonObject { ["questions"] = questions });
+    }
+
+    /// <summary>
+    /// Whether a translated <c>AskUserQuestion</c> input contains at least one non-empty question.
+    /// </summary>
+    internal static bool HasQuestions(JsonElement input) =>
+        CodexJson.Arr(input, "questions").Any(q => CodexJson.Str(q, "question") is { Length: > 0 });
+
+    /// <summary>
+    /// Formats Nomad's <c>AskUserQuestion</c> answers into a follow-up prompt for Antigravity.
+    /// </summary>
+    internal static string FormatQuestionAnswers(JsonElement questionInput, JsonElement? updatedInput)
+    {
+        if (updatedInput is not { } updated) return "";
+
+        var answers = CodexJson.Obj(updated, "answers");
+        var pairs = new List<(string Question, string Answer)>();
+        foreach (var q in CodexJson.Arr(questionInput, "questions"))
+        {
+            if (CodexJson.Str(q, "question") is not { Length: > 0 } text) continue;
+            if (CodexJson.Str(answers, text) is not { Length: > 0 } answer) continue;
+
+            pairs.Add((text, answer));
+        }
+
+        if (pairs.Count == 0) return "";
+        if (pairs.Count == 1) return pairs[0].Answer;
+
+        return string.Join("\n\n", pairs.Select(p => $"{p.Question}\nAnswer: {p.Answer}"));
     }
 
     /// <summary>
