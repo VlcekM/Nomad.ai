@@ -3,6 +3,12 @@
 Released with tags `v<version>` by `.github/workflows/release.yml`, which needs a non-empty `## v<version>` section here.
 Newest first: the newest heading is also the version of local builds (`Directory.Build.props`).
 
+## v5.2.5
+
+- Nomad Hub now compresses blobs at rest, sweeps deleted sessions and previous versions after an hour, compresses nightly backups, and skips Antigravity `scratch/` and `.system_generated/` brain files.
+- Hub sync now auto-syncs active sessions only: archiving uploads and offloads local files to the hub, leaving an **Archived in Nomad Hub** preview under Archived, and unarchiving or making a session Alive downloads it on demand.
+- Antigravity `ask_question` prompts now render as interactive question cards.
+
 ## v5.2.4
 
 - **Keep charts narrow** now applies to all card-based rich visuals (flows, branches, exchanges, cards, and lists), not just bar charts.
