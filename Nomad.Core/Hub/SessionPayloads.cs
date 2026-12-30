@@ -438,10 +438,43 @@ public sealed class AntigravityFiles(string home, Func<IReadOnlyCollection<Sessi
     /// <summary>The log, when it holds anything: the CLI leaves an empty one after merely reading a chat.</summary>
     private static string? WalOf(string db) => new FileInfo(db + "-wal") is { Exists: true, Length: > 0 } ? db + "-wal" : null;
 
-    private List<string> BrainFiles(string id) => Directory.Exists(BrainOf(id))
-        ? [.. Directory.EnumerateFiles(BrainOf(id), "*", SearchOption.AllDirectories)
-            .Where(f => !f.EndsWith(Staging, StringComparison.OrdinalIgnoreCase)).Order(StringComparer.Ordinal)]
-        : [];
+    /// <summary>
+    /// Top-level subdirectories of a chat's <c>brain/&lt;id&gt;/</c> folder that hold scratch builds or regenerated logs and are never synced.
+    /// </summary>
+    private static readonly HashSet<string> IgnoredBrainDirs = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "scratch",
+        ".system_generated",
+        ".tempmediaStorage",
+    };
+
+    /// <summary>
+    /// Syncable files inside a chat's <c>brain/&lt;id&gt;/</c> folder, skipping ignored subdirectories without descending into them.
+    /// </summary>
+    private List<string> BrainFiles(string id)
+    {
+        var root = BrainOf(id);
+        if (!Directory.Exists(root)) return [];
+
+        var files = new List<string>();
+        foreach (var file in Directory.EnumerateFiles(root, "*", SearchOption.TopDirectoryOnly))
+        {
+            if (!file.EndsWith(Staging, StringComparison.OrdinalIgnoreCase)) files.Add(file);
+        }
+
+        foreach (var dir in Directory.EnumerateDirectories(root, "*", SearchOption.TopDirectoryOnly))
+        {
+            if (IgnoredBrainDirs.Contains(Path.GetFileName(dir))) continue;
+
+            foreach (var file in Directory.EnumerateFiles(dir, "*", SearchOption.AllDirectories))
+            {
+                if (!file.EndsWith(Staging, StringComparison.OrdinalIgnoreCase)) files.Add(file);
+            }
+        }
+
+        files.Sort(StringComparer.Ordinal);
+        return files;
+    }
 
     /// <summary>The chat's files as they are on disk, the database first: what its stamp is made of.</summary>
     private List<string> FilesOf(string id)
@@ -751,8 +784,10 @@ public sealed class AntigravityFiles(string home, Func<IReadOnlyCollection<Sessi
     private static string? BrainTarget(string brain, string relative)
     {
         // Every part a file or folder name this PC takes (another PC's system may allow ':', '*' or '?').
+        var parts = relative.Split('/');
         if (relative.Length == 0 || relative.EndsWith(Staging, StringComparison.OrdinalIgnoreCase)
-            || relative.Split('/').Any(part => part.Length == 0 || part is "." or ".." || part.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0))
+            || IgnoredBrainDirs.Contains(parts[0])
+            || parts.Any(part => part.Length == 0 || part is "." or ".." || part.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0))
         {
             return null;
         }

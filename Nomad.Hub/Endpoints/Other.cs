@@ -409,7 +409,7 @@ public static class BlobEndpoints
         });
 
         api.MapGet("/blobs/{hash}", (string hash, BlobStore blobs) =>
-            blobs.Exists(hash) ? Results.File(blobs.PathOf(hash), "application/octet-stream", enableRangeProcessing: true) : Results.NotFound());
+            blobs.OpenRead(hash) is { } blob ? Results.Stream(blob.Stream, "application/octet-stream") : Results.NotFound());
 
         // The body is the whole file, or with ?base=<hash>&offset=<n>, what follows the base's first n bytes.
         api.MapPut("/blobs/{hash}", async (string hash, string? @base, long? offset, HttpRequest request, BlobStore blobs, CancellationToken ct) =>
@@ -472,21 +472,39 @@ public static class BlobEndpoints
     /// </summary>
     private static async Task WriteFrameAsync(string hash, long offset, BlobStore blobs, Stream body, CancellationToken ct)
     {
-        FileStream? file = null;
-        try
+        if (blobs.OpenRead(hash) is not { } blob)
         {
-            file = blobs.Exists(hash) ? new FileStream(blobs.PathOf(hash), FileMode.Open, FileAccess.Read, FileShare.Read, 81920, useAsync: true) : null;
-        }
-        catch (FileNotFoundException)
-        {
-            // Swept between the check and the open: missing.
+            await body.WriteAsync(BlobFrames.DownloadHeader(hash, BlobFrames.Missing), ct);
+            return;
         }
 
-        await using (file)
+        await using var stream = blob.Stream;
+        var skip = offset >= 0 && offset <= blob.Length ? offset : 0;
+        await body.WriteAsync(BlobFrames.DownloadHeader(hash, blob.Length - skip), ct);
+        if (skip > 0) await SkipAsync(stream, skip, ct);
+
+        await stream.CopyToAsync(body, ct);
+    }
+
+    /// <summary>
+    /// Advances a blob stream past <paramref name="count"/> uncompressed bytes.
+    /// </summary>
+    private static async Task SkipAsync(Stream stream, long count, CancellationToken ct)
+    {
+        if (stream.CanSeek)
         {
-            if (file is not null && offset >= 0 && offset <= file.Length) file.Position = offset;
-            await body.WriteAsync(BlobFrames.DownloadHeader(hash, file is null ? BlobFrames.Missing : file.Length - file.Position), ct);
-            if (file is not null) await file.CopyToAsync(body, ct);
+            stream.Position += count;
+            return;
+        }
+
+        var buffer = new byte[81920];
+        var left = count;
+        while (left > 0)
+        {
+            var read = await stream.ReadAsync(buffer.AsMemory(0, (int)Math.Min(buffer.Length, left)), ct);
+            if (read == 0) throw new EndOfStreamException("The blob ended before the requested offset.");
+
+            left -= read;
         }
     }
 

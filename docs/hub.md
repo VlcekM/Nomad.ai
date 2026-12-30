@@ -147,8 +147,10 @@ PCs (through the relay) all drive the same process.
 - The host uploads after each turn and on lease release; other PCs learn of changes from the change feed (§8) and
   fetch lazily: listing needs only the summary the hub stores (title, folder, branch, last activity, size); a file
   is pulled when the session is opened or resumed.
-- Blobs stream through the API, gzip on the wire, no size limit in the database. A blob is dropped when no
-  session version refers to it; the hub keeps the last 3 versions of each session.
+- Blobs stream through the API, gzip on the wire, no size limit in the database. Compressible blobs are stored
+  gzip-compressed on disk (with a 12-byte header holding the uncompressed length); small or incompressible ones stay
+  raw. A blob is dropped when no session version refers to it; the hub keeps the current version of each session by
+  default (previous versions and deleted sessions are swept after an hour).
 
 ## 7. Usage records
 
@@ -221,7 +223,7 @@ services:
     volumes: ["./data:/data"]
     environment:
       Hub__RelayEnabled: "true"
-      Sessions__KeepVersions: "3"
+      Hub__KeepVersions: "1"
 ```
 
 Image `mcr.microsoft.com/dotnet/aspnet:10.0-noble-chiseled`, non-root, `/data` holding `hub.db` and `blobs/`.

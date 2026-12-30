@@ -87,6 +87,7 @@ public static class Sessions
                 s.Deleted = true;
                 s.LeaseDevice = null;
                 s.LeaseExpiresUtc = null;
+                s.UpdatedUtc = DateTime.UtcNow;
                 s.Seq = await nextSeq();
                 return true;
             }, ct);
