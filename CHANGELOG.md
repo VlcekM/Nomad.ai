@@ -3,6 +3,11 @@
 Released with tags `v<version>` by `.github/workflows/release.yml`, which needs a non-empty `## v<version>` section here.
 Newest first: the newest heading is also the version of local builds (`Directory.Build.props`).
 
+## v5.2.6
+
+- Rich desktop replies now support signed diverging bar charts (`chart`), stacked proportion bars (`stack`), interactive line/area trend charts (`line`), paired before/after comparisons with automatic delta badges (`compare`), KPI metric strips (`stats`), and status checklists (`checks`).
+- Standard Markdown replies now render GitHub-style callouts (`[!NOTE]`, `[!TIP]`, `[!IMPORTANT]`, `[!WARNING]`, `[!CAUTION]`), full-width styled `diff` code blocks, animated collapsible `<details><summary>` cards, inline hex color swatches, and `<kbd>` keyboard shortcut pills.
+
 ## v5.2.5
 
 - Nomad Hub now compresses blobs at rest, sweeps deleted sessions and previous versions after an hour, compresses nightly backups, and skips Antigravity `scratch/` and `.system_generated/` brain files.
