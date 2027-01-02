@@ -129,14 +129,15 @@ public sealed class MarkdownView : StackPanel
         _renderedStyle = MarkdownStyle.Current;
         var text = Markdown ?? "";
         var document = Markdig.Markdown.Parse(text, MarkdownRenderer.Pipeline);
-        var count = document.Count;
+        var segments = MarkdownDetails.Group(document);
+        var count = segments.Count;
         var index = 0;
-        foreach (var block in document)
+        foreach (var segment in segments)
         {
             // Defer syntax highlighting on the actively streaming last block so a growing code block does not rebuild
             // thousands of tokenized runs 25 times a second; it highlights once closed or when streaming ends.
             var highlight = !IsStreaming || index < count - 1;
-            UpdateBlock(block, text, index, highlight, IsStreaming || animate);
+            UpdateSegment(segment, text, index, highlight, IsStreaming || animate);
 
             index++;
         }
@@ -150,6 +151,27 @@ public sealed class MarkdownView : StackPanel
         {
             _sources.RemoveAt(_sources.Count - 1);
         }
+    }
+
+    /// <summary>
+    /// Reuse unchanged segments, including collapsible <c>&lt;details&gt;</c> sections and pending visuals.
+    /// </summary>
+    private void UpdateSegment(MarkdownSegment segment, string text, int index, bool highlight, bool animate)
+    {
+        if (segment is DetailsSegment details)
+        {
+            var detailsSource = DetailsSource(details, text, index, highlight);
+            if (index < _sources.Count && _sources[index] == detailsSource && index < Children.Count) return;
+
+            var control = MarkdownDetails.Render(details, AllowVisuals, highlight);
+            if (animate) AnimateText(index, control);
+            else _fades.RemoveAll(f => f.Block == index);
+
+            ReplaceOrAdd(index, control, detailsSource);
+            return;
+        }
+
+        UpdateBlock(((BlockSegment)segment).Block, text, index, highlight, animate);
     }
 
     /// <summary>
@@ -167,16 +189,7 @@ public sealed class MarkdownView : StackPanel
         if (animate) AnimateText(index, control);
         else _fades.RemoveAll(f => f.Block == index);
 
-        if (index < Children.Count)
-        {
-            Children[index] = control;
-            _sources[index] = source;
-        }
-        else
-        {
-            Children.Add(control);
-            _sources.Add(source);
-        }
+        ReplaceOrAdd(index, control, source);
 
         if (!animate) return;
 
@@ -189,6 +202,36 @@ public sealed class MarkdownView : StackPanel
         {
             Glide.Play(control, default, 180, fade: true);
         }
+    }
+
+    /// <summary>
+    /// Replace an existing rendered child or append a new one alongside its source cache key.
+    /// </summary>
+    private void ReplaceOrAdd(int index, Control control, string source)
+    {
+        if (index < Children.Count)
+        {
+            Children[index] = control;
+            _sources[index] = source;
+        }
+        else
+        {
+            Children.Add(control);
+            _sources.Add(source);
+        }
+    }
+
+    /// <summary>
+    /// Build the cache key for a grouped <c>&lt;details&gt;</c> section so open/closed toggles survive later streaming.
+    /// </summary>
+    private static string DetailsSource(DetailsSegment details, string text, int index, bool highlight)
+    {
+        var length = details.End - details.Start + 1;
+        var slice = details.Start >= 0 && details.End < text.Length && length > 0
+            ? text.Substring(details.Start, length)
+            : $"details:{details.Summary}:{index}";
+
+        return highlight ? "\0details:" + slice : "\0details:" + slice + "\0plain";
     }
 
     /// <summary>

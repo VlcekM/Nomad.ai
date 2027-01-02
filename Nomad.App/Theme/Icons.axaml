@@ -62,6 +62,12 @@
   <StreamGeometry x:Key="IconIssueNotPlanned">M13.75,8 A5.75,5.75 0 1 1 2.25,8 A5.75,5.75 0 1 1 13.75,8 Z M4,12 L12,4</StreamGeometry>
   <StreamGeometry x:Key="IconWorktree">M1.75,5.25 C1.75,4.56 2.31,4 3,4 L5.6,4 L6.85,5.25 L11,5.25 C11.69,5.25 12.25,5.81 12.25,6.5 L12.25,12 C12.25,12.69 11.69,13.25 11,13.25 L3,13.25 C2.31,13.25 1.75,12.69 1.75,12 Z M4.5,2.25 L7.6,2.25 L8.85,3.5 L13,3.5 C13.69,3.5 14.25,4.06 14.25,4.75 L14.25,10.5</StreamGeometry>
   <StreamGeometry x:Key="IconCircle">M14,8 A6,6 0 1 1 2,8 A6,6 0 1 1 14,8 Z</StreamGeometry>
+  <!-- Callout and check status icons on the 16x16 grid -->
+  <StreamGeometry x:Key="IconInfo">M14,8 A6,6 0 1 1 2,8 A6,6 0 1 1 14,8 Z M8,7.25 L8,11.25 M8,4.75 L8,4.85</StreamGeometry>
+  <StreamGeometry x:Key="IconWarning">M8,2.25 L14.25,13.25 L1.75,13.25 Z M8,6.25 L8,9.75 M8,11.5 L8,11.6</StreamGeometry>
+  <StreamGeometry x:Key="IconImportant">M3.5,2.5 L12.5,2.5 C13.33,2.5 14,3.17 14,4 L14,10 C14,10.83 13.33,11.5 12.5,11.5 L7.25,11.5 L4.5,13.75 L4.5,11.5 L3.5,11.5 C2.67,11.5 2,10.83 2,10 L2,4 C2,3.17 2.67,2.5 3.5,2.5 Z M8,5 L8,7.75 M8,9.5 L8,9.6</StreamGeometry>
+  <StreamGeometry x:Key="IconCaution">M5.5,2 L10.5,2 L14,5.5 L14,10.5 L10.5,14 L5.5,14 L2,10.5 L2,5.5 Z M8,5.25 L8,8.75 M8,10.6 L8,10.7</StreamGeometry>
+  <StreamGeometry x:Key="IconMinus">M3.5,8 L12.5,8</StreamGeometry>
   <!-- Caption buttons: 10x10 glyphs drawn on the 16 grid -->
   <StreamGeometry x:Key="IconCaptionMin">M3,8 L13,8</StreamGeometry>
   <StreamGeometry x:Key="IconCaptionMax">M3.5,3.5 L12.5,3.5 L12.5,12.5 L3.5,12.5 Z</StreamGeometry>

@@ -1,3 +1,4 @@
+using System.Globalization;
 using Avalonia;
 using Avalonia.Animation;
 using Avalonia.Animation.Easings;
@@ -14,6 +15,11 @@ namespace Nomad.App.Markdown;
 /// </summary>
 internal sealed class ReplyVisualView : Border
 {
+    /// <summary>
+    /// Palette rotation used when a multi-segment chart omits explicit row colors.
+    /// </summary>
+    private static readonly string[] AutoPalette = ["blue", "green", "purple", "orange", "red", "gray"];
+
     /// <summary>
     /// The font settings used when this block was built.
     /// </summary>
@@ -41,10 +47,7 @@ internal sealed class ReplyVisualView : Border
         if (visual.Highlight.Length > 0) body.Children.Add(HighlightLabel(visual.Highlight));
         if (visual.Subtitle.Length > 0) body.Children.Add(Label(visual.Subtitle, resource: "TextSecondaryBrush"));
 
-        if (visual.Kind == "exchange") body.Children.Add(Exchange(visual.Rows));
-        else if (visual.Kind == "branches") AddBranches(body, visual.Rows);
-        else if (visual.Kind == "chart") body.Children.Add(Chart(visual.Rows));
-        else AddRows(body, visual);
+        AddContent(body, visual);
 
         if (visual.Source is { } link) body.Children.Add(SourceButton(link));
 
@@ -52,6 +55,45 @@ internal sealed class ReplyVisualView : Border
         var slot = new CappedSlot { Child = card };
         slot[!CappedSlot.CapWidthProperty] = new DynamicResourceExtension("ReplyChartMaxWidth");
         Child = slot;
+    }
+
+    #region Layout Dispatch
+
+    /// <summary>
+    /// Add the body controls corresponding to the visual kind.
+    /// </summary>
+    private void AddContent(StackPanel body, ReplyVisual visual)
+    {
+        switch (visual.Kind)
+        {
+            case "exchange":
+                body.Children.Add(Exchange(visual.Rows));
+                break;
+            case "branches":
+                AddBranches(body, visual.Rows);
+                break;
+            case "chart":
+                body.Children.Add(Chart(visual.Rows));
+                break;
+            case "stack":
+                body.Children.Add(Stack(visual.Rows));
+                break;
+            case "line":
+                body.Children.Add(LineChart(visual.Rows));
+                break;
+            case "compare":
+                body.Children.Add(Compare(visual.Rows));
+                break;
+            case "stats":
+                body.Children.Add(Stats(visual.Rows));
+                break;
+            case "checks":
+                body.Children.Add(Checks(visual.Rows));
+                break;
+            default:
+                AddRows(body, visual);
+                break;
+        }
     }
 
     /// <summary>
@@ -67,6 +109,10 @@ internal sealed class ReplyVisualView : Border
 
         return card;
     }
+
+    #endregion
+
+    #region Single-Line Visuals
 
     /// <summary>
     /// Align the title, image edge and optional caption with surrounding prose.
@@ -123,6 +169,411 @@ internal sealed class ReplyVisualView : Border
     {
         Caption = caption,
         Source = path,
+    };
+
+    #endregion
+
+    #region Charts
+
+    /// <summary>
+    /// Render horizontal bars, switching to a zero-anchored diverging layout when any value is negative.
+    /// </summary>
+    private Control Chart(List<ReplyRow> rows)
+    {
+        if (rows.Any(row => row.Number < 0)) return DivergingChart(rows);
+
+        var maximum = rows.Max(row => row.Number);
+        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("1*,5*,Auto"), ColumnSpacing = 10, RowSpacing = 12 };
+        grid.ColumnDefinitions[0].MinWidth = _style.BodySize * 5;
+        grid.ColumnDefinitions[2].MaxWidth = _style.BodySize * 8;
+        for (var i = 0; i < rows.Count; i++)
+        {
+            grid.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
+            var row = rows[i];
+            var label = RowLabel(row, Label(row.Label, size: _style.BodySize - 1), false);
+            var bar = Bar(row, maximum);
+            var value = Label(row.Value, bold: true);
+            value.TextAlignment = TextAlignment.Right;
+            value.VerticalAlignment = VerticalAlignment.Center;
+            label.VerticalAlignment = VerticalAlignment.Center;
+
+            Grid.SetRow(label, i);
+            Grid.SetRow(bar, i);
+            Grid.SetRow(value, i);
+            Grid.SetColumn(bar, 1);
+            Grid.SetColumn(value, 2);
+            grid.Children.Add(label);
+            grid.Children.Add(bar);
+            grid.Children.Add(value);
+        }
+
+        return grid;
+    }
+
+    /// <summary>
+    /// Render signed bars extending left or right from a shared proportional zero axis.
+    /// </summary>
+    private Control DivergingChart(List<ReplyRow> rows)
+    {
+        var negMax = Math.Abs(rows.Min(row => Math.Min(0m, row.Number)));
+        var posMax = rows.Max(row => Math.Max(0m, row.Number));
+        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("1*,5*,Auto"), ColumnSpacing = 10, RowSpacing = 12 };
+        grid.ColumnDefinitions[0].MinWidth = _style.BodySize * 5;
+        grid.ColumnDefinitions[2].MaxWidth = _style.BodySize * 8;
+
+        for (var i = 0; i < rows.Count; i++)
+        {
+            grid.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
+            var row = rows[i];
+            var label = RowLabel(row, Label(row.Label, size: _style.BodySize - 1), false);
+            var bar = DivergingBar(row, negMax, posMax, isFirst: i == 0, isLast: i == rows.Count - 1);
+            var valueBrush = HighlightBrushKey(row.Color ?? (row.Number < 0 ? "red" : "green"));
+            var value = Label(row.Value, bold: true, resource: valueBrush);
+            value.TextAlignment = TextAlignment.Right;
+            value.VerticalAlignment = VerticalAlignment.Center;
+            label.VerticalAlignment = VerticalAlignment.Center;
+
+            Grid.SetRow(label, i);
+            Grid.SetRow(bar, i);
+            Grid.SetRow(value, i);
+            Grid.SetColumn(bar, 1);
+            Grid.SetColumn(value, 2);
+            grid.Children.Add(label);
+            grid.Children.Add(bar);
+            grid.Children.Add(value);
+        }
+
+        return grid;
+    }
+
+    /// <summary>
+    /// A single diverging bar row split at the zero baseline.
+    /// </summary>
+    private static Control DivergingBar(ReplyRow row, decimal negMax, decimal posMax, bool isFirst, bool isLast)
+    {
+        var negWeight = negMax > 0 ? (double)negMax : 0.001;
+        var posWeight = posMax > 0 ? (double)posMax : 0.001;
+        var track = new Grid
+        {
+            Height = 18,
+            VerticalAlignment = VerticalAlignment.Center,
+            ColumnDefinitions =
+            {
+                new ColumnDefinition(negWeight, GridUnitType.Star),
+                new ColumnDefinition(1, GridUnitType.Pixel),
+                new ColumnDefinition(posWeight, GridUnitType.Star),
+            },
+        };
+
+        var axis = new Border
+        {
+            Width = 1,
+            Margin = new Thickness(0, isFirst ? 0 : -6, 0, isLast ? 0 : -6),
+            [!BackgroundProperty] = new DynamicResourceExtension("ReplyLineBrush"),
+        };
+        Grid.SetColumn(axis, 1);
+        track.Children.Add(axis);
+
+        var tint = Tint(row.Color ?? (row.Number < 0 ? "red" : "green"));
+        if (row.Number < 0 && negMax > 0)
+        {
+            var share = (double)(Math.Abs(row.Number) / negMax);
+            var left = new Grid
+            {
+                ColumnDefinitions =
+                {
+                    new ColumnDefinition(1 - share, GridUnitType.Star),
+                    new ColumnDefinition(share, GridUnitType.Star),
+                },
+            };
+            var fill = new Border { Background = tint, CornerRadius = new CornerRadius(5, 1, 1, 5) };
+            Grid.SetColumn(fill, 1);
+            left.Children.Add(fill);
+            track.Children.Add(left);
+        }
+        else if (row.Number > 0 && posMax > 0)
+        {
+            var share = (double)(row.Number / posMax);
+            var right = new Grid
+            {
+                ColumnDefinitions =
+                {
+                    new ColumnDefinition(share, GridUnitType.Star),
+                    new ColumnDefinition(1 - share, GridUnitType.Star),
+                },
+            };
+            right.Children.Add(new Border { Background = tint, CornerRadius = new CornerRadius(1, 5, 5, 1) });
+            Grid.SetColumn(right, 2);
+            track.Children.Add(right);
+        }
+
+        return track;
+    }
+
+    /// <summary>
+    /// Render a single segmented proportion bar with a compact legend showing values and shares.
+    /// </summary>
+    private Control Stack(List<ReplyRow> rows)
+    {
+        var total = rows.Sum(row => row.Number);
+        var segments = new List<(double Share, IBrush Brush)>();
+        var legend = new StackPanel { Spacing = 8 };
+
+        for (var i = 0; i < rows.Count; i++)
+        {
+            var row = rows[i];
+            var color = row.Color ?? AutoPalette[i % AutoPalette.Length];
+            var brush = Tint(color);
+            var share = total > 0 ? (double)(row.Number / total) : 0;
+            if (share > 0) segments.Add((share, brush));
+
+            var grid = new Grid
+            {
+                ColumnDefinitions = new ColumnDefinitions("*,Auto,Auto"),
+                ColumnSpacing = 12,
+            };
+            var label = RowLabel(row with { Color = color }, Label(row.Label, size: _style.BodySize - 1), marker: true);
+            label.VerticalAlignment = VerticalAlignment.Center;
+            grid.Children.Add(label);
+
+            var value = Label(row.Value, bold: true, size: _style.BodySize - 1);
+            value.VerticalAlignment = VerticalAlignment.Center;
+            value.TextAlignment = TextAlignment.Right;
+            Grid.SetColumn(value, 1);
+            grid.Children.Add(value);
+
+            var percent = Label($"{Math.Round(share * 100):0}%", size: _style.BodySize - 1, resource: "TextSecondaryBrush");
+            percent.MinWidth = _style.BodySize * 2.6;
+            percent.VerticalAlignment = VerticalAlignment.Center;
+            percent.TextAlignment = TextAlignment.Right;
+            Grid.SetColumn(percent, 2);
+            grid.Children.Add(percent);
+
+            legend.Children.Add(grid);
+        }
+
+        var panel = new StackPanel { Spacing = 12 };
+        panel.Children.Add(new ReplyStackBar(segments));
+        panel.Children.Add(legend);
+        return panel;
+    }
+
+    /// <summary>
+    /// Render an interactive trend line chart using the first row's color or default blue.
+    /// </summary>
+    private Control LineChart(List<ReplyRow> rows)
+    {
+        var accent = Tint(rows[0].Color).Color;
+        return new ReplyLineChart(rows, accent, _style);
+    }
+
+    /// <summary>
+    /// Render paired before/after horizontal bars with automatic percentage delta pills.
+    /// </summary>
+    private Control Compare(List<ReplyRow> rows)
+    {
+        var maximum = rows.Max(row => Math.Max(row.Number, row.SecondNumber ?? 0m));
+        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("1*,4*,Auto"), ColumnSpacing = 10, RowSpacing = 14 };
+        grid.ColumnDefinitions[0].MinWidth = _style.BodySize * 5;
+
+        for (var i = 0; i < rows.Count; i++)
+        {
+            grid.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
+            var row = rows[i];
+            var after = row.SecondNumber ?? 0m;
+            var label = Label(row.Label, size: _style.BodySize - 1);
+            label.VerticalAlignment = VerticalAlignment.Center;
+
+            var bars = new StackPanel { Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
+            bars.Children.Add(ScaledBar(row.Number, maximum, Tint("gray"), height: 7));
+            bars.Children.Add(ScaledBar(after, maximum, Tint(row.Color), height: 10));
+
+            var readout = CompareReadout(row, after);
+            readout.VerticalAlignment = VerticalAlignment.Center;
+
+            Grid.SetRow(label, i);
+            Grid.SetRow(bars, i);
+            Grid.SetRow(readout, i);
+            Grid.SetColumn(bars, 1);
+            Grid.SetColumn(readout, 2);
+            grid.Children.Add(label);
+            grid.Children.Add(bars);
+            grid.Children.Add(readout);
+        }
+
+        return grid;
+    }
+
+    /// <summary>
+    /// Build the right-hand before/after value text and percentage change badge for a comparison row.
+    /// </summary>
+    private Control CompareReadout(ReplyRow row, decimal after)
+    {
+        var panel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, HorizontalAlignment = HorizontalAlignment.Right };
+        var values = Label($"{row.Value} → {row.SecondValue}", bold: true, size: _style.BodySize - 1);
+        values.VerticalAlignment = VerticalAlignment.Center;
+        panel.Children.Add(values);
+
+        if (row.Number > 0)
+        {
+            var delta = (double)((after - row.Number) / row.Number) * 100;
+            var sign = delta > 0 ? "+" : "";
+            var text = $"{sign}{Math.Round(delta).ToString("0", CultureInfo.InvariantCulture)}%";
+            var brushKey = HighlightBrushKey(row.Color ?? (delta < 0 ? "green" : delta > 0 ? "orange" : "gray"));
+            var badge = new Border
+            {
+                CornerRadius = new CornerRadius(5),
+                Padding = new Thickness(6, 2),
+                VerticalAlignment = VerticalAlignment.Center,
+                [!BackgroundProperty] = new DynamicResourceExtension("BgChipBrush"),
+                Child = Label(text, bold: true, size: Math.Max(11, _style.BodySize - 3), resource: brushKey),
+            };
+            panel.Children.Add(badge);
+        }
+
+        return panel;
+    }
+
+    /// <summary>
+    /// A proportional fill using star widths so resizing does not require measuring the labels again.
+    /// </summary>
+    private static Control Bar(ReplyRow row, decimal maximum) => ScaledBar(row.Number, maximum, Tint(row), height: 18);
+
+    /// <summary>
+    /// Build a single proportional horizontal bar of the requested height and fill brush.
+    /// </summary>
+    private static Control ScaledBar(decimal value, decimal maximum, IBrush fill, double height)
+    {
+        var share = maximum == 0 ? 0 : (double)(value / maximum);
+        var radius = height >= 14 ? 5 : 3.5;
+        var track = new Grid
+        {
+            Height = height,
+            VerticalAlignment = VerticalAlignment.Center,
+            ColumnDefinitions =
+            {
+                new ColumnDefinition(share, GridUnitType.Star),
+                new ColumnDefinition(1 - share, GridUnitType.Star),
+            },
+        };
+        if (share > 0) track.Children.Add(new Border { Background = fill, CornerRadius = new CornerRadius(radius) });
+
+        return track;
+    }
+
+    #endregion
+
+    #region Structured Cards And Diagrams
+
+    /// <summary>
+    /// Render responsive KPI metric tiles that wrap cleanly as the chat column narrows.
+    /// </summary>
+    private Control Stats(List<ReplyRow> rows)
+    {
+        var grid = new Avalonia.Controls.Primitives.UniformGrid { Columns = Math.Min(rows.Count, 4) };
+        foreach (var row in rows)
+        {
+            grid.Children.Add(StatTile(row));
+        }
+
+        grid.SizeChanged += (_, e) =>
+        {
+            var columns = (int)(e.NewSize.Width / (_style.BodySize * 9.5));
+            grid.Columns = Math.Clamp(columns, 1, Math.Min(rows.Count, 4));
+        };
+
+        return grid;
+    }
+
+    /// <summary>
+    /// Build one elevated metric tile with a muted label, large figure and optional note.
+    /// </summary>
+    private Border StatTile(ReplyRow row)
+    {
+        var parts = row.Value.Split(" · ", 2, StringSplitOptions.TrimEntries);
+        var stack = new StackPanel { Spacing = 4 };
+        stack.Children.Add(Label(row.Label, size: Math.Max(11, _style.BodySize - 2), resource: "TextSecondaryBrush"));
+
+        var valueBrush = row.Color is { Length: > 0 } ? HighlightBrushKey(row.Color) : "TextPrimaryBrush";
+        stack.Children.Add(Label(parts[0], bold: true, size: _style.H1 + 1, resource: valueBrush));
+
+        if (parts.Length > 1 && parts[1].Length > 0)
+            stack.Children.Add(Label(parts[1], size: Math.Max(11, _style.BodySize - 2), resource: "TextMutedBrush"));
+
+        var accent = row.Color is { Length: > 0 } ? Tint(row.Color) : null;
+        var tile = new Border
+        {
+            Margin = new Thickness(4),
+            Padding = new Thickness(12, 10),
+            CornerRadius = new CornerRadius(10),
+            BorderThickness = new Thickness(1),
+            Child = stack,
+        };
+        if (accent is not null)
+        {
+            tile.BorderBrush = new SolidColorBrush(accent.Color) { Opacity = 0.45 };
+            tile.Background = new SolidColorBrush(accent.Color) { Opacity = 0.08 };
+        }
+        else
+        {
+            tile[!BorderBrushProperty] = new DynamicResourceExtension("ReplyLineBrush");
+            tile[!BackgroundProperty] = new DynamicResourceExtension("BgRaisedBrush");
+        }
+
+        return tile;
+    }
+
+    /// <summary>
+    /// Render semantic status rows with crisp icons for pass, warn, fail, skip and info states.
+    /// </summary>
+    private Control Checks(List<ReplyRow> rows)
+    {
+        var panel = new StackPanel { Spacing = 10 };
+        foreach (var row in rows)
+        {
+            var (iconKey, colorName) = CheckAppearance(row.Color);
+            var tint = Tint(colorName);
+            var badge = new Border
+            {
+                Width = 22,
+                Height = 22,
+                CornerRadius = new CornerRadius(11),
+                VerticalAlignment = VerticalAlignment.Top,
+                Margin = new Thickness(0, 1, 0, 0),
+                Background = new SolidColorBrush(tint.Color) { Opacity = 0.16 },
+                Child = new Controls.Icon
+                {
+                    Size = 13,
+                    StrokeThickness = 1.6,
+                    Stroke = tint,
+                    [!Controls.Icon.DataProperty] = new DynamicResourceExtension(iconKey),
+                },
+            };
+
+            var text = new StackPanel { Spacing = 2 };
+            text.Children.Add(Label(row.Label, bold: true));
+            text.Children.Add(Label(row.Value, size: _style.BodySize - 1, resource: "TextSecondaryBrush"));
+
+            var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("Auto,*"), ColumnSpacing = 10 };
+            grid.Children.Add(badge);
+            Grid.SetColumn(text, 1);
+            grid.Children.Add(text);
+            panel.Children.Add(grid);
+        }
+
+        return panel;
+    }
+
+    /// <summary>
+    /// Map a check status keyword or palette name to its icon key and palette color.
+    /// </summary>
+    private static (string IconKey, string ColorName) CheckAppearance(string? status) => status?.ToLowerInvariant() switch
+    {
+        "pass" or "ok" or "done" or "green" => ("IconCheck", "green"),
+        "warn" or "warning" or "orange" => ("IconWarning", "orange"),
+        "fail" or "error" or "red" => ("IconClose", "red"),
+        "skip" or "skipped" or "gray" => ("IconMinus", "gray"),
+        _ => ("IconInfo", "blue"),
     };
 
     /// <summary>
@@ -207,77 +658,6 @@ internal sealed class ReplyVisualView : Border
     }
 
     /// <summary>
-    /// Keep the scale aligned across rows, including rows with different numbers of digits.
-    /// </summary>
-    private Control Chart(List<ReplyRow> rows)
-    {
-        var maximum = rows.Max(row => row.Number);
-        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("1*,5*,Auto"), ColumnSpacing = 10, RowSpacing = 12 };
-        grid.ColumnDefinitions[0].MinWidth = _style.BodySize * 5;
-        grid.ColumnDefinitions[2].MaxWidth = _style.BodySize * 8;
-        for (var i = 0; i < rows.Count; i++)
-        {
-            grid.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
-            var row = rows[i];
-            var label = RowLabel(row, Label(row.Label, size: _style.BodySize - 1), false);
-            var bar = Bar(row, maximum);
-            var value = Label(row.Value, bold: true);
-            value.TextAlignment = TextAlignment.Right;
-            value.VerticalAlignment = VerticalAlignment.Center;
-            label.VerticalAlignment = VerticalAlignment.Center;
-
-            Grid.SetRow(label, i);
-            Grid.SetRow(bar, i);
-            Grid.SetRow(value, i);
-            Grid.SetColumn(bar, 1);
-            Grid.SetColumn(value, 2);
-            grid.Children.Add(label);
-            grid.Children.Add(bar);
-            grid.Children.Add(value);
-        }
-
-        return grid;
-    }
-
-    /// <summary>
-    /// Keep a list's color marker alongside its optional item picture.
-    /// </summary>
-    private static Control RowLabel(ReplyRow row, Control label, bool marker)
-    {
-        if (!marker && row.Image is null) return label;
-
-        var line = new DockPanel { HorizontalSpacing = 9 };
-        if (row.Image is { } image) line.Children.Add(Thumbnail(image, row.Label, 28));
-        if (marker) line.Children.Add(Dot(row));
-
-        label.VerticalAlignment = VerticalAlignment.Center;
-        line.Children.Add(label);
-
-        return line;
-    }
-
-    /// <summary>
-    /// A proportional fill using star widths so resizing does not require measuring the labels again.
-    /// </summary>
-    private static Control Bar(ReplyRow row, decimal maximum)
-    {
-        var share = maximum == 0 ? 0 : (double)(row.Number / maximum);
-        var track = new Grid
-        {
-            Height = 18,
-            VerticalAlignment = VerticalAlignment.Center,
-            ColumnDefinitions =
-            {
-                new ColumnDefinition(share, GridUnitType.Star),
-                new ColumnDefinition(1 - share, GridUnitType.Star),
-            },
-        };
-        if (share > 0) track.Children.Add(new Border { Background = Tint(row), CornerRadius = new CornerRadius(5) });
-
-        return track;
-    }
-
-    /// <summary>
     /// Each label describes the outgoing arrow from its node.
     /// </summary>
     private Control Exchange(List<ReplyRow> rows)
@@ -342,6 +722,27 @@ internal sealed class ReplyVisualView : Border
         };
     }
 
+    #endregion
+
+    #region Shared Helpers
+
+    /// <summary>
+    /// Keep a list's color marker alongside its optional item picture.
+    /// </summary>
+    private static Control RowLabel(ReplyRow row, Control label, bool marker)
+    {
+        if (!marker && row.Image is null) return label;
+
+        var line = new DockPanel { HorizontalSpacing = 9 };
+        if (row.Image is { } image) line.Children.Add(Thumbnail(image, row.Label, 28));
+        if (marker) line.Children.Add(Dot(row));
+
+        label.VerticalAlignment = VerticalAlignment.Center;
+        line.Children.Add(label);
+
+        return line;
+    }
+
     /// <summary>
     /// Draw a list marker independently of the font's emoji support.
     /// </summary>
@@ -366,7 +767,12 @@ internal sealed class ReplyVisualView : Border
     /// <summary>
     /// Restrict model-selected colors to non-text decorations.
     /// </summary>
-    private static SolidColorBrush Tint(ReplyRow row) => SolidColorBrush.Parse(row.Color?.ToLowerInvariant() switch
+    private static SolidColorBrush Tint(ReplyRow row) => Tint(row.Color);
+
+    /// <summary>
+    /// Resolve a named palette color to its decoration brush.
+    /// </summary>
+    private static SolidColorBrush Tint(string? color) => SolidColorBrush.Parse(color?.ToLowerInvariant() switch
     {
         "green" => "#16A34A",
         "purple" => "#A855F7",
@@ -440,6 +846,8 @@ internal sealed class ReplyVisualView : Border
         [!TextBlock.ForegroundProperty] = new DynamicResourceExtension(resource),
     };
 
+    #endregion
+
     /// <summary>
     /// Stretches a visual card up to <see cref="CapWidth"/> while keeping it left-aligned with surrounding prose.
     /// </summary>
@@ -479,6 +887,9 @@ internal sealed class ReplyVisualView : Border
             Unloaded += (_, _) => Transitions = null;
         }
 
+        /// <summary>
+        /// Measure the child within the configured width cap.
+        /// </summary>
         protected override Size MeasureOverride(Size availableSize)
         {
             var child = Child;
@@ -491,6 +902,9 @@ internal sealed class ReplyVisualView : Border
             return new Size(width, child.DesiredSize.Height);
         }
 
+        /// <summary>
+        /// Arrange the child left-aligned up to the configured width cap.
+        /// </summary>
         protected override Size ArrangeOverride(Size finalSize)
         {
             var child = Child;

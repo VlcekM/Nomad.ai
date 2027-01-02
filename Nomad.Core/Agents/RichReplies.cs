@@ -16,7 +16,12 @@ internal static class RichReplies
         RAM | 32 GB
         ```
         First line: type | title | optional highlight | optional subtitle. Then 1-24 rows: label | value | optional color.
-        Types: card (specs), list (colored items), chart (nonnegative decimal values, same unit in title),
+        Types: card (specs), list (colored items), stats (1-8 KPI tiles; use "value · note" for subtext),
+        checks (status rows; 3rd field: pass, warn, fail, skip or info),
+        chart (horizontal bars, signed decimals allowed, same unit in title),
+        stack (part-of-whole proportion bar, nonnegative decimals),
+        line (2-24 ordered points, trend line with area fill),
+        compare (paired before/after bars: label | before | after | optional color),
         flow (steps with details, top to bottom), branches (first row splits into 2-6 parallel rows that rejoin at the last row),
         exchange (exactly two rows, each value labels the arrow to the other node).
         For a compact illustrated section header use a single line: header | title | gear, globe, branch or file | short subtitle.

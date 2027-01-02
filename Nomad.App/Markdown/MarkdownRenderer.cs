@@ -1,6 +1,7 @@
 using Avalonia.Input.Platform;
 using System.Diagnostics;
 using System.Text;
+using System.Text.RegularExpressions;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Documents;
@@ -24,7 +25,7 @@ namespace Nomad.App.Markdown;
 /// <see cref="SelectableTextBlock"/>s with inlines, lists become two-column grids, fenced code
 /// becomes a scrollable mono box, tables become simple grids.
 /// </summary>
-public static class MarkdownRenderer
+public static partial class MarkdownRenderer
 {
     public static readonly MarkdownPipeline Pipeline = new MarkdownPipelineBuilder()
         .UsePreciseSourceLocation()
@@ -74,23 +75,7 @@ public static class MarkdownRenderer
                 return RenderCode(CodeText(code), null, highlight);
 
             case QuoteBlock quote:
-            {
-                var panel = new StackPanel { Spacing = style.ParagraphSpacing };
-                var first = true;
-                foreach (var child in quote)
-                {
-                    panel.Children.Add(RenderBlock(child, first, quoted: true, highlight: highlight));
-                    first = false;
-                }
-
-                return new Border
-                {
-                    BorderBrush = BorderLine,
-                    BorderThickness = new Thickness(2, 0, 0, 0),
-                    Padding = new Thickness(12, 2, 0, 2),
-                    Child = panel,
-                };
-            }
+                return TryRenderCallout(quote, highlight) ?? RenderQuote(quote, highlight);
 
             case ThematicBreakBlock:
                 return new Border { Height = 1, Background = BorderLine, Margin = new Thickness(0, 6) };
@@ -310,7 +295,15 @@ public static class MarkdownRenderer
                     Append(target, entity.Transcoded.ToString(), style);
                     break;
                 case HtmlInline html:
-                    Append(target, html.Tag, style);
+                    if (TryConsumeKeycap(ref inline, end, out var keyText))
+                    {
+                        AppendKeycap(target, keyText);
+                    }
+                    else
+                    {
+                        Append(target, html.Tag, style);
+                    }
+
                     break;
                 case TaskList task:
                     Append(target, task.Checked ? "☑ " : "☐ ", style);
@@ -406,6 +399,19 @@ public static class MarkdownRenderer
         target.Add(new Run(MarkdownTextBlock.PillGap));
         LinkSupport.Advance(target, 1);
         var style = MarkdownStyle.Current;
+        var pillStart = LinkSupport.Position(target);
+        if (TryParseHexColor(code, out var swatchColor))
+        {
+            var swatchRun = new Run(MarkdownTextBlock.SwatchGap)
+            {
+                FontFamily = style.CodeFont,
+                FontSize = style.CodeSize,
+            };
+            target.Add(swatchRun);
+            MarkdownTextBlock.AddSwatchRange(target, pillStart, MarkdownTextBlock.SwatchGap.Length, swatchColor);
+            LinkSupport.Advance(target, MarkdownTextBlock.SwatchGap.Length);
+        }
+
         var start = LinkSupport.Position(target);
         var run = new Run(code)
         {
@@ -426,7 +432,7 @@ public static class MarkdownRenderer
             }
         }
 
-        MarkdownTextBlock.AddCodeRange(target, start, code.Length);
+        MarkdownTextBlock.AddCodeRange(target, pillStart, LinkSupport.Position(target) - pillStart);
         target.Add(new Run(MarkdownTextBlock.PillGap));
         LinkSupport.Advance(target, 1);
     }
@@ -590,23 +596,9 @@ public static class MarkdownRenderer
     public static Control RenderCode(string code, string? language, bool highlight = true)
     {
         var style = MarkdownStyle.Current;
-        var text = new SelectableTextBlock
-        {
-            FontFamily = style.CodeFont,
-            FontSize = style.CodeSize,
-            LineHeight = Math.Round(style.CodeSize * 1.5),
-            Foreground = TextPrimary,
-            TextWrapping = TextWrapping.NoWrap,
-            Margin = new Thickness(12, 11, 12, 11),
-        };
-        if (highlight && Highlight(code, language) is { } inlines)
-        {
-            text.Inlines = inlines;
-        }
-        else
-        {
-            text.Inlines!.Add(new Run(code));
-        }
+        Control text = IsDiffLanguage(language)
+            ? BuildDiffText(code, style)
+            : BuildCodeText(code, language, style, highlight);
         var scroll = new ScrollViewer
         {
             HorizontalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Auto,
@@ -755,6 +747,333 @@ public static class MarkdownRenderer
                 Content = grid,
             },
         };
+    }
+
+    // ------------------------------------------------------------------ callouts, diffs, keycaps, swatches
+
+    /// <summary>
+    /// Matches a GitHub-style alert marker at the start of a blockquote paragraph.
+    /// </summary>
+    [GeneratedRegex(@"^\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\](?:[ \t]+|$)", RegexOptions.IgnoreCase)]
+    private static partial Regex CalloutMarkerRegex();
+
+    /// <summary>
+    /// Matches a CSS/Avalonia hex color literal with 3, 6 or 8 hex digits.
+    /// </summary>
+    [GeneratedRegex(@"^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$")]
+    private static partial Regex HexColorRegex();
+
+    /// <summary>
+    /// Render a standard blockquote with a left hairline and muted foreground.
+    /// </summary>
+    private static Control RenderQuote(QuoteBlock quote, bool highlight)
+    {
+        var style = MarkdownStyle.Current;
+        var panel = new StackPanel { Spacing = style.ParagraphSpacing };
+        var first = true;
+        foreach (var child in quote)
+        {
+            panel.Children.Add(RenderBlock(child, first, quoted: true, highlight: highlight));
+            first = false;
+        }
+
+        return new Border
+        {
+            BorderBrush = BorderLine,
+            BorderThickness = new Thickness(2, 0, 0, 0),
+            Padding = new Thickness(12, 2, 0, 2),
+            Child = panel,
+        };
+    }
+
+    /// <summary>
+    /// Render a GitHub-style alert blockquote (<c>[!NOTE]</c>, <c>[!TIP]</c>, <c>[!IMPORTANT]</c>,
+    /// <c>[!WARNING]</c> or <c>[!CAUTION]</c>) as a tinted callout box, or null for an ordinary quote.
+    /// </summary>
+    private static Control? TryRenderCallout(QuoteBlock quote, bool highlight)
+    {
+        if (quote.Count == 0 || quote[0] is not ParagraphBlock firstParagraph || firstParagraph.Inline is not { } inline)
+            return null;
+
+        // Markdig splits '[' into its own LiteralInline when checking for links, so merge leading literals.
+        var prefix = new StringBuilder();
+        var cursor = inline.FirstChild;
+        var literalCount = 0;
+        while (cursor is LiteralInline literal && prefix.Length < 24)
+        {
+            prefix.Append(literal.Content.ToString());
+            literalCount++;
+            cursor = cursor.NextSibling;
+        }
+
+        if (literalCount == 0) return null;
+
+        var prefixText = prefix.ToString();
+        var match = CalloutMarkerRegex().Match(prefixText);
+        if (!match.Success) return null;
+
+        var (title, iconKey, brushKey, accentHex) = CalloutAppearance(match.Groups[1].Value);
+        var accentColor = Color.Parse(accentHex);
+        var style = MarkdownStyle.Current;
+
+        var header = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7 };
+        header.Children.Add(new Controls.Icon
+        {
+            Size = 15,
+            StrokeThickness = 1.5,
+            [!Controls.Icon.DataProperty] = new DynamicResourceExtension(iconKey),
+            [!Controls.Icon.StrokeProperty] = new DynamicResourceExtension(brushKey),
+        });
+        header.Children.Add(new TextBlock
+        {
+            Text = title,
+            FontFamily = style.BodyFont,
+            FontSize = style.BodySize,
+            FontWeight = FontWeight.SemiBold,
+            VerticalAlignment = VerticalAlignment.Center,
+            [!TextBlock.ForegroundProperty] = new DynamicResourceExtension(brushKey),
+        });
+
+        var body = new StackPanel { Spacing = style.ParagraphSpacing };
+        body.Children.Add(header);
+
+        var remainder = RenderCalloutFirstParagraph(inline, cursor, prefixText[match.Length..], style);
+        if (remainder is not null) body.Children.Add(remainder);
+
+        for (var i = 1; i < quote.Count; i++)
+        {
+            body.Children.Add(RenderBlock(quote[i], isFirst: false, quoted: false, highlight: highlight));
+        }
+
+        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("3,*") };
+        var bar = new Border { [!Border.BackgroundProperty] = new DynamicResourceExtension(brushKey) };
+        grid.Children.Add(bar);
+
+        var content = new Border { Padding = new Thickness(13, 10, 14, 11), Child = body };
+        Grid.SetColumn(content, 1);
+        grid.Children.Add(content);
+
+        return new Border
+        {
+            CornerRadius = new CornerRadius(9),
+            BorderThickness = new Thickness(1),
+            BorderBrush = new SolidColorBrush(accentColor) { Opacity = 0.28 },
+            Background = new SolidColorBrush(accentColor) { Opacity = 0.08 },
+            ClipToBounds = true,
+            Child = grid,
+        };
+    }
+
+    /// <summary>
+    /// Render the remainder of a callout's opening paragraph after stripping its <c>[!TYPE]</c> marker.
+    /// </summary>
+    private static Control? RenderCalloutFirstParagraph(
+        ContainerInline container,
+        MdInline? afterPrefix,
+        string trailingLiteral,
+        MarkdownStyle style)
+    {
+        var next = afterPrefix;
+        if (trailingLiteral.Length == 0 && next is LineBreakInline)
+        {
+            next = next.NextSibling;
+        }
+
+        if (trailingLiteral.Length == 0 && next is null) return null;
+
+        var block = NewTextBlock(style.BodySize, style.LineHeight, TextPrimary);
+        var inlines = block.Inlines ??= new InlineCollection();
+        var links = LinkSupport.GetLinks(block);
+        if (trailingLiteral.Length > 0)
+        {
+            AppendText(inlines, links, trailingLiteral, default);
+        }
+
+        if (next is not null)
+        {
+            AddInlines(inlines, links, container, default, next);
+        }
+
+        return inlines.Count > 0 ? block : null;
+    }
+
+    /// <summary>
+    /// Map a callout keyword to its display title, vector icon resource, text brush resource and tint hex color.
+    /// </summary>
+    private static (string Title, string IconKey, string BrushKey, string AccentHex) CalloutAppearance(string kind) =>
+        kind.ToUpperInvariant() switch
+        {
+            "TIP" => ("Tip", "IconThought", "ReplyHighlightBrush", "#16A34A"),
+            "IMPORTANT" => ("Important", "IconImportant", "ReplyHighlightPurpleBrush", "#A855F7"),
+            "WARNING" => ("Warning", "IconWarning", "ReplyHighlightOrangeBrush", "#ECA735"),
+            "CAUTION" => ("Caution", "IconCaution", "ReplyHighlightRedBrush", "#EB7169"),
+            _ => ("Note", "IconInfo", "ReplyHighlightBlueBrush", "#3B82F6"),
+        };
+
+    /// <summary>
+    /// Whether a fenced code block language should render with styled diff line highlights.
+    /// </summary>
+    private static bool IsDiffLanguage(string? language) =>
+        language?.Trim().ToLowerInvariant() is "diff" or "patch";
+
+    /// <summary>
+    /// Build a regular syntax-highlighted selectable code block.
+    /// </summary>
+    private static SelectableTextBlock BuildCodeText(string code, string? language, MarkdownStyle style, bool highlight)
+    {
+        var text = new SelectableTextBlock
+        {
+            FontFamily = style.CodeFont,
+            FontSize = style.CodeSize,
+            LineHeight = Math.Round(style.CodeSize * 1.5),
+            Foreground = TextPrimary,
+            TextWrapping = TextWrapping.NoWrap,
+            Margin = new Thickness(12, 11, 12, 11),
+        };
+        if (highlight && Highlight(code, language) is { } inlines)
+        {
+            text.Inlines = inlines;
+        }
+        else
+        {
+            text.Inlines!.Add(new Run(code));
+        }
+
+        return text;
+    }
+
+    /// <summary>
+    /// Build a selectable diff block with theme-aware foregrounds and full-width line highlight bands.
+    /// </summary>
+    private static DiffTextBlock BuildDiffText(string code, MarkdownStyle style)
+    {
+        var rawLines = code.Split('\n');
+        var kinds = new List<DiffLineKind>(rawLines.Length);
+        var inlines = new InlineCollection();
+
+        for (var i = 0; i < rawLines.Length; i++)
+        {
+            if (i > 0) inlines.Add(new LineBreak());
+
+            var line = rawLines[i].TrimEnd('\r');
+            var kind = ClassifyDiffLine(line);
+            kinds.Add(kind);
+
+            var run = new Run(line);
+            run[!TextElement.ForegroundProperty] = new DynamicResourceExtension(kind switch
+            {
+                DiffLineKind.Add => "DiffAddBrush",
+                DiffLineKind.Remove => "DiffDelBrush",
+                DiffLineKind.Hunk => "LinkBrush",
+                DiffLineKind.Header => "TextSecondaryBrush",
+                _ => "TextPrimaryBrush",
+            });
+            if (kind == DiffLineKind.Header) run.FontWeight = FontWeight.SemiBold;
+
+            inlines.Add(run);
+        }
+
+        return new DiffTextBlock(kinds)
+        {
+            FontFamily = style.CodeFont,
+            FontSize = style.CodeSize,
+            LineHeight = Math.Round(style.CodeSize * 1.5),
+            TextWrapping = TextWrapping.NoWrap,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            Margin = new Thickness(0, 8, 0, 8),
+            Padding = new Thickness(12, 0, 12, 0),
+            Inlines = inlines,
+        };
+    }
+
+    /// <summary>
+    /// Classify a unified diff line as added, removed, hunk header, file header or context.
+    /// </summary>
+    private static DiffLineKind ClassifyDiffLine(string line)
+    {
+        if (line.StartsWith("@@", StringComparison.Ordinal)) return DiffLineKind.Hunk;
+        if (line.StartsWith("+++", StringComparison.Ordinal)
+            || line.StartsWith("---", StringComparison.Ordinal)
+            || line.StartsWith("diff ", StringComparison.Ordinal)
+            || line.StartsWith("index ", StringComparison.Ordinal))
+        {
+            return DiffLineKind.Header;
+        }
+
+        if (line.StartsWith('+')) return DiffLineKind.Add;
+        if (line.StartsWith('-')) return DiffLineKind.Remove;
+
+        return DiffLineKind.Context;
+    }
+
+    /// <summary>
+    /// Consume a matched <c>&lt;kbd&gt;...&lt;/kbd&gt;</c> inline sequence and extract its plain key label.
+    /// </summary>
+    private static bool TryConsumeKeycap(ref MdInline inline, MdInline? end, out string text)
+    {
+        text = "";
+        if (inline is not HtmlInline open || !string.Equals(open.Tag, "<kbd>", StringComparison.OrdinalIgnoreCase))
+            return false;
+
+        var sb = new StringBuilder();
+        var cursor = open.NextSibling;
+        while (cursor is not null && cursor != end)
+        {
+            if (cursor is HtmlInline close && string.Equals(close.Tag, "</kbd>", StringComparison.OrdinalIgnoreCase))
+            {
+                text = sb.ToString().Trim();
+                if (text.Length == 0) return false;
+
+                inline = close;
+                return true;
+            }
+
+            if (cursor is LiteralInline literal) sb.Append(literal.Content.ToString());
+            else if (cursor is HtmlEntityInline entity) sb.Append(entity.Transcoded.ToString());
+            else return false;
+
+            cursor = cursor.NextSibling;
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Append a styled keyboard shortcut run registered for keycap rendering in <see cref="MarkdownTextBlock"/>.
+    /// </summary>
+    private static void AppendKeycap(InlineCollection target, string text)
+    {
+        target.Add(new Run(MarkdownTextBlock.PillGap));
+        LinkSupport.Advance(target, 1);
+        var style = MarkdownStyle.Current;
+        var start = LinkSupport.Position(target);
+        var run = new Run(text)
+        {
+            FontFamily = style.CodeFont,
+            FontSize = Math.Max(11, style.CodeSize - 0.5),
+            FontWeight = FontWeight.SemiBold,
+            Foreground = TextPrimary,
+        };
+        target.Add(run);
+        LinkSupport.Advance(target, text.Length);
+        MarkdownTextBlock.AddKeyRange(target, start, text.Length);
+        target.Add(new Run(MarkdownTextBlock.PillGap));
+        LinkSupport.Advance(target, 1);
+    }
+
+    /// <summary>
+    /// Parse a strict 3-, 6- or 8-digit hex color code for inline color swatch decoration.
+    /// </summary>
+    private static bool TryParseHexColor(string code, out Color color)
+    {
+        var trimmed = code.Trim();
+        if (!HexColorRegex().IsMatch(trimmed))
+        {
+            color = default;
+            return false;
+        }
+
+        return Color.TryParse(trimmed, out color);
     }
 }
 
